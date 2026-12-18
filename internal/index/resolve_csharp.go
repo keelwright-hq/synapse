@@ -12,7 +12,7 @@ import (
 
 // C#-only call resolution: overload choice by argument list, locals typed
 // from a factory's return type, and dispatch that respects `new` and
-// non-virtual members (ADR-007).
+// non-virtual members (ADR-009).
 
 // parseCallArgs reads call_args ("Callee(a;b)" entries) into argument lists
 // by callee name.
