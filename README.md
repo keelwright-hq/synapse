@@ -27,7 +27,9 @@ Synapse indexes your repositories with tree-sitter, stores a code graph in an em
 It also indexes **OpenAPI 3.x**, **GraphQL SDL**, and **Protobuf / gRPC** specs into the
 graph and links handlers/clients across repos with `implements` / `consumes` edges.
 Without spec files, it links HTTP routes to client calls found in code: Express, Hono,
-FastAPI, Flask and Next.js routes, and `fetch`, axios, got, ky, httpx and requests clients.
+FastAPI, Flask, Next.js and ASP.NET Core routes, and `fetch`, axios, got, ky, httpx and
+requests clients. Routes in test and mock code (MSW handlers, test servers) are not used
+as providers.
 
 ## Requirements
 
@@ -43,7 +45,7 @@ Supported source languages: **Go**, **JavaScript/JSX**, **TypeScript/TSX**, **Py
 | Swift | Yes; calls through typed values resolve by type | Yes | No |
 | JavaScript, TypeScript | Yes; relative imports resolve to files | Yes | Express, Hono, Next.js routes; `fetch`, axios, got, ky clients |
 | Python | Yes; local imports resolve to files | Yes | FastAPI, Flask routes; httpx, requests clients |
-| C# | See [docs/tree-sitter.md](docs/tree-sitter.md) | Yes, from type positions and base lists; `Foo.Bar()` receivers are a guess; not attributes, generic constraints or `nameof` | Not yet |
+| C# | See [docs/tree-sitter.md](docs/tree-sitter.md) | Yes, from type positions and base lists; `Foo.Bar()` receivers are a guess; not attributes, generic constraints or `nameof` | ASP.NET Core attribute and minimal-API routes; no C# clients yet |
 | Go, Java, Kotlin, Ruby, PHP, C, C++ | See [docs/tree-sitter.md](docs/tree-sitter.md) | Not yet | Not yet |
 
 Benchmarked so far: Swift, JavaScript, TypeScript, React, Python and Next.js. Not
