@@ -12,8 +12,7 @@ func extractGo(path string, src []byte, root *tree_sitter.Node) Result {
 	fid := fileID(path)
 	b.put(graph.Node{ID: fid, Kind: KindFile, Name: path, Path: path})
 
-	var pkgID graph.NodeID
-	walkGo(b, root, fid, &pkgID, "")
+	walkGo(b, root, fid, &goFile{aliases: map[string]string{}}, "")
 	return b.result("go")
 }
 
@@ -36,7 +35,7 @@ func precedingGoDoc(b *builder, n *tree_sitter.Node) string {
 	return strings.TrimSpace(strings.Join(lines, "\n"))
 }
 
-func walkGo(b *builder, n *tree_sitter.Node, file graph.NodeID, pkgID *graph.NodeID, current graph.NodeID) {
+func walkGo(b *builder, n *tree_sitter.Node, file graph.NodeID, st *goFile, current graph.NodeID) {
 	if n == nil {
 		return
 	}
@@ -47,12 +46,12 @@ func walkGo(b *builder, n *tree_sitter.Node, file graph.NodeID, pkgID *graph.Nod
 		if nameNode != nil {
 			name := b.text(nameNode)
 			id := packageID(b.path, name)
-			*pkgID = id
+			st.pkg = id
 			b.put(graph.Node{ID: id, Kind: KindPackage, Name: name, Path: b.path})
 			b.edge(file, id, EdgeContains)
 		}
 		for i := uint(0); i < n.NamedChildCount(); i++ {
-			walkGo(b, n.NamedChild(i), file, pkgID, current)
+			walkGo(b, n.NamedChild(i), file, st, current)
 		}
 		return
 
@@ -63,11 +62,16 @@ func walkGo(b *builder, n *tree_sitter.Node, file graph.NodeID, pkgID *graph.Nod
 		}
 		if pathNode != nil {
 			spec := unquote(b.text(pathNode))
+			if nameNode := field(n, "name"); nameNode != nil && nameNode.Kind() == "package_identifier" {
+				if alias, dir := b.text(nameNode), goImportDirName(spec); alias != dir && dir != "" {
+					st.aliases[alias] = dir
+				}
+			}
 			iid := importID(b.path, spec)
 			b.put(graph.Node{ID: iid, Kind: KindImport, Name: spec, Path: b.path})
 			parent := file
-			if *pkgID != "" {
-				parent = *pkgID
+			if st.pkg != "" {
+				parent = st.pkg
 			}
 			b.edge(parent, iid, EdgeImports)
 		}
@@ -84,12 +88,12 @@ func walkGo(b *builder, n *tree_sitter.Node, file graph.NodeID, pkgID *graph.Nod
 			}
 			b.putSpan(n, node)
 			parent := file
-			if *pkgID != "" {
-				parent = *pkgID
+			if st.pkg != "" {
+				parent = st.pkg
 			}
 			b.edge(parent, id, EdgeContains)
 			body := field(n, "body")
-			walkGo(b, body, file, pkgID, id)
+			walkGo(b, body, file, st, id)
 			// A name the function declares (parameter, receiver, local) shadows
 			// any package constant of that name, so it is not a constant use.
 			b.dropListValues(id, PropConstRefs, goDeclaredNames(b, n))
@@ -111,12 +115,12 @@ func walkGo(b *builder, n *tree_sitter.Node, file graph.NodeID, pkgID *graph.Nod
 				Props: props,
 			})
 			parent := file
-			if *pkgID != "" {
-				parent = *pkgID
+			if st.pkg != "" {
+				parent = st.pkg
 			}
 			b.edge(parent, id, EdgeContains)
 			body := field(n, "body")
-			walkGo(b, body, file, pkgID, id)
+			walkGo(b, body, file, st, id)
 			// A name the function declares (parameter, receiver, local) shadows
 			// any package constant of that name, so it is not a constant use.
 			b.dropListValues(id, PropConstRefs, goDeclaredNames(b, n))
@@ -140,21 +144,30 @@ func walkGo(b *builder, n *tree_sitter.Node, file graph.NodeID, pkgID *graph.Nod
 			}
 			b.putSpan(n, node)
 			parent := file
-			if *pkgID != "" {
-				parent = *pkgID
+			if st.pkg != "" {
+				parent = st.pkg
 			}
 			b.edge(parent, id, EdgeContains)
 		}
 		// still walk children for nested types if any
 		for i := uint(0); i < n.NamedChildCount(); i++ {
-			walkGo(b, n.NamedChild(i), file, pkgID, current)
+			walkGo(b, n.NamedChild(i), file, st, current)
 		}
 		return
 
-	case "var_spec", "short_var_declaration", "range_clause":
+	case "var_spec":
+		// A package-level `var x = <expr with a func literal>` (a cobra
+		// command and its RunE, a handler var) owns the calls in it.
+		if current == "" && goVarSpecFuncLiterals(b, n, file, st) {
+			return
+		}
+		walkGo(b, field(n, "value"), file, st, current)
+		return
+
+	case "short_var_declaration", "range_clause":
 		// The declared names are not uses; the values are.
 		for _, f := range []string{"value", "right"} {
-			walkGo(b, field(n, f), file, pkgID, current)
+			walkGo(b, field(n, f), file, st, current)
 		}
 		return
 
@@ -166,15 +179,15 @@ func walkGo(b *builder, n *tree_sitter.Node, file graph.NodeID, pkgID *graph.Nod
 		// of a map literal are expressions and may be constants.
 		typ := field(n, "type")
 		isMap := typ != nil && typ.Kind() == "map_type"
-		walkGoLiteral(b, field(n, "body"), isMap, file, pkgID, current)
+		walkGoLiteral(b, field(n, "body"), isMap, file, st, current)
 		return
 
 	case "const_spec":
 		// Package-level `const X = "..."` (alone or in a block) is a constant.
 		if current == "" {
 			parent := file
-			if *pkgID != "" {
-				parent = *pkgID
+			if st.pkg != "" {
+				parent = st.pkg
 			}
 			goConstSpec(b, n, parent)
 		}
@@ -184,16 +197,16 @@ func walkGo(b *builder, n *tree_sitter.Node, file graph.NodeID, pkgID *graph.Nod
 		// A name used in code may be a package constant; the index keeps only
 		// names that resolve to one constant in the same package. Outside a
 		// function (a package-level var or map), the package node owns it.
-		if owner := goRefOwner(current, *pkgID); owner != "" && b.text(n) != "_" {
+		if owner := goRefOwner(current, st.pkg); owner != "" && b.text(n) != "_" {
 			b.addListProp(owner, PropConstRefs, b.text(n))
 		}
 		return
 
 	case "selector_expression":
 		// pkg.Name may be another package's constant.
-		if owner := goRefOwner(current, *pkgID); owner != "" {
+		if owner := goRefOwner(current, st.pkg); owner != "" {
 			if op, fld := field(n, "operand"), field(n, "field"); op != nil && fld != nil && op.Kind() == "identifier" {
-				b.addListProp(owner, PropConstRefs, b.text(op)+"."+b.text(fld))
+				b.addListProp(owner, PropConstRefs, st.unalias(b.text(op)+"."+b.text(fld)))
 				return // the operand is a package or a variable, not a constant
 			}
 		}
@@ -201,7 +214,7 @@ func walkGo(b *builder, n *tree_sitter.Node, file graph.NodeID, pkgID *graph.Nod
 	case "call_expression":
 		if current != "" {
 			fn := field(n, "function")
-			name := calleeName(b, fn)
+			name := st.unalias(calleeName(b, fn))
 			if name != "" {
 				sid := symbolID(name)
 				b.put(graph.Node{ID: sid, Kind: KindSymbol, Name: name})
@@ -215,13 +228,13 @@ func walkGo(b *builder, n *tree_sitter.Node, file graph.NodeID, pkgID *graph.Nod
 			if fn != nil && c.Id() == fn.Id() && isGoNameExpr(c) {
 				continue
 			}
-			walkGo(b, c, file, pkgID, current)
+			walkGo(b, c, file, st, current)
 		}
 		return
 	}
 
 	for i := uint(0); i < n.NamedChildCount(); i++ {
-		walkGo(b, n.NamedChild(i), file, pkgID, current)
+		walkGo(b, n.NamedChild(i), file, st, current)
 	}
 }
 
@@ -341,7 +354,7 @@ func goDeclaredNames(b *builder, fn *tree_sitter.Node) map[string]bool {
 // walkGoLiteral walks a literal_value, skipping struct field-name keys.
 // Elided inner literals ({...} inside []T{...}) are walked as struct
 // literals unless the outer one is a map.
-func walkGoLiteral(b *builder, lv *tree_sitter.Node, isMap bool, file graph.NodeID, pkgID *graph.NodeID, current graph.NodeID) {
+func walkGoLiteral(b *builder, lv *tree_sitter.Node, isMap bool, file graph.NodeID, st *goFile, current graph.NodeID) {
 	if lv == nil {
 		return
 	}
@@ -360,10 +373,141 @@ func walkGoLiteral(b *builder, lv *tree_sitter.Node, isMap bool, file graph.Node
 				e = e.NamedChild(0)
 			}
 			if e.Kind() == "literal_value" {
-				walkGoLiteral(b, e, isMap, file, pkgID, current)
+				walkGoLiteral(b, e, isMap, file, st, current)
 			} else {
-				walkGo(b, e, file, pkgID, current)
+				walkGo(b, e, file, st, current)
 			}
 		}
 	}
+}
+
+// goFile is per-file state for the Go walk.
+type goFile struct {
+	pkg graph.NodeID
+	// aliases maps an import alias to the imported directory's name
+	// (synapsegit -> git), so pkg.Name calls and constants resolve the same
+	// way with or without the alias.
+	aliases map[string]string
+}
+
+// unalias rewrites the leading qualifier of pkg.Name when pkg is an import
+// alias. A local variable that shadows an alias is rewritten too; that is
+// rare and only widens the candidates to the aliased package.
+func (st *goFile) unalias(name string) string {
+	i := strings.IndexByte(name, '.')
+	if i <= 0 {
+		return name
+	}
+	if dir, ok := st.aliases[name[:i]]; ok {
+		return dir + name[i:]
+	}
+	return name
+}
+
+// goImportDirName returns the last directory of an import path, skipping a
+// major-version suffix (example.com/x/v2 -> x). Call resolution matches a
+// qualifier against the defining file's directory, so this is the name an
+// alias stands for.
+func goImportDirName(spec string) string {
+	segs := strings.Split(strings.Trim(spec, "/"), "/")
+	for len(segs) > 1 && isGoMajorVersion(segs[len(segs)-1]) {
+		segs = segs[:len(segs)-1]
+	}
+	return segs[len(segs)-1]
+}
+
+func isGoMajorVersion(s string) bool {
+	if len(s) < 2 || s[0] != 'v' {
+		return false
+	}
+	for _, r := range s[1:] {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// goVarSpecFuncLiterals handles a package-level var spec whose value holds a
+// func literal. Each named var becomes a function node that owns the calls,
+// constant uses and nested func literals in its value, the way a named
+// function owns its body:
+//
+//	var indexCmd = &cobra.Command{RunE: func(...) error { runIndex(); ... }}
+//	var handler = func(w http.ResponseWriter, r *http.Request) { ... }
+//
+// It reports false, and records nothing, when no value holds a func literal
+// or names and values don't pair up (var a, b = f()).
+func goVarSpecFuncLiterals(b *builder, n *tree_sitter.Node, file graph.NodeID, st *goFile) bool {
+	var names, values []*tree_sitter.Node
+	for i := uint(0); i < n.NamedChildCount(); i++ {
+		c := n.NamedChild(i)
+		switch n.FieldNameForNamedChild(uint32(i)) {
+		case "name":
+			names = append(names, c)
+		case "value":
+			if c.Kind() == "expression_list" {
+				for j := uint(0); j < c.NamedChildCount(); j++ {
+					values = append(values, c.NamedChild(j))
+				}
+			} else {
+				values = append(values, c)
+			}
+		}
+	}
+	if len(names) == 0 || len(names) != len(values) {
+		return false
+	}
+	hasLit := false
+	for _, v := range values {
+		if containsGoFuncLiteral(v) {
+			hasLit = true
+			break
+		}
+	}
+	if !hasLit {
+		return false
+	}
+	parent := file
+	if st.pkg != "" {
+		parent = st.pkg
+	}
+	for i, nameNode := range names {
+		name := b.text(nameNode)
+		v := values[i]
+		if name == "_" || !containsGoFuncLiteral(v) {
+			walkGo(b, v, file, st, "")
+			continue
+		}
+		id := funcID(b.path, name)
+		node := graph.Node{ID: id, Kind: KindFunction, Name: name, Path: b.path,
+			Props: map[string]string{PropDeclaredAs: "var"}}
+		docNode := n
+		if decl := n.Parent(); decl != nil && decl.Kind() == "var_declaration" && decl.NamedChildCount() == 1 {
+			docNode = decl
+		}
+		if doc := precedingGoDoc(b, docNode); doc != "" {
+			node.Props[PropDoc] = doc
+		}
+		b.putSpan(n, node)
+		b.edge(parent, id, EdgeContains)
+		walkGo(b, v, file, st, id)
+		b.dropListValues(id, PropConstRefs, goDeclaredNames(b, v))
+	}
+	return true
+}
+
+func containsGoFuncLiteral(n *tree_sitter.Node) bool {
+	if n == nil {
+		return false
+	}
+	if n.Kind() == "func_literal" {
+		return true
+	}
+	for i := uint(0); i < n.NamedChildCount(); i++ {
+		if containsGoFuncLiteral(n.NamedChild(i)) {
+			return true
+		}
+	}
+	return false
 }
