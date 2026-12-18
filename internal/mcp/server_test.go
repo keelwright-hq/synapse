@@ -103,6 +103,22 @@ func TestToolsAgainstFixtureGraph(t *testing.T) {
 		!strings.Contains(string(body), `"isError":true`) {
 		t.Fatalf("expected graceful missing-symbol error, got %s", body)
 	}
+
+	// a.go has no git stats recorded, so co_changes explains that instead of
+	// returning a bare empty list.
+	res = s.HandleMessage(context.Background(), []byte(mustJSON(t, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      5,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      "co_changes",
+			"arguments": map[string]any{"path": "a.go"},
+		},
+	})))
+	body, _ = json.Marshal(res)
+	if !strings.Contains(string(body), `\"explain\"`) || !strings.Contains(string(body), "no co-change data recorded") {
+		t.Fatalf("co_changes should explain an empty result: %s", body)
+	}
 }
 
 func isRPCError(msg mcp.JSONRPCMessage) bool {

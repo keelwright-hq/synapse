@@ -3,9 +3,11 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"strings"
 
+	synapsegit "github.com/keelwright-hq/synapse/internal/git"
 	"github.com/keelwright-hq/synapse/internal/graph"
 	"github.com/keelwright-hq/synapse/internal/rank"
 	"github.com/keelwright-hq/synapse/internal/store/badger"
@@ -87,12 +89,24 @@ var queryCoChangesCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		var explain *synapsegit.Explanation
+		if queryCoChangeExplain || len(hits) == 0 {
+			if fileNode, err := rank.CoChangeFileNode(store, args[0]); err == nil {
+				e := synapsegit.Explain(fileNode, len(hits))
+				explain = &e
+			}
+		}
 		if queryJSON {
+			if queryCoChangeExplain {
+				return writeJSON(cmd, map[string]any{"co_changes": hits, "explain": explain})
+			}
 			return writeJSON(cmd, hits)
 		}
+		w := cmd.OutOrStdout()
 		for _, h := range hits {
-			fmt.Fprintf(cmd.OutOrStdout(), "  [%.3f support=%d] %s %s\n", h.Weight, h.Support, h.ID, h.Path)
+			fmt.Fprintf(w, "  [%.3f support=%d] %s %s\n", h.Weight, h.Support, h.ID, h.Path)
 		}
+		writeCoChangeExplain(w, len(hits), explain, queryCoChangeExplain)
 		return nil
 	},
 }
@@ -174,6 +188,33 @@ func openMemberQueryStoreWithRoots(cmd *cobra.Command) (graph.Store, map[string]
 		return nil, nil, nil, err
 	}
 	return store, nil, func() { _ = store.Close() }, nil
+}
+
+var queryCoChangeExplain bool
+
+// writeCoChangeExplain prints why a co-change result is empty (always) or the
+// counts behind it (with --explain).
+func writeCoChangeExplain(w io.Writer, found int, e *synapsegit.Explanation, verbose bool) {
+	if e == nil {
+		if found == 0 {
+			fmt.Fprintln(w, "no co-change neighbors")
+		}
+		return
+	}
+	if found == 0 {
+		fmt.Fprintln(w, "no co-change neighbors:")
+	} else if verbose && len(e.Reasons) > 0 {
+		fmt.Fprintln(w, "left out:")
+	} else if !verbose {
+		return
+	}
+	for _, r := range e.Reasons {
+		fmt.Fprintf(w, "  - %s\n", r)
+	}
+	if verbose && e.Recorded {
+		fmt.Fprintf(w, "history=%s window=%s scanned=%d touching=%d single_file=%d bulk=%d below_support=%d not_indexed=%d min_support=%d\n",
+			e.History, e.Window, e.Scanned, e.Commits, e.Solo, e.Bulk, e.LowSupport, e.Unindexed, e.MinSupport)
+	}
 }
 
 func writeJSON(cmd *cobra.Command, v any) error {
@@ -397,6 +438,7 @@ func init() {
 	queryNeighborhoodCmd.Flags().BoolVar(&queryJSON, "json", false, "Emit JSON")
 	queryNeighborhoodCmd.Flags().BoolVar(&queryExplain, "explain", false, "Show per-family score breakdown")
 
+	queryCoChangesCmd.Flags().BoolVar(&queryCoChangeExplain, "explain", false, "Show the commit counts behind the result (printed anyway when the result is empty)")
 	for _, c := range []*cobra.Command{queryCoChangesCmd, queryHotPathsCmd, queryDocsCmd} {
 		c.Flags().StringVar(&queryRoot, "root", ".", "Repo root")
 		c.Flags().BoolVar(&queryJSON, "json", false, "Emit JSON")

@@ -25,6 +25,42 @@ type CoChangeHit struct {
 	EdgeTo   graph.NodeID `json:"to"`
 }
 
+// CoChangeFileNode returns the file node CoChanges reads for seed (the seed
+// itself, or the file that declares it), so callers can explain an empty or
+// short result from the git stats recorded on that node.
+func CoChangeFileNode(store graph.Store, seed string) (graph.Node, error) {
+	id, err := ResolveSeed(store, seed)
+	if err != nil {
+		id = graph.NodeID("file:" + strings.TrimPrefix(seed, "file:"))
+		if _, err2 := store.GetNode(id); err2 != nil {
+			return graph.Node{}, err
+		}
+	}
+	node, err := store.GetNode(id)
+	if err != nil {
+		return graph.Node{}, err
+	}
+	if node.Kind == parse.KindFile || node.Path == "" {
+		return node, nil
+	}
+	fileID := graph.NodeID("file:" + node.Path)
+	if rss, ok := store.(repoScopedStore); ok {
+		repo := ""
+		if u := propURI(node); u != "" {
+			if parsed, perr := uri.Parse(u); perr == nil {
+				repo = parsed.Repo
+			}
+		}
+		if repo == "" {
+			repo = rss.PinnedRepo(id)
+		}
+		if repo != "" {
+			return rss.GetNodeInRepo(repo, fileID)
+		}
+	}
+	return store.GetNode(fileID)
+}
+
 // CoChanges returns top co_committed neighbors for a seed path/symbol.
 func CoChanges(store graph.Store, seed string, limit int) ([]CoChangeHit, error) {
 	if limit <= 0 {
