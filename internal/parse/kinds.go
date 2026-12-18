@@ -68,6 +68,14 @@ const (
 	PropVarTypes = "var_types"
 	// PropRequirement marks a method a protocol declares without a body.
 	PropRequirement = "requirement"
+	// PropDispatch on a calls edge says the call names another method and
+	// reaches this one by dispatch; PropVia holds the named method's ID.
+	PropDispatch = "dispatch"
+	PropVia      = "via"
+
+	// DispatchImplementation: the target overrides or implements the method
+	// the call names on the receiver's declared type.
+	DispatchImplementation = "implementation"
 
 	ProvenanceExtracted  = "EXTRACTED"
 	ProvenanceInferred   = "INFERRED"
