@@ -115,7 +115,9 @@
 
 ### Changed
 
-- **An ambiguous name returns a ranked list instead of an error.** When a
+- **Breaking: an ambiguous name returns a ranked list and exits 0.** Scripts
+  that checked for exit code 1 should check `"ambiguous": true` in `--json`
+  output instead. When a
   symbol matches more than one node, Synapse first prefers production code
   over test and mock code (so `POST /api/orders` picks the controller over an
   MSW handler). If it still cannot pick one, the CLI prints up to 10

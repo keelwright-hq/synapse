@@ -245,7 +245,13 @@ are left unlinked on purpose. Then ask who calls a service, or whom it calls:
 synapse query services --workspace . --consumers-of api --sites 5
 synapse query services --workspace . --calls-from web
 synapse query services --workspace . --consumers-of api --depth 2
+synapse query services --workspace . --endpoint 'GET /api/orders/{id}'
 ```
+
+`--endpoint` lists the route that serves one endpoint, its handler, and the
+call sites linked to it; routes in test or mock code are listed apart as mocks.
+Any query that takes a symbol also takes a route (`/api/orders`) or a string
+constant's value.
 
 Details: [docs/http-linking.md](docs/http-linking.md).
 

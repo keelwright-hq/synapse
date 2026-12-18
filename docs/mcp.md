@@ -94,6 +94,12 @@ For cross-repo, use the same `--workspace` / `--data-dir` args as the Cursor wor
 What these three walk, and how Swift calls through typed values resolve:
 [impact-queries.md](impact-queries.md).
 
+Every `symbol`, `from` and `to` argument also takes a route (`/api/orders`,
+`GET /api/orders/{id}`, a full URL) or a string constant's value. When a name
+matches several nodes and none is the only production match, the tool returns
+an error listing up to 10 ranked candidates with their `repo://` IDs; pass one
+back. See [impact-queries.md](impact-queries.md#what-a-seed-stands-for).
+
 ### Reviewer workflow (Phase 3)
 
 1. `synapse index .` (recomputes co-change + docs links after bind).

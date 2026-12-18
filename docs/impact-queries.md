@@ -21,9 +21,37 @@ results ([mcp.md](mcp.md)). In a workspace, the walk crosses repos
 | A function or method | Itself, plus the functions and closures defined inside it |
 | A type | Itself and its members, including members declared in Swift extensions in other files |
 | A file (`file:path` or a basename) | Everything the file declares |
+| A route: `/api/orders`, `POST /api/orders/{id}`, or a full URL | The code route that serves it |
+| A string constant, by name (`ORDERS_TOPIC`) or by value (`"orders.created"`) | The constant and the code that uses it |
 
-A name that matches several declarations is rejected with the `repo://` IDs to
-choose from. Pass one of them as the seed.
+A seed is matched in this order: a `repo://` URI or node ID, then a name, then
+a route, then a constant's value. Routes match by path with parameters by
+position (`{id}`, `:id`, `<id>`, `[id]`), a case-insensitive method, and no
+trailing slash; a path without a method matches every method on it.
+
+When a seed matches several nodes, production code wins over test and mock
+code (a controller route over an MSW handler) if that leaves one. Otherwise
+the query prints up to 10 candidates, best first (definitions before files
+and modules, test and mock code last and flagged), each with the `repo://` ID
+to pass back, and exits 0. With `--json` it prints
+`{"ambiguous": true, "candidates": [...]}`.
+
+### String constants
+
+A top-level constant bound to a string literal is a `constant` node: a Go
+`const`, a Python module-level `UPPER_CASE = "..."`, or a JS/TS `const` at the
+top of a file (or `export const`). Code that uses it gets a `references` edge,
+so `affected ORDERS_TOPIC` lists the files that use the topic.
+
+- Go: a bare name links to the one constant of that name in the same package,
+  and `pkg.Name` to the one in a directory named `pkg`. Names a function
+  declares itself (parameters, locals, `range` variables) and struct-literal
+  keys are not uses.
+- Python and JS/TS: only `UPPER_CASE` names are linked as uses, to the one
+  constant of that name in the language.
+- Not indexed: constants in C#, Java, Kotlin, Swift, Ruby, PHP and C/C++;
+  non-string constants (numbers, `iota`); string literals that are not bound
+  to a constant.
 
 ## Nested functions and closures
 
