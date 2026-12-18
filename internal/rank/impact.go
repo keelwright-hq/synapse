@@ -61,7 +61,20 @@ type ImpactResult struct {
 const (
 	EdgeCallsAPI  = "calls_api"
 	EdgeHandledBy = "handled_by"
+	// EdgeCallsImpl labels a calls edge that reaches an override or
+	// implementation of the method the call names (C# dispatch through an
+	// interface or base type), not the named method itself.
+	EdgeCallsImpl = "calls_impl"
 )
+
+// edgeLabel names an edge in query output: its type, or calls_impl for a
+// dispatch call.
+func edgeLabel(e graph.Edge) string {
+	if e.Type == parse.EdgeCalls && e.Props[parse.PropDispatch] != "" {
+		return EdgeCallsImpl
+	}
+	return string(e.Type)
+}
 
 // Affected walks dependency edges backwards from seed: everything that calls,
 // references, inherits from, implements or imports it, up to depth hops. Every
@@ -256,7 +269,7 @@ func walkDependencies(store graph.Store, seed graph.NodeID, depth, limit int, di
 						other = e.To
 					}
 					or := otherRepo(e, dir, cur.repo)
-					if err := reach(or, other, string(et), d, &next); err != nil {
+					if err := reach(or, other, edgeLabel(e), d, &next); err != nil {
 						return ImpactResult{}, err
 					}
 					if dir != "in" {
@@ -269,7 +282,7 @@ func walkDependencies(store graph.Store, seed graph.NodeID, depth, limit int, di
 						return ImpactResult{}, err
 					}
 					for _, o := range outer {
-						if err := reach(or, o.ID, string(et), d, &next); err != nil {
+						if err := reach(or, o.ID, edgeLabel(e), d, &next); err != nil {
 							return ImpactResult{}, err
 						}
 					}
@@ -620,7 +633,7 @@ func ShortestPath(store graph.Store, from, to graph.NodeID, maxDepth int) (PathR
 				if _, seen := prev[e.To]; seen {
 					continue
 				}
-				prev[e.To] = hop{prev: cur, edge: string(e.Type)}
+				prev[e.To] = hop{prev: cur, edge: edgeLabel(e)}
 				if goal[e.To] && e.To != from {
 					found = e.To
 					break

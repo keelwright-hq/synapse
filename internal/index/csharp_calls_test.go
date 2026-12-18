@@ -103,13 +103,13 @@ public class OrderServiceTests {
 		caller graph.NodeID
 		want   string
 	}{
-		{ctl + "Create(string)", ifPlace},       // field typed as the interface
-		{ctl + "ViaThis()", ifSave},             // this.field
-		{ctl + "ViaProp()", ifSave},             // property
-		{ctl + "Param(IOrderService)", ifPlace}, // parameter
+		{ctl + "Create(string)", ifPlace + "," + implPlace},       // field typed as the interface, and its implementation
+		{ctl + "ViaThis()", ifSave + "," + implSave},              // this.field
+		{ctl + "ViaProp()", ifSave + "," + implSave},              // property
+		{ctl + "Param(IOrderService)", ifPlace + "," + implPlace}, // parameter
 		// A lambda parameter named like the method's does not shadow it.
-		{ctl + "Lambda(IOrderService)", ifSave + ",method:src/OrdersController.cs#OrdersController.Run(System.Func<Audit,int>)"},
-		{"method:src/OrdersController.cs#Primary.Go()", ifSave}, // primary constructor parameter
+		{ctl + "Lambda(IOrderService)", ifSave + "," + implSave + ",method:src/OrdersController.cs#OrdersController.Run(System.Func<Audit,int>)"},
+		{"method:src/OrdersController.cs#Primary.Go()", ifSave + "," + implSave}, // primary constructor parameter
 		// Audit declares two Save overloads: not one method, so not linked.
 		{ctl + "Overloaded()", "symbol:Log.Save"},
 	} {

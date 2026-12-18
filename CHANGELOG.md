@@ -4,6 +4,25 @@
 
 ### Added
 
+- **C# calls through an interface or base type reach the implementations**
+  (C#). `_orders.PlaceOrder(c)` with `_orders` declared as `IOrderService`
+  used to link only to `IOrderService.PlaceOrder`, so
+  `query affected OrderService.PlaceOrder` missed every controller that holds
+  the interface. The call now also links to `PlaceOrder` on every type that
+  implements or inherits `IOrderService` (directly or through a base class)
+  with the same parameter list. These edges are `calls` edges with
+  `dispatch=implementation` and `via=<the named method>`, and query output
+  labels them `calls_impl` instead of `calls`. Fields and properties declared
+  in a base class (`protected readonly IOrderService _orders;` in
+  `BaseController`) and methods inherited from a base type now resolve too.
+  On dotnet/eShop this adds 117 dispatch edges and resolves 19 calls that
+  were unresolved before. Limits: a call through an interface with more than
+  16 implementations links to none of them; implementations in test files
+  are linked only from test code; a method hidden with `new` instead of
+  `override` is still linked; bare calls (`Send()` inside the base class),
+  `var x = Factory()` receivers and overloaded interface methods are not
+  resolved; Java, Kotlin and Swift calls are unchanged.
+
 - **Find a route by its path** (all languages with route extraction). Every
   command that takes a symbol (`neighborhood`, `affected`, `dependencies`,
   `path`, and the MCP tools) now accepts `/api/orders`, `post /api/orders/{id}`,
