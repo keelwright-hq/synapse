@@ -27,6 +27,20 @@
   absolute URL whose host comes from an env var or config. Known risk: a
   third-party URL whose path equals one member's route exactly would link.
 
+- **`query co-changes` says why a result is empty** (all languages). An empty
+  answer now prints the reasons from the last index, and `--explain` prints the
+  commit counts for any result (with `--json`, output becomes
+  `{"co_changes": [...], "explain": {...}}`; without `--explain` the JSON array
+  is unchanged). The MCP `co_changes` tool always returns an `explain` field.
+  Example, a file only ever committed on its own:
+  `no co-change neighbors: - 25 commits of 26 changed only this file
+  (single-file commits are not counted)`. Reasons covered: single-file commits,
+  bulk commits (over 100 files), partners below minimum support (2 shared
+  commits), partners that are not graph files (docs, config, deleted paths),
+  the scan window, shallow clones and an index root with no git repository. Re-index once to
+  record the counts; a graph from an older Synapse says so instead. Renames are
+  not detected: a renamed file's history before the rename is not counted.
+
 - **ASP.NET Core routes are extracted** (C#). Attribute routes on controllers
   (`[Route]` on the class and action, `[HttpGet]`/`[HttpPost]`/... with or
   without a template, `[controller]`, `[action]` and `[area]` tokens, and
@@ -92,6 +106,18 @@
   namespaces (no edge is made, as in the other languages).
 
 ### Fixed
+
+- **Shallow clones get co-change from the history they have** (all
+  languages). `index` used to log `WARN git co-change analyze err="object not
+  found"` and skip co-change entirely in any `git clone --depth N` checkout,
+  then print `index complete ... errors=0`. The walk now stops at the shallow
+  boundary, so a depth-10 clone still links files changed together in its
+  last 9 commits. `index` and `index --workspace` print a `degraded:` line
+  after the summary when a feature is partial or skipped, for example
+  `degraded: co-change skipped (shallow clone: 1 commit of history, none
+  usable)` (followed by a `git fetch --unshallow` hint), or `co-change skipped
+  (no git repository at the index root)`. The exit code does not change. `--report` output
+  does not show degraded features yet.
 
 - **A class name no longer resolves as ambiguous because of its constructor**
   (C#, Java). `synapse query affected OrdersController` failed with

@@ -71,6 +71,15 @@ type Pair struct {
 
 // Walk returns commit file sets via go-git (no git CLI).
 func Walk(repoRoot string, opts Options) ([]CommitFiles, error) {
+	out, _, err := walk(repoRoot, opts)
+	return out, err
+}
+
+// walk is Walk plus the counts that explain what was skipped and why. In a
+// shallow clone it stops at the shallow boundary instead of failing on the
+// missing parent objects, so co-change uses the history that is present.
+func walk(repoRoot string, opts Options) ([]CommitFiles, WalkStats, error) {
+	st := WalkStats{PerFile: map[string]*FileStats{}}
 	if opts.MaxCommits <= 0 {
 		opts.MaxCommits = 500
 	}
@@ -87,37 +96,62 @@ func Walk(repoRoot string, opts Options) ([]CommitFiles, error) {
 	}
 	r, err := openRepo(repoRoot)
 	if err != nil {
-		return nil, fmt.Errorf("git walk: %w", err)
+		return nil, st, fmt.Errorf("git walk: %w", err)
 	}
-	iter, err := r.Log(&git.LogOptions{Order: git.LogOrderCommitterTime})
+	head, err := r.Head()
 	if err != nil {
 		if errors.Is(err, plumbing.ErrReferenceNotFound) {
-			return nil, nil
+			return nil, st, nil
 		}
-		return nil, fmt.Errorf("git log: %w", err)
+		return nil, st, fmt.Errorf("git log: %w", err)
 	}
+	headCommit, err := r.CommitObject(head.Hash())
+	if err != nil {
+		return nil, st, fmt.Errorf("git log: %w", err)
+	}
+	// Parents of shallow commits are not in the object store. Mark them seen so
+	// the walk ends at the boundary instead of failing with "object not found".
+	boundary := map[plumbing.Hash]bool{}
+	var ignore []plumbing.Hash
+	if shallow, err := r.Storer.Shallow(); err == nil && len(shallow) > 0 {
+		st.Shallow = true
+		for _, h := range shallow {
+			boundary[h] = true
+			if c, err := r.CommitObject(h); err == nil {
+				ignore = append(ignore, c.ParentHashes...)
+			}
+		}
+	}
+	iter := object.NewCommitIterCTime(headCommit, nil, ignore)
 	defer iter.Close()
 
-	var (
-		out     []CommitFiles
-		scanned int
-	)
+	var out []CommitFiles
 	err = iter.ForEach(func(c *object.Commit) error {
 		if !opts.Since.IsZero() && c.Committer.When.Before(opts.Since) {
+			st.Truncated = true
 			return errStopWalk
 		}
-		if scanned >= maxScan {
+		if st.Scanned >= maxScan {
+			st.Truncated = true
 			return errStopWalk
 		}
-		scanned++
+		st.Scanned++
 		// Merge commits replay changes already counted on the merged branch's
 		// own commits; counting them too would double co-change support.
 		if c.NumParents() > 1 {
+			st.Merges++
+			return nil
+		}
+		// A shallow boundary commit has no parent to diff against; diffing it
+		// against the empty tree would make one bogus all-files commit.
+		if boundary[c.Hash] && c.NumParents() > 0 {
+			st.Boundary++
 			return nil
 		}
 		names, err := changedPaths(c)
 		if err != nil {
-			// Empty trees / unreadable diffs — skip quietly.
+			// Empty trees / unreadable diffs — counted, otherwise skipped.
+			st.Unreadable++
 			return nil
 		}
 		paths := make([]string, 0, len(names))
@@ -133,7 +167,35 @@ func Walk(repoRoot string, opts Options) ([]CommitFiles, error) {
 			seen[p] = struct{}{}
 			paths = append(paths, p)
 		}
-		if len(paths) < 2 || len(paths) > maxFiles {
+		if len(paths) == 0 {
+			return nil
+		}
+		kind := commitMulti
+		switch {
+		case len(paths) == 1:
+			kind = commitSolo
+			st.Solo++
+		case len(paths) > maxFiles:
+			kind = commitBulk
+			st.Bulk++
+		default:
+			st.MultiFile++
+		}
+		for _, p := range paths {
+			fs := st.PerFile[p]
+			if fs == nil {
+				fs = &FileStats{}
+				st.PerFile[p] = fs
+			}
+			fs.Commits++
+			switch kind {
+			case commitSolo:
+				fs.Solo++
+			case commitBulk:
+				fs.Bulk++
+			}
+		}
+		if kind != commitMulti {
 			return nil
 		}
 		sort.Strings(paths)
@@ -143,20 +205,36 @@ func Walk(repoRoot string, opts Options) ([]CommitFiles, error) {
 			Paths: paths,
 		})
 		if len(out) >= opts.MaxCommits {
+			st.Truncated = true
 			return errStopWalk
 		}
 		return nil
 	})
 	if err != nil && !errors.Is(err, errStopWalk) {
-		return nil, err
+		return nil, st, err
 	}
-	return out, nil
+	return out, st, nil
 }
+
+type commitKind int
+
+const (
+	commitMulti commitKind = iota
+	commitSolo
+	commitBulk
+)
 
 // Aggregate builds pairwise co-change weights with recency decay and min-support.
 func Aggregate(commits []CommitFiles, opts Options) []Pair {
+	out, _ := aggregate(commits, opts)
+	return out
+}
+
+// aggregate is Aggregate plus, per path, how many partner files were dropped
+// for sharing fewer than MinSupport commits with it.
+func aggregate(commits []CommitFiles, opts Options) ([]Pair, map[string]int) {
 	if opts.MinSupport <= 0 {
-		opts.MinSupport = 2
+		opts.MinSupport = DefaultMinSupport
 	}
 	if opts.HalfLifeDays <= 0 {
 		opts.HalfLifeDays = 90
@@ -206,11 +284,14 @@ func Aggregate(commits []CommitFiles, opts Options) []Pair {
 		}
 	}
 	out := make([]Pair, 0, len(pairs))
+	low := map[string]int{}
 	for k, a := range pairs {
+		parts := strings.SplitN(k, "\x00", 2)
 		if a.support < opts.MinSupport {
+			low[parts[0]]++
+			low[parts[1]]++
 			continue
 		}
-		parts := strings.SplitN(k, "\x00", 2)
 		out = append(out, Pair{
 			A: parts[0], B: parts[1],
 			Support: a.support, Weight: a.weight, LastHash: a.lastHash,
@@ -222,35 +303,79 @@ func Aggregate(commits []CommitFiles, opts Options) []Pair {
 		}
 		return out[i].A+out[i].B < out[j].A+out[j].B
 	})
-	return out
+	return out, low
 }
 
 // Analyze walks history and upserts co_committed edges between existing file nodes.
 // Soft-skips when repoRoot is not a git repository. Writes to the member store only.
 func Analyze(store graph.Store, repoRoot string, opts Options) (int, error) {
+	rep := AnalyzeReport(store, repoRoot, opts)
+	switch rep.Status {
+	case StatusNoCommits:
+		return 0, ErrNoCommits
+	case StatusError:
+		return 0, rep.Err
+	}
+	return rep.Edges, nil
+}
+
+// AnalyzeReport is Analyze with a report of what history was read and what was
+// skipped. It also records per-file counts on file nodes (see Explain), so a
+// later empty co-change query can say why it is empty.
+func AnalyzeReport(store graph.Store, repoRoot string, opts Options) Report {
+	if opts.MinSupport <= 0 {
+		opts.MinSupport = DefaultMinSupport
+	}
+	if opts.MaxFilesPerCommit <= 0 {
+		opts.MaxFilesPerCommit = DefaultMaxFilesPerCommit
+	}
+	rep := Report{Status: StatusOK, MinSupport: opts.MinSupport, MaxFiles: opts.MaxFilesPerCommit}
 	r, err := openRepo(repoRoot)
 	if err != nil {
-		return 0, nil
+		rep.Status = StatusNotGit
+		rep.Err = writeFileStats(store, rep, WalkStats{}, nil, nil)
+		if rep.Err != nil {
+			rep.Status = StatusError
+		}
+		return rep
 	}
 	if _, err := r.Head(); errors.Is(err, plumbing.ErrReferenceNotFound) {
-		return 0, ErrNoCommits
+		rep.Status = StatusNoCommits
+		if err := writeFileStats(store, rep, WalkStats{}, nil, nil); err != nil {
+			rep.Status, rep.Err = StatusError, err
+		}
+		return rep
 	}
-	commits, err := Walk(repoRoot, opts)
+	commits, ws, err := walk(repoRoot, opts)
 	if err != nil {
-		return 0, err
+		rep.Status, rep.Err = StatusError, err
+		return rep
+	}
+	rep.Scanned, rep.MultiFile, rep.Solo, rep.Bulk = ws.Scanned, ws.MultiFile, ws.Solo, ws.Bulk
+	rep.Merges, rep.Boundary, rep.Truncated = ws.Merges, ws.Boundary, ws.Truncated
+	rep.Unreadable = ws.Unreadable
+	if ws.Shallow {
+		rep.Status = StatusShallow
 	}
 	if err := clearCoCommittedEdges(store); err != nil {
-		return 0, err
+		rep.Status, rep.Err = StatusError, err
+		return rep
 	}
-	pairs := Aggregate(commits, opts)
-	n := 0
+	pairs, low := aggregate(commits, opts)
+	unindexed := map[string]int{}
 	for _, p := range pairs {
 		fromID := graph.NodeID("file:" + p.A)
 		toID := graph.NodeID("file:" + p.B)
-		if _, err := store.GetNode(fromID); err != nil {
-			continue
-		}
-		if _, err := store.GetNode(toID); err != nil {
+		_, errA := store.GetNode(fromID)
+		_, errB := store.GetNode(toID)
+		if errA != nil || errB != nil {
+			// The partner is not a graph file (docs, config, deleted path).
+			if errA == nil {
+				unindexed[p.A]++
+			}
+			if errB == nil {
+				unindexed[p.B]++
+			}
 			continue
 		}
 		edge := graph.Edge{
@@ -265,11 +390,15 @@ func Analyze(store graph.Store, repoRoot string, opts Options) (int, error) {
 			},
 		}
 		if err := store.PutEdge(edge); err != nil {
-			return n, err
+			rep.Status, rep.Err = StatusError, err
+			return rep
 		}
-		n++
+		rep.Edges++
 	}
-	return n, nil
+	if err := writeFileStats(store, rep, ws, low, unindexed); err != nil {
+		rep.Status, rep.Err = StatusError, err
+	}
+	return rep
 }
 
 func clearCoCommittedEdges(s graph.Store) error {
