@@ -1,0 +1,68 @@
+{"repo": "mesh", "repo_commit": "fe904c8", "tasks": [
+ {"id": "cs-interface-impact",
+  "question": "Which files are affected if the IOrderService interface changes (implementations, DI registration, constructor injection, tests)?",
+  "expected": [["src/Services/OrderService.cs"], ["src/Controllers/OrdersController.cs"], ["src/Program.cs"], ["tests/OrdersControllerTests.cs"]],
+  "approaches": {
+   "grep": ["grep -rlw IOrderService --include='*.cs' ."],
+   "synapse": ["{syn} query affected IOrderService"]}},
+ {"id": "cs-repository-usage",
+  "question": "Which files use IOrderRepository (implementation, DI registration, injection, mocks)?",
+  "expected": [["src/Data/SqlOrderRepository.cs"], ["src/Services/OrderService.cs"], ["src/Program.cs"], ["tests/OrderServiceTests.cs"]],
+  "approaches": {
+   "grep": ["grep -rlw IOrderRepository --include='*.cs' ."],
+   "synapse": ["{syn} query affected IOrderRepository"]}},
+ {"id": "cs-type-usage",
+  "question": "Which files use the Order model type?",
+  "expected": [["src/Services/IOrderService.cs"], ["src/Services/OrderService.cs"], ["src/Data/IOrderRepository.cs"], ["src/Data/SqlOrderRepository.cs"], ["src/Controllers/OrdersController.cs"]],
+  "approaches": {
+   "grep": ["grep -rlw Order --include='*.cs' ."],
+   "synapse": ["{syn} query affected Order"]}},
+ {"id": "cs-inheritance",
+  "question": "Which classes extend DiscountPolicy?",
+  "expected": [["LoyaltyDiscount"], ["SeasonalDiscount"]],
+  "approaches": {
+   "grep": ["grep -rnE ':[[:space:]]*DiscountPolicy\\b' --include='*.cs' ."],
+   "synapse": ["{syn} query affected DiscountPolicy"]}},
+ {"id": "cs-ambiguous-class",
+  "question": "Which files are affected if the OrderService class (not the interface) changes?",
+  "expected": [["src/Program.cs"], ["tests/OrderServiceTests.cs"]],
+  "approaches": {
+   "grep": ["grep -rlw OrderService --include='*.cs' ."],
+   "synapse": ["{syn} query affected OrderService", "{syn} query affected 'repo://orders-api/src/Services/OrderService.cs#type:OrderService'"]}},
+ {"id": "cs-callers",
+  "question": "What calls PlaceOrder?",
+  "expected": [["OrdersController.Create", "Create(CreateOrderRequest"], ["PlaceOrderSavesTheOrder"]],
+  "approaches": {
+   "grep": ["grep -rn -B 5 'PlaceOrder(' --include='*.cs' ."],
+   "synapse": ["{syn} query affected PlaceOrder", "{syn} query affected 'repo://orders-api/src/Services/IOrderService.cs#method:IOrderService.PlaceOrder(string,IList<OrderLine>)'", "{syn} query affected 'repo://orders-api/src/Services/OrderService.cs#method:OrderService.PlaceOrder(string,IList<OrderLine>)'"]}},
+ {"id": "cs-dependencies",
+  "question": "Which local files does OrdersController.cs depend on?",
+  "expected": [["src/Services/IOrderService.cs"], ["src/Models/Order.cs"], ["src/Models/OrderSummary.cs"], ["src/Controllers/CreateOrderRequest.cs"]],
+  "approaches": {
+   "grep": ["cat orders-api/src/Controllers/OrdersController.cs", "grep -rlE '(class|interface|record) (IOrderService|Order|OrderSummary|CreateOrderRequest)\\b' --include='*.cs' orders-api/src"],
+   "synapse": ["{syn} query dependencies OrdersController.cs"]}},
+ {"id": "http-provider-web",
+  "question": "Which code serves the summary request that web's loadOrderSummary sends?",
+  "expected": [["OrdersController.GetSummary", "GetSummary()"]],
+  "approaches": {
+   "grep": ["grep -n -A 2 'async function loadOrderSummary' web/src/api/orders.ts", "grep -rn -A 2 -E '\\[(Route|HttpGet)' --include='*.cs' orders-api/src/Controllers"],
+   "synapse": ["{syn} query services --calls-from web --sites 5", "{syn} query dependencies loadOrderSummary"]}},
+ {"id": "http-provider-mobile",
+  "question": "Which code serves the request that mobile's fetchOrder sends?",
+  "expected": [["OrdersController.GetById", "GetById(Guid"]],
+  "approaches": {
+   "grep": ["grep -n -A 2 'async function fetchOrder(' mobile/src/ordersClient.ts", "grep -rn -A 2 -E '\\[(Route|HttpGet)' --include='*.cs' orders-api/src/Controllers"],
+   "synapse": ["{syn} query services --calls-from mobile --sites 5", "{syn} query dependencies fetchOrder"]}},
+ {"id": "http-consumers",
+  "question": "Which client functions call the orders summary endpoint (GET /api/orders/summary), not counting mocks?",
+  "expected": [["loadOrderSummary"], ["fetchOrderSummary"]],
+  "approaches": {
+   "grep": ["grep -rn -B 2 'api/orders/summary' --include='*.ts' web/src mobile/src | grep -v -e '/mocks/' -e '/test/'"],
+   "synapse": ["{syn} query services --consumers-of orders-api --sites 10", "{syn} query neighborhood 'GET /api/orders/summary'"]}},
+ {"id": "http-route-by-path",
+  "question": "Which handler serves POST /api/orders?",
+  "expected": [["OrdersController.Create", "Create(CreateOrderRequest"]],
+  "approaches": {
+   "grep": ["grep -rn -A 2 -E '\\[(Route|HttpPost)' --include='*.cs' orders-api/src/Controllers"],
+   "synapse": ["{syn} query neighborhood '/api/orders'", "{syn} query neighborhood 'POST /api/orders'"]}}
+]}

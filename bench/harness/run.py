@@ -14,7 +14,11 @@ as the fallback an agent would need to finish the job.
 Usage:
   run.py --repo PATH --graph PATH/graphify-out/graph.json \
          --synapse PATH/synapse --data-dir PATH [--tasks tasks.example.json] \
-         [--out results.json] [--raw-dir DIR]
+         [--out results.json] [--raw-dir DIR] [--approaches grep,synapse]
+
+--approaches picks which approaches to run (default: all three). grep is
+always required, because it is the fallback. --graph is only required when
+graphify runs.
 
 Raw command outputs may contain source code; they are written only to
 --raw-dir (if given), never to results.json.
@@ -62,7 +66,7 @@ def check_commit(repo, want):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--repo", required=True)
-    ap.add_argument("--graph", required=True)
+    ap.add_argument("--graph", default=None, help="Graphify graph.json (required when graphify runs)")
     ap.add_argument("--synapse", required=True)
     ap.add_argument("--data-dir", required=True)
     ap.add_argument("--repo-name", default=None, help="synapse --repo name (default: tasks.json repo)")
@@ -70,7 +74,15 @@ def main():
     ap.add_argument("--out", default="results.json")
     ap.add_argument("--raw-dir", default=None)
     ap.add_argument("--workspace", default=None, help="synapse.yaml: run Synapse federated over a workspace instead of one repo")
+    ap.add_argument("--approaches", default=",".join(APPROACHES), help="comma-separated subset of grep,graphify,synapse; grep is required")
     args = ap.parse_args()
+
+    approaches = tuple(a for a in APPROACHES if a in args.approaches.split(","))
+    unknown = set(args.approaches.split(",")) - set(APPROACHES)
+    if unknown or "grep" not in approaches:
+        sys.exit(f"run.py: --approaches must be a subset of {','.join(APPROACHES)} that includes grep")
+    if "graphify" in approaches and not args.graph:
+        sys.exit("run.py: --graph is required when graphify runs")
 
     spec = json.load(open(args.tasks))
     repo = os.path.abspath(args.repo)
@@ -78,14 +90,14 @@ def main():
     name = args.repo_name or spec["repo"]
     scope = ["--workspace", os.path.abspath(args.workspace)] if args.workspace else ["--repo", name]
     syn = " ".join(shlex.quote(x) for x in [os.path.abspath(args.synapse), *scope, "--data-dir", os.path.abspath(args.data_dir)])
-    subs = {"{graph}": shlex.quote(os.path.abspath(args.graph)), "{syn}": syn, "{root}": shlex.quote(repo)}
+    subs = {"{graph}": shlex.quote(os.path.abspath(args.graph or "")), "{syn}": syn, "{root}": shlex.quote(repo)}
     if args.raw_dir:
         os.makedirs(args.raw_dir, exist_ok=True)
 
     results = []
     for task in spec["tasks"]:
         row = {"id": task["id"], "question": task["question"], "approaches": {}}
-        for appr in APPROACHES:
+        for appr in approaches:
             text, chars, steps = "", 0, []
             for tmpl in task["approaches"][appr]:
                 cmd = tmpl
@@ -113,7 +125,7 @@ def main():
                 with open(os.path.join(args.raw_dir, f"{task['id']}.{appr}.txt"), "w") as f:
                     f.write(text)
         base = row["approaches"]["grep"]
-        for appr in APPROACHES:
+        for appr in approaches:
             a = row["approaches"][appr]
             a["fallback_to_grep"] = not a["complete"] and appr != "grep"
             a["est_tokens_to_answer"] = a["est_tokens"] + (base["est_tokens"] if a["fallback_to_grep"] else 0)
@@ -121,7 +133,7 @@ def main():
         results.append(row)
 
     totals = {}
-    for appr in APPROACHES:
+    for appr in approaches:
         rows = [r["approaches"][appr] for r in results]
         totals[appr] = {
             "est_tokens": sum(a["est_tokens"] for a in rows),
@@ -144,16 +156,17 @@ def main():
         f.write("\n")
 
     w = sys.stdout.write
-    w(f"{'task':<13}" + "".join(f"{a + ' tok':>14}{'found':>8}" for a in APPROACHES) + "\n")
+    iw = max([13] + [len(r["id"]) + 2 for r in results])
+    w(f"{'task':<{iw}}" + "".join(f"{a + ' tok':>14}{'found':>8}" for a in approaches) + "\n")
     for r in results:
-        w(f"{r['id']:<13}")
-        for appr in APPROACHES:
+        w(f"{r['id']:<{iw}}")
+        for appr in approaches:
             a = r["approaches"][appr]
             mark = "" if a["complete"] else "*"
             w(f"{a['est_tokens']:>14,}{str(a['found']) + '/' + str(a['expected']) + mark:>8}")
         w("\n")
-    w(f"{'total':<13}" + "".join(f"{totals[a]['est_tokens']:>14,}{str(totals[a]['tasks_complete']) + '/' + str(len(results)):>8}" for a in APPROACHES) + "\n")
-    w(f"{'to answer':<13}" + "".join(f"{totals[a]['est_tokens_to_answer']:>14,}{'':>8}" for a in APPROACHES) + "\n")
+    w(f"{'total':<{iw}}" + "".join(f"{totals[a]['est_tokens']:>14,}{str(totals[a]['tasks_complete']) + '/' + str(len(results)):>8}" for a in approaches) + "\n")
+    w(f"{'to answer':<{iw}}" + "".join(f"{totals[a]['est_tokens_to_answer']:>14,}{'':>8}" for a in approaches) + "\n")
     w("* incomplete answer; 'to answer' adds the grep/read cost as fallback\n")
 
 
