@@ -1,6 +1,7 @@
 package parse
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 
@@ -53,6 +54,9 @@ func walkCSharp(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 			id := typeID(b.path, name)
 			b.putSpan(n, graph.Node{ID: id, Kind: KindType, Name: name, Path: b.path})
 			b.edge(module, id, EdgeContains)
+			if n.Kind() == "interface_declaration" {
+				b.setProp(id, PropTypeKind, "interface")
+			}
 			current = id
 		}
 		for i := uint(0); i < n.NamedChildCount(); i++ {
@@ -110,6 +114,7 @@ func walkCSharp(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 			}
 			b.putSpan(n, graph.Node{ID: id, Kind: kind, Name: name, Path: b.path})
 			b.edge(module, id, EdgeContains)
+			recordCSharpMemberShape(b, n, id)
 			// Return type, parameters, constructor initializer and body all
 			// belong to the method.
 			typed := recordCSharpTypeFields(b, n, id)
@@ -159,21 +164,13 @@ func walkCSharp(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 
 	case "invocation_expression":
 		if current != "" {
-			fn := field(n, "function")
-			name := calleeName(b, fn)
-			if name == "" && fn != nil {
-				if fn.Kind() == "member_access_expression" {
-					if nameNode := field(fn, "name"); nameNode != nil {
-						name = b.text(nameNode)
-					}
-				} else {
-					name = b.text(fn)
-				}
-			}
-			if name != "" {
+			if name := csharpInvocationName(b, n); name != "" {
 				sid := symbolID(name)
 				b.put(graph.Node{ID: sid, Kind: KindSymbol, Name: name})
 				b.edge(current, sid, EdgeCalls)
+				if !strings.ContainsAny(name, ",()") {
+					b.addListProp(current, PropCallArgs, name+"("+strings.Join(csharpArgKinds(b, field(n, "arguments")), ";")+")")
+				}
 			}
 		}
 		for i := uint(0); i < n.NamedChildCount(); i++ {
@@ -353,7 +350,13 @@ func csharpParamSig(b *builder, decl *tree_sitter.Node) string {
 	var parts []string
 	for i := uint(0); i < params.NamedChildCount(); i++ {
 		c := params.NamedChild(i)
-		if c == nil || c.Kind() != "parameter" {
+		if c == nil {
+			continue
+		}
+		if c.Kind() != "parameter" {
+			if csharpParamsArrayType(c) {
+				parts = append(parts, compactType(b.text(c)))
+			}
 			continue
 		}
 		if typ := field(c, "type"); typ != nil {
@@ -361,6 +364,17 @@ func csharpParamSig(b *builder, decl *tree_sitter.Node) string {
 		}
 	}
 	return strings.Join(parts, ",")
+}
+
+// csharpParamsArrayType reports the type node of a `params T[] xs`
+// parameter, which the grammar puts directly in the parameter list rather
+// than in a parameter node.
+func csharpParamsArrayType(c *tree_sitter.Node) bool {
+	switch c.Kind() {
+	case "parameter", "identifier", "attribute_list", "comment":
+		return false
+	}
+	return true
 }
 
 // recordCSharpVarType notes on owner that the variable, field, property or
@@ -381,6 +395,22 @@ func recordCSharpVarType(b *builder, owner graph.NodeID, nameNode, typ, value *t
 			switch value.Kind() {
 			case "object_creation_expression", "cast_expression":
 				typ = field(value, "type")
+			case "invocation_expression", "await_expression":
+				// `var x = Factory()`: typed at index time from the
+				// callee's return type.
+				prefix, inv := "", value
+				if value.Kind() == "await_expression" {
+					prefix = "await:"
+					inv = nil
+					if value.NamedChildCount() > 0 {
+						inv = value.NamedChild(value.NamedChildCount() - 1)
+					}
+				}
+				if inv != nil && inv.Kind() == "invocation_expression" {
+					if callee := csharpInvocationName(b, inv); callee != "" && !strings.ContainsAny(callee, ",()=") {
+						b.addListProp(owner, PropVarCalls, name+"="+prefix+callee)
+					}
+				}
 			}
 		}
 	}
@@ -420,4 +450,181 @@ func inCSharpLambda(n *tree_sitter.Node) bool {
 		}
 	}
 	return false
+}
+
+// csharpInvocationName returns the callee name of an invocation, as call
+// edges record it: `Save`, `_orders.PlaceOrder`, `this.repo.Get`.
+func csharpInvocationName(b *builder, inv *tree_sitter.Node) string {
+	fn := field(inv, "function")
+	name := calleeName(b, fn)
+	if name == "" && fn != nil {
+		if fn.Kind() == "member_access_expression" {
+			if nameNode := field(fn, "name"); nameNode != nil {
+				name = b.text(nameNode)
+			}
+		} else {
+			name = b.text(fn)
+		}
+	}
+	return name
+}
+
+// csharpDispatchModifiers are the method modifiers dispatch resolution reads.
+var csharpDispatchModifiers = map[string]bool{"abstract": true, "new": true, "override": true, "sealed": true, "virtual": true}
+
+// recordCSharpMemberShape records what overload and dispatch resolution need
+// about a method: its dispatch modifiers, the repo type it returns, and its
+// arity when optional or params parameters make it a range.
+func recordCSharpMemberShape(b *builder, decl *tree_sitter.Node, id graph.NodeID) {
+	for i := uint(0); i < decl.NamedChildCount(); i++ {
+		if c := decl.NamedChild(i); c != nil && c.Kind() == "modifier" {
+			if m := strings.TrimSpace(b.text(c)); csharpDispatchModifiers[m] {
+				b.addListProp(id, PropModifiers, m)
+			}
+		}
+	}
+	if ret := field(decl, "returns"); ret != nil {
+		if r := csharpReturnName(b, ret); r != "" {
+			b.setProp(id, PropReturns, r)
+		}
+	}
+	params := field(decl, "parameters")
+	if params == nil {
+		return
+	}
+	total, optional, variadic := 0, 0, false
+	for i := uint(0); i < params.NamedChildCount(); i++ {
+		c := params.NamedChild(i)
+		if c == nil {
+			continue
+		}
+		if c.Kind() != "parameter" {
+			if csharpParamsArrayType(c) {
+				total++
+				variadic = true
+			}
+			continue
+		}
+		total++
+		name, typ := field(c, "name"), field(c, "type")
+		for j := uint(0); j < c.NamedChildCount(); j++ {
+			d := c.NamedChild(j)
+			if d == nil || sameNode(d, name) || sameNode(d, typ) {
+				continue
+			}
+			if k := d.Kind(); k == "attribute_list" || k == "modifier" || k == "parameter_modifier" {
+				continue
+			}
+			optional++ // a default value
+			break
+		}
+	}
+	switch {
+	case variadic:
+		b.setProp(id, PropArity, fmt.Sprintf("%d+", total-1-optional))
+	case optional > 0:
+		b.setProp(id, PropArity, fmt.Sprintf("%d-%d", total-optional, total))
+	}
+}
+
+// csharpReturnName returns the one repo type a return type names, or
+// "await:T" for Task<T> and ValueTask<T>, or "".
+func csharpReturnName(b *builder, ret *tree_sitter.Node) string {
+	t := ret
+	for t != nil && (t.Kind() == "qualified_name" || t.Kind() == "alias_qualified_name") {
+		t = field(t, "name")
+	}
+	if t != nil && t.Kind() == "generic_name" {
+		var id string
+		var args *tree_sitter.Node
+		for i := uint(0); i < t.NamedChildCount(); i++ {
+			switch c := t.NamedChild(i); c.Kind() {
+			case "identifier":
+				id = b.text(c)
+			case "type_argument_list":
+				args = c
+			}
+		}
+		if (id == "Task" || id == "ValueTask") && args != nil && args.NamedChildCount() == 1 {
+			if names := csharpTypeNames(b, args.NamedChild(0)); len(names) == 1 {
+				return "await:" + names[0]
+			}
+			return ""
+		}
+	}
+	if names := csharpTypeNames(b, ret); len(names) == 1 {
+		return names[0]
+	}
+	return ""
+}
+
+// csharpArgKinds describes each argument for overload resolution: a literal
+// kind, $name for a variable (this.x gives $this.x), the type of `new T()`
+// or `(T)x`, or ? when unknown (named, ref and out arguments included).
+func csharpArgKinds(b *builder, args *tree_sitter.Node) []string {
+	var out []string
+	if args == nil {
+		return out
+	}
+	for i := uint(0); i < args.NamedChildCount(); i++ {
+		a := args.NamedChild(i)
+		if a == nil || a.Kind() != "argument" {
+			continue
+		}
+		out = append(out, csharpArgKind(b, a))
+	}
+	return out
+}
+
+func csharpArgKind(b *builder, a *tree_sitter.Node) string {
+	if a.NamedChildCount() != 1 {
+		return "?" // named argument (`name: value`)
+	}
+	if t := strings.TrimSpace(b.text(a)); strings.HasPrefix(t, "ref ") || strings.HasPrefix(t, "out ") || strings.HasPrefix(t, "in ") {
+		return "?"
+	}
+	e := a.NamedChild(0)
+	switch e.Kind() {
+	case "integer_literal":
+		t := strings.ToLower(b.text(e))
+		switch {
+		case strings.HasSuffix(t, "ul") || strings.HasSuffix(t, "lu"):
+			return "ulong"
+		case strings.HasSuffix(t, "l"):
+			return "long"
+		case strings.HasSuffix(t, "u"):
+			return "uint"
+		}
+		return "int"
+	case "real_literal":
+		t := strings.ToLower(b.text(e))
+		switch {
+		case strings.HasSuffix(t, "f"):
+			return "float"
+		case strings.HasSuffix(t, "m"):
+			return "decimal"
+		}
+		return "double"
+	case "string_literal", "verbatim_string_literal", "raw_string_literal", "interpolated_string_expression":
+		return "string"
+	case "character_literal":
+		return "char"
+	case "boolean_literal":
+		return "bool"
+	case "null_literal":
+		return "null"
+	case "identifier":
+		return "$" + b.text(e)
+	case "member_access_expression":
+		if x := field(e, "expression"); x != nil && (x.Kind() == "this_expression" || b.text(x) == "this") {
+			if nm := field(e, "name"); nm != nil {
+				return "$this." + b.text(nm)
+			}
+		}
+	case "object_creation_expression", "cast_expression":
+		if names := csharpTypeNames(b, field(e, "type")); len(names) == 1 {
+			return names[0]
+		}
+	}
+	return "?"
 }

@@ -115,7 +115,6 @@ public class ControllerTests { public void Run(IOrderService s) { s.Save(); } }
 		ifP  = "method:src/Contracts.cs#IOrderService.PlaceOrder(string)"
 		ifS  = "method:src/Contracts.cs#IOrderService.Save()"
 		impP = "method:src/Impl.cs#OrderService.PlaceOrder(string)"
-		audP = "method:src/Impl.cs#AuditedOrderService.PlaceOrder(string)"
 		impS = "method:src/Impl.cs#OrderService.Save()"
 		send = "method:src/Contracts.cs#Notifier.Send(string)"
 		log  = "method:src/Contracts.cs#Notifier.Log()"
@@ -126,7 +125,8 @@ public class ControllerTests { public void Run(IOrderService s) { s.Save(); } }
 	}{
 		// Field declared on the base controller; the interface method plus
 		// both implementations (transitively through OrderService).
-		{ctl + "Create()", []out{{ifP, ""}, {audP, ifP}, {impP, ifP}}},
+		// AuditedOrderService hides PlaceOrder with `new`: not a dispatch target.
+		{ctl + "Create()", []out{{ifP, ""}, {impP, ifP}}},
 		// OrderService overloads Save: the parameter list picks Save(), not Save(int).
 		{ctl + "SaveOne()", []out{{ifS, ""}, {impS, ifS}}},
 		// Abstract base method through an inherited property.
@@ -134,9 +134,8 @@ public class ControllerTests { public void Run(IOrderService s) { s.Save(); } }
 		// Non-overridden base method: no dispatch edges.
 		{ctl + "LogIt()", []out{{log, ""}}},
 		// A direct call keeps its plain edge even when another call dispatches
-		// to it. AuditedOrderService hides PlaceOrder with `new`, which the
-		// index does not see: a known false dispatch edge.
-		{ctl + "Direct(OrderService,IOrderService)", []out{{ifP, ""}, {audP, ifP}, {impP, ""}}},
+		// to it.
+		{ctl + "Direct(OrderService,IOrderService)", []out{{ifP, ""}, {impP, ""}}},
 		// Generic interface: Add(T) is implemented as Add(Order).
 		{ctl + "Repo(IRepository<Order>)", []out{{"method:src/Contracts.cs#IRepository.Add(T)", ""}, {"method:src/Impl.cs#OrderRepository.Add(Order)", "method:src/Contracts.cs#IRepository.Add(T)"}}},
 		// Method declared on the base type of the receiver's type.
