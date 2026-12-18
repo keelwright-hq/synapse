@@ -39,6 +39,43 @@
   in the package named by `pkg.Name`); string literals that are not bound to a
   constant cannot be looked up.
 
+- **C# calls resolve through the receiver's declared type** (C#). A call
+  `x.Method()` or `this.x.Method()` now links to `Method` on x's type when x
+  is a field, property, method or primary-constructor parameter, an explicitly
+  typed local, or `var x = new T(...)` / `var x = (T)y`. Example: in
+  `OrdersController`, `_orders.PlaceOrder(...)` with
+  `private readonly IOrderService _orders` now calls
+  `IOrderService.PlaceOrder`, so `query affected` on that method lists
+  `OrdersController.Create`. Before, two methods named `PlaceOrder` left the
+  call unresolved. Not yet: receivers declared in a base class,
+  `var x = Factory()`, pattern variables, `x?.Method()`, and overloaded
+  methods (two `Save` on one type link neither). A call through an interface
+  links to the interface method, not to its implementations.
+
+- **Absolute-URL clients link on one specific path segment** (JS/TS, Python).
+  A client URL written as an absolute literal, with same-file constants
+  inlined (`const BASE = "https://orders.example.com"; fetch(`${BASE}/api/orders/${id}`)`),
+  now links to the one other workspace member that serves exactly that path
+  (`GET /api/orders/{id}`), with `match=whole_path`. Before, inference needed
+  two specific segments (`api` does not count). The whole path must match,
+  with nothing before it, and exactly one member may serve it. Not yet: an
+  absolute URL whose host comes from an env var or config. Known risk: a
+  third-party URL whose path equals one member's route exactly would link.
+
+- **`query co-changes` says why a result is empty** (all languages). An empty
+  answer now prints the reasons from the last index, and `--explain` prints the
+  commit counts for any result (with `--json`, output becomes
+  `{"co_changes": [...], "explain": {...}}`; without `--explain` the JSON array
+  is unchanged). The MCP `co_changes` tool always returns an `explain` field.
+  Example, a file only ever committed on its own:
+  `no co-change neighbors: - 25 commits of 26 changed only this file
+  (single-file commits are not counted)`. Reasons covered: single-file commits,
+  bulk commits (over 100 files), partners below minimum support (2 shared
+  commits), partners that are not graph files (docs, config, deleted paths),
+  the scan window, shallow clones and an index root with no git repository. Re-index once to
+  record the counts; a graph from an older Synapse says so instead. Renames are
+  not detected: a renamed file's history before the rename is not counted.
+
 - **ASP.NET Core routes are extracted** (C#). Attribute routes on controllers
   (`[Route]` on the class and action, `[HttpGet]`/`[HttpPost]`/... with or
   without a template, `[controller]`, `[action]` and `[area]` tokens, and
@@ -105,13 +142,24 @@
 
 ### Fixed
 
+- **Shallow clones get co-change from the history they have** (all
+  languages). `index` used to log `WARN git co-change analyze err="object not
+  found"` and skip co-change entirely in any `git clone --depth N` checkout,
+  then print `index complete ... errors=0`. The walk now stops at the shallow
+  boundary, so a depth-10 clone still links files changed together in its
+  last 9 commits. `index` and `index --workspace` print a `degraded:` line
+  after the summary when a feature is partial or skipped, for example
+  `degraded: co-change skipped (shallow clone: 1 commit of history, none
+  usable)` (followed by a `git fetch --unshallow` hint), or `co-change skipped
+  (no git repository at the index root)`. The exit code does not change. `--report` output
+  does not show degraded features yet.
+
 - **A class name no longer resolves as ambiguous because of its constructor**
   (C#, Java). `synapse query affected OrdersController` failed with
   "ambiguous symbol (3 matches)" because the constructor is a method with the
   same name in the same file. The type declaration now wins over its own
   constructors. A same-named method on another type still makes the name
   ambiguous.
-
 
 ### Changed
 
@@ -128,6 +176,12 @@
   OrderSummary` in the mesh fixture lists the C# record, the TypeScript
   interface and the C# file module. The choice is still yours: two production
   definitions of one name are never picked silently.
+
+- **HTTP route ties prefer matching parameters** (all languages with HTTP
+  linking). When a call's path ties between routes on literal segments,
+  the route whose parameters line up with the call's dynamic segments wins:
+  `/api/orders/${id}` picks `/api/orders/{id}` over `/api/orders/summary`
+  instead of being left unlinked as ambiguous.
 
 - **Mocks and test servers no longer serve client calls** in a workspace
   (all languages). Routes in test, mock or fixture code (directories such as

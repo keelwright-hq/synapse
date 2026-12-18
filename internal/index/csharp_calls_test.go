@@ -1,0 +1,127 @@
+package index_test
+
+import (
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/keelwright-hq/synapse/internal/graph"
+	"github.com/keelwright-hq/synapse/internal/index"
+	"github.com/keelwright-hq/synapse/internal/store/memory"
+)
+
+// Mesh bench task cs-callers: `_orders.PlaceOrder()` through a field typed as
+// the interface, and `service.PlaceOrder()` through `var service = new
+// OrderService(...)`, resolved to nothing because two methods share the name.
+func TestIndexerCSharpCallsThroughTypedReceivers(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, src string) {
+		t.Helper()
+		p := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("src/IOrderService.cs", `namespace Shop {
+public interface IOrderService { Order PlaceOrder(string c); void Save(); }
+}`)
+	write("src/OrderService.cs", `namespace Shop {
+public class OrderService : IOrderService {
+    public Order PlaceOrder(string c) { return null; }
+    public void Save() {}
+}
+public class Audit { public void Save() {} public void Save(int x) {} }
+}`)
+	write("src/OrdersController.cs", `namespace Shop {
+public class OrdersController {
+    private readonly IOrderService _orders;
+    public IOrderService Orders { get; }
+    public Audit Log;
+    public OrdersController(IOrderService orders) { _orders = orders; }
+    public Order Create(string c) { return _orders.PlaceOrder(c); }
+    public void ViaThis() { this._orders.Save(); }
+    public void ViaProp() { Orders.Save(); }
+    public void Overloaded() { Log.Save(); }
+    public void Param(IOrderService svc) { svc.PlaceOrder("x"); }
+    public void Lambda(IOrderService svc) { Run((Audit svc) => 1); svc.Save(); }
+    void Run(System.Func<Audit, int> f) {}
+}
+public class Primary(IOrderService repo) {
+    public void Go() { repo.Save(); }
+}
+}`)
+	write("tests/OrderServiceTests.cs", `namespace Shop.Tests {
+public class OrderServiceTests {
+    public void Places() {
+        var service = new OrderService();
+        service.PlaceOrder("c1");
+        IOrderService typed = Make();
+        typed.Save();
+        var cast = (OrderService)Make();
+        cast.Save();
+        var unknown = Make();
+        unknown.Save();
+    }
+    IOrderService Make() { return null; }
+}
+}`)
+
+	store := memory.New()
+	if _, err := index.New(store).Run(root, index.Options{Workers: 2}); err != nil {
+		t.Fatal(err)
+	}
+	calls := func(id graph.NodeID) string {
+		t.Helper()
+		if _, err := store.GetNode(id); err != nil {
+			t.Fatalf("node %s: %v", id, err)
+		}
+		out, err := store.OutEdges(id, "calls")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var to []string
+		for _, e := range out {
+			to = append(to, string(e.To))
+		}
+		sort.Strings(to)
+		return strings.Join(to, ",")
+	}
+	const (
+		ifPlace   = "method:src/IOrderService.cs#IOrderService.PlaceOrder(string)"
+		ifSave    = "method:src/IOrderService.cs#IOrderService.Save()"
+		implPlace = "method:src/OrderService.cs#OrderService.PlaceOrder(string)"
+		implSave  = "method:src/OrderService.cs#OrderService.Save()"
+		ctl       = "method:src/OrdersController.cs#OrdersController."
+		test      = "method:tests/OrderServiceTests.cs#OrderServiceTests."
+	)
+	for _, c := range []struct {
+		caller graph.NodeID
+		want   string
+	}{
+		{ctl + "Create(string)", ifPlace},       // field typed as the interface
+		{ctl + "ViaThis()", ifSave},             // this.field
+		{ctl + "ViaProp()", ifSave},             // property
+		{ctl + "Param(IOrderService)", ifPlace}, // parameter
+		// A lambda parameter named like the method's does not shadow it.
+		{ctl + "Lambda(IOrderService)", ifSave + ",method:src/OrdersController.cs#OrdersController.Run(System.Func<Audit,int>)"},
+		{"method:src/OrdersController.cs#Primary.Go()", ifSave}, // primary constructor parameter
+		// Audit declares two Save overloads: not one method, so not linked.
+		{ctl + "Overloaded()", "symbol:Log.Save"},
+	} {
+		if got := calls(c.caller); got != c.want {
+			t.Errorf("%s calls\n got %s\nwant %s", c.caller, got, c.want)
+		}
+	}
+	// var x = new T(), T x = ..., var x = (T)y; `var x = Make()` stays unresolved.
+	got := calls(test + "Places()")
+	for _, want := range []string{implPlace, ifSave, implSave, "symbol:unknown.Save"} {
+		if !strings.Contains(","+got+",", ","+want+",") {
+			t.Errorf("Places() calls %s, missing %s", got, want)
+		}
+	}
+}

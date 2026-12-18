@@ -122,6 +122,20 @@ export async function load() {
 			},
 		},
 		{
+			file: "orders_client.py",
+			src: `import requests
+
+BASE = "https://orders.example.com"
+
+def fetch_order(oid):
+    return requests.get(f"{BASE}/api/orders/{oid}")
+`,
+			props: []want{
+				// A same-file constant host is inlined: the URL is absolute.
+				{"func:orders_client.py#fetch_order", parse.PropHTTPCalls, "direct|||GET|//|/api/orders/{}||6"},
+			},
+		},
+		{
 			file: "components/user-card.tsx",
 			src: `'use client';
 export async function loadCard(id: string) {
@@ -133,8 +147,9 @@ export async function loadCard(id: string) {
 `,
 			props: []want{
 				// Root-relative URLs are same-origin; protocol-relative and
-				// absolute URLs are not (and the former has no tail).
-				{"func:components/user-card.tsx#loadCard", parse.PropHTTPCalls, "direct|||GET|/|/api/users/{}||3,direct|||POST|/|/api/users||4,direct|||GET||/v2/userinfo||6"},
+				// absolute URLs are not (and the former has no tail). An
+				// absolute URL carries the whole-path token.
+				{"func:components/user-card.tsx#loadCard", parse.PropHTTPCalls, "direct|||GET|/|/api/users/{}||3,direct|||POST|/|/api/users||4,direct|||GET|//|/v2/userinfo||6"},
 			},
 		},
 		{

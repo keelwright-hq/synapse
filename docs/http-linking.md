@@ -98,7 +98,11 @@ Calls are matched by the binder, in `synapse index` (one repo) and
 3. **Inferred:** if no member is declared for the tokens, the tail is matched
    against every member's routes.
    - It needs at least two specific path segments (`api`, `v1`, `health` and the
-     like don't count).
+     like don't count), or one when the client wrote an absolute URL
+     (`https://host/…`, with same-file constants inlined) and exactly one
+     member has a route at that whole path. That edge has `match=whole_path`.
+     A third-party URL whose whole path equals one member's route exactly
+     would link too.
    - Exactly one other member must have a match.
    - If the caller's own member also matches (a test calling its own API), the
      call is not linked.
@@ -110,8 +114,11 @@ that many of the member's routes share (`/api/v1`): that is the part a base URL
 supplies. So `/athletes` matches `/api/v1/athletes` but not
 `/api/v1/teams/{}/athletes`.
 
-The best match wins. A tie is linked only when it is one declared route mounted
-at several prefixes; any other tie leaves the call unlinked.
+The best match wins. Among routes tied on literal segments, the one whose
+parameters line up with the call's dynamic segments wins (`/orders/${id}`
+picks `/orders/{id}` over `/orders/summary`). A remaining tie is linked only
+when it is one declared route mounted at several prefixes; any other tie
+leaves the call unlinked.
 
 Members that read another member's declared variable also get an
 `env_read` edge from the reading file to that member's service node. That way

@@ -47,6 +47,29 @@ co_changes path="internal/rank/rank.go" limit=10
 **Reviewer action:** Check whether the PR also modifies the top co-change
 neighbors. Missing co-changes are potential review gaps.
 
+### When the list is empty or short
+
+An empty result prints the reasons recorded at the last `index`, for example:
+
+```
+$ synapse query co-changes a.py
+no co-change neighbors:
+  - 25 commits of 26 changed only this file (single-file commits are not counted)
+  - 2 files changed with it fewer than 2 times (below minimum support)
+```
+
+Other reasons: commits over the bulk threshold (100 files), partner files that
+are not in the graph (docs, config, deleted paths), the scan window, a shallow
+clone, or no git repository at the index root. `--explain` prints the reasons
+and the commit counts for any result; with `--json` it wraps the output as
+`{"co_changes": [...], "explain": {...}}` (without `--explain` the JSON array is
+unchanged). The MCP `co_changes` tool always returns an `explain` field.
+
+`index` prints a `degraded:` line after `index complete` when co-change is
+partial or skipped. A shallow clone (`git clone --depth N`) uses the history it
+has; run `git fetch --unshallow` and re-index for the full history. Renames are
+not followed, so history from before a rename is not counted.
+
 ## Workflow 2: Incident response — runtime call chains
 
 During an outage, use `hot_paths` to trace the runtime call graph of a
