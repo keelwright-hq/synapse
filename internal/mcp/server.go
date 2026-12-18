@@ -11,6 +11,7 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 	"github.com/keelwright-hq/synapse/internal/buildinfo"
+	synapsegit "github.com/keelwright-hq/synapse/internal/git"
 	"github.com/keelwright-hq/synapse/internal/graph"
 	"github.com/keelwright-hq/synapse/internal/rank"
 	"github.com/keelwright-hq/synapse/internal/store/federated"
@@ -174,7 +175,7 @@ func registerTools(s *server.MCPServer, opts Options) {
 	})
 
 	coChanges := mcp.NewTool("co_changes",
-		mcp.WithDescription("Top git co-change neighbors for a file or symbol (Phase 3)"),
+		mcp.WithDescription("Top git co-change neighbors for a file or symbol. The explain field gives commit counts and the reasons files were left out (single-file or bulk commits, below min support, shallow clone)."),
 		mcp.WithString("path", mcp.Required(), mcp.Description("repo:// URI, file path, or symbol")),
 		mcp.WithNumber("limit", mcp.Description("Max results (default 20)")),
 	)
@@ -193,7 +194,11 @@ func registerTools(s *server.MCPServer, opts Options) {
 		if err != nil {
 			return toolErr(err), nil
 		}
-		return jsonResult(map[string]any{"path": path, "co_changes": hits, "warnings": mergeWarnings(openWarnings, takeFedWarnings(store))})
+		res := map[string]any{"path": path, "co_changes": hits, "warnings": mergeWarnings(openWarnings, takeFedWarnings(store))}
+		if fileNode, err := rank.CoChangeFileNode(store, path); err == nil {
+			res["explain"] = synapsegit.Explain(fileNode, len(hits))
+		}
+		return jsonResult(res)
 	})
 
 	hotPaths := mcp.NewTool("hot_paths",

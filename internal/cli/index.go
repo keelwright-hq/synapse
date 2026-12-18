@@ -96,17 +96,22 @@ Workspace mode keeps the --data-dir / CWD default unchanged.
 		logHTTPStats(logger, httpStats)
 		// Phase 3 post-index pipeline (member shard only — never overlay):
 		// index.Run → bind.Bind → docs.Link → git.Analyze
+		var degraded []string
 		if _, err := docs.Link(docs.LinkOptions{Root: path, Store: store, Repo: repo}); err != nil {
 			logger.Warn("docs link", "err", err)
+			degraded = append(degraded, fmt.Sprintf("doc links failed (%v)", err))
 		}
-		if n, err := synapsegit.Analyze(store, path, synapsegit.Options{}); err != nil {
-			logger.Warn("git co-change analyze", "err", err)
-		} else if n > 0 {
-			logger.Info("git co-change edges", "count", n)
+		gitRep := synapsegit.AnalyzeReport(store, path, synapsegit.Options{})
+		logGitReport(logger, "", gitRep)
+		if d := gitRep.Degraded(); d != "" {
+			degraded = append(degraded, d)
 		}
 		fmt.Fprintf(cmd.OutOrStdout(),
 			"index complete: processed=%d skipped=%d deleted=%d errors=%d (data-dir=%s repo=%s)\n",
 			stats.Processed, stats.Skipped, stats.Deleted, stats.Errors, resolvedDataDir, repo)
+		for _, d := range degraded {
+			fmt.Fprintf(cmd.OutOrStdout(), "degraded: %s\n", d)
+		}
 		if stats.Errors > 0 {
 			return fmt.Errorf("index finished with %d error(s)", stats.Errors)
 		}
@@ -242,20 +247,25 @@ func runWorkspaceIndex(cmd *cobra.Command) error {
 	}
 	logHTTPStats(logger, httpStats)
 
+	var degraded []string
 	for _, m := range members {
 		if _, err := docs.Link(docs.LinkOptions{Root: m.Root, Store: m.Store, Repo: m.Name}); err != nil {
 			logger.Warn("docs link", "repo", m.Name, "err", err)
+			degraded = append(degraded, fmt.Sprintf("%s: doc links failed (%v)", m.Name, err))
 		}
-		if n, err := synapsegit.Analyze(m.Store, m.Root, synapsegit.Options{}); err != nil {
-			logger.Warn("git co-change analyze", "repo", m.Name, "err", err)
-		} else if n > 0 {
-			logger.Info("git co-change edges", "repo", m.Name, "count", n)
+		gitRep := synapsegit.AnalyzeReport(m.Store, m.Root, synapsegit.Options{})
+		logGitReport(logger, m.Name, gitRep)
+		if d := gitRep.Degraded(); d != "" {
+			degraded = append(degraded, m.Name+": "+d)
 		}
 	}
 
 	fmt.Fprintf(cmd.OutOrStdout(),
 		"workspace index complete: repos=%d processed=%d skipped=%d deleted=%d errors=%d (data-dir=%s workspace=%s)\n",
 		len(ws.Repos), total.Processed, total.Skipped, total.Deleted, total.Errors, dataDir, ws.ConfigPath)
+	for _, d := range degraded {
+		fmt.Fprintf(cmd.OutOrStdout(), "degraded: %s\n", d)
+	}
 	if total.Errors > 0 {
 		return fmt.Errorf("workspace index finished with %d error(s) across %d repo(s)", total.Errors, failed)
 	}
@@ -275,4 +285,20 @@ func logHTTPStats(logger *slog.Logger, st bind.HTTPStats) {
 		logger.Warn("http bind: base_env declared by more than one member; calls reading it are matched by path only",
 			"count", len(st.EnvClashes), "names", strings.Join(st.EnvClashes, ","))
 	}
+}
+
+// logGitReport keeps the co-change details in the log; the summary lines
+// printed after "index complete" carry the user-facing part.
+func logGitReport(logger *slog.Logger, repo string, r synapsegit.Report) {
+	attrs := []any{"status", r.Status, "edges", r.Edges, "scanned", r.Scanned,
+		"multi_file", r.MultiFile, "single_file", r.Solo, "bulk", r.Bulk,
+		"merges", r.Merges, "shallow_boundary", r.Boundary, "unreadable", r.Unreadable, "truncated", r.Truncated}
+	if repo != "" {
+		attrs = append([]any{"repo", repo}, attrs...)
+	}
+	if r.Status == synapsegit.StatusError {
+		logger.Warn("git co-change analyze", append(attrs, "err", r.Err)...)
+		return
+	}
+	logger.Info("git co-change", attrs...)
 }
