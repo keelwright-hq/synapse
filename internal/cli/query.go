@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"regexp"
 	"strings"
 
 	synapsegit "github.com/keelwright-hq/synapse/internal/git"
@@ -22,6 +23,7 @@ var (
 	queryJSON     bool
 	queryExplain  bool
 	queryExternal bool
+	querySnippets bool
 	queryLimit    int
 
 	queryImpactDepth int
@@ -401,7 +403,7 @@ func runImpactQuery(cmd *cobra.Command, symbol string, query func(graph.Store, g
 		}
 		groups := make([]string, 0, len(edges))
 		for _, e := range edges {
-			groups = append(groups, "["+e+"] "+strings.Join(byEdge[e], ", "))
+			groups = append(groups, "["+e+"] "+strings.Join(shareOwner(byEdge[e]), ", "))
 		}
 		// In a workspace, a member line heads its files instead of prefixing
 		// every path with the member name.
@@ -412,6 +414,40 @@ func runImpactQuery(cmd *cobra.Command, symbol string, query func(graph.Store, g
 		fmt.Fprintf(cmd.OutOrStdout(), "  %s: %s\n", g.Path, strings.Join(groups, "; "))
 	}
 	return nil
+}
+
+// shareOwner shortens a member that follows one of the same owner:
+// "Repo.Find L9, Repo.All L10" becomes "Repo.Find L9, .All L10". The first
+// name of each owner stays whole, so every entry still reads unambiguously.
+func shareOwner(names []string) []string {
+	out := make([]string, len(names))
+	prev := ""
+	for i, n := range names {
+		owner := ""
+		if j := strings.LastIndexByte(ownerPart(n), '.'); j > 0 {
+			owner = n[:j]
+		}
+		if owner != "" && owner == prev {
+			out[i] = n[len(owner):]
+		} else {
+			out[i] = n
+		}
+		if owner != "" {
+			prev = owner
+		} else {
+			// A bare type name ("Repo L8") is the owner of the members after it.
+			prev = strings.SplitN(n, " ", 2)[0]
+		}
+	}
+	return out
+}
+
+// ownerPart is the qualified name before any parameter list or line suffix.
+func ownerPart(n string) string {
+	if i := strings.IndexAny(n, "( "); i >= 0 {
+		return n[:i]
+	}
+	return n
 }
 
 // truncatedMark is " truncated=true" when a cap cut the result, else empty.
@@ -438,7 +474,9 @@ func writeNeighborhood(cmd *cobra.Command, res rank.Result) error {
 		if hits[0].StartLine > 0 && !isContainerHit(hits[0].Kind) {
 			header += fmt.Sprintf(" L%d", hits[0].StartLine)
 		}
-		seedSnip = snippetHeadline(hits[0])
+		if showSnippet(hits[0], querySnippets) {
+			seedSnip = snippetHeadline(hits[0])
+		}
 		hits = hits[1:]
 	}
 	fmt.Fprintf(w, "%s hits=%d%s\n", header, len(res.Hits), truncatedMark(res.Truncated))
@@ -448,7 +486,12 @@ func writeNeighborhood(cmd *cobra.Command, res rank.Result) error {
 	for _, h := range hits {
 		// The id already carries the kind (func:, method:, type:, operation:)
 		// and, for code in a file, the path; print the path only when it does not.
-		line := fmt.Sprintf("  [%.3f d=%d] %s", h.Score, h.Depth, h.ID)
+		// Hits are printed best first, so the score adds nothing to the order;
+		// --explain (and --json) show it.
+		line := fmt.Sprintf("  d%d %s", h.Depth, h.ID)
+		if queryExplain {
+			line = fmt.Sprintf("  [%.3f d=%d] %s", h.Score, h.Depth, h.ID)
+		}
 		if !strings.HasPrefix(string(h.ID), h.Kind) && !strings.HasPrefix(h.Kind, idPrefix(h.ID)) {
 			line += " " + h.Kind
 		}
@@ -464,7 +507,10 @@ func writeNeighborhood(cmd *cobra.Command, res rank.Result) error {
 				fmt.Fprintf(w, "      explain %s %s w=%.3f (%s)\n", p.Family, p.Type, p.Weight, p.Dir)
 			}
 		}
-		if snip := snippetHeadline(h); snip != "" {
+		if !showSnippet(h, querySnippets) {
+			continue
+		}
+		if snip := snippetHeadline(h); snip != "" && !snippetRedundant(snip, h.ID) {
 			fmt.Fprintf(w, "    %s\n", truncateOneLine(snip, 120))
 		}
 	}
@@ -472,6 +518,51 @@ func writeNeighborhood(cmd *cobra.Command, res rank.Result) error {
 		fmt.Fprintf(w, "external: %s\n", strings.Join(res.External, ", "))
 	}
 	return nil
+}
+
+// showSnippet reports whether a hit's snippet line is printed. With all set
+// (--snippets) every hit shows one. Otherwise only direct neighbors (d<=1)
+// do, and not when the id already says what the snippet would: a route
+// operation's id is METHOD /path, and a method id with a parameter list
+// (C#, Java, Kotlin) already holds the parameter types.
+func showSnippet(h rank.Hit, all bool) bool {
+	if all {
+		return true
+	}
+	if h.Kind == "operation" || strings.ContainsRune(string(h.ID), '(') {
+		return false
+	}
+	return h.Depth <= 1
+}
+
+// declWords are declaration keywords a snippet can hold without adding
+// anything the id does not already say.
+var declWords = map[string]bool{
+	"public": true, "private": true, "protected": true, "internal": true, "static": true,
+	"abstract": true, "sealed": true, "partial": true, "readonly": true, "virtual": true,
+	"override": true, "export": true, "default": true, "async": true, "function": true,
+	"class": true, "interface": true, "record": true, "struct": true, "enum": true,
+	"type": true, "def": true, "func": true, "fn": true, "pub": true, "const": true,
+	"let": true, "var": true, "final": true, "open": true, "data": true, "object": true,
+	"module": true, "namespace": true, "package": true, "trait": true, "impl": true,
+}
+
+var wordRE = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*`)
+
+// snippetRedundant reports a snippet whose every word is a declaration
+// keyword or already in the id ("public class Order…" under type:…#Order).
+func snippetRedundant(snip string, id graph.NodeID) bool {
+	have := map[string]bool{}
+	for _, w := range wordRE.FindAllString(string(id), -1) {
+		have[strings.ToLower(w)] = true
+	}
+	for _, w := range wordRE.FindAllString(snip, -1) {
+		lw := strings.ToLower(w)
+		if !have[lw] && !declWords[lw] {
+			return false
+		}
+	}
+	return true
 }
 
 func idPrefix(id graph.NodeID) string {
@@ -534,6 +625,7 @@ func init() {
 	queryNeighborhoodCmd.Flags().StringVar(&queryRoot, "root", ".", "Repo root for snippet extraction")
 	queryNeighborhoodCmd.Flags().BoolVar(&queryJSON, "json", false, "Emit JSON")
 	queryNeighborhoodCmd.Flags().BoolVar(&queryExplain, "explain", false, "Show per-family score breakdown")
+	queryNeighborhoodCmd.Flags().BoolVar(&querySnippets, "snippets", false, "Print a snippet line for every hit, not only the seed and its direct neighbors")
 	queryNeighborhoodCmd.Flags().BoolVar(&queryExternal, "external", false, "List unresolved calls (builtins, library calls) as hits instead of one external: line")
 
 	queryCoChangesCmd.Flags().BoolVar(&queryCoChangeExplain, "explain", false, "Show the commit counts behind the result (printed anyway when the result is empty)")

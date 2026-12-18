@@ -54,7 +54,17 @@ func (e *AmbiguousError) Error() string {
 		if c.Test {
 			flag = " [test/mock]"
 		}
-		fmt.Fprintf(&b, "\n  %d. %s  (%s %s%s)", i+1, c.Ref(), c.Kind, where, flag)
+		ref := c.Ref()
+		// A repo:// ref already names the path and kind; add only the line.
+		if strings.Contains(ref, c.Path+"#"+c.Kind+":") {
+			where = ""
+			if c.Line > 0 {
+				where = fmt.Sprintf(" L%d", c.Line)
+			}
+			fmt.Fprintf(&b, "\n  %d. %s%s%s", i+1, ref, where, flag)
+			continue
+		}
+		fmt.Fprintf(&b, "\n  %d. %s  (%s %s%s)", i+1, ref, c.Kind, where, flag)
 	}
 	if e.Total > len(e.Candidates) {
 		fmt.Fprintf(&b, "\n  +%d more", e.Total-len(e.Candidates))

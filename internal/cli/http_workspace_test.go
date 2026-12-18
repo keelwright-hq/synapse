@@ -101,6 +101,27 @@ func TestWorkspaceHTTPLinking(t *testing.T) {
 		t.Fatalf("scores sites: %v", got)
 	}
 
+	// Text: a section whose route sites share one file names it once, depth 1
+	// is not printed, and --calls-from sites drop the caller's member prefix.
+	text := string(runCLI(t, "query", "services", "--workspace", ws, "--data-dir", data, "--consumers-of", "api", "--sites", "10"))
+	for _, want := range []string{
+		"  web calls=2 env=API_URL routes in routes/users.js\n",
+		"    src/api.ts:8 loadUsers -> GET /v1/users [declared_env]\n",
+		// A section with one route site keeps the file on the site line.
+		"ApiClient.user_orders -> GET /v1/users/{}/orders (routes/users.js) [declared_env]\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("consumers text missing %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "(depth") || strings.Contains(text, "loadUsers -> GET /v1/users (routes/users.js)") {
+		t.Errorf("consumers text repeats depth 1 or the shared route file:\n%s", text)
+	}
+	text = string(runCLI(t, "query", "services", "--workspace", ws, "--data-dir", data, "--calls-from", "web", "--sites", "10"))
+	if strings.Contains(text, "web:src/") || !strings.Contains(text, "    src/scores.ts") {
+		t.Errorf("calls-from text should drop the web: prefix:\n%s", text)
+	}
+
 	// affected crosses the contract: the handler's clients in another repo.
 	out := runCLI(t, "query", "affected", "listUsers", "--workspace", ws, "--data-dir", data, "--repo", "api", "--json")
 	var res rank.ImpactResult

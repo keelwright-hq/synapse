@@ -108,20 +108,32 @@ func writeServiceLink(out io.Writer, member string, l rank.ServiceLink, sites in
 	if l.Via != "" {
 		parts = append(parts, "via="+l.Via)
 	}
-	fmt.Fprintf(out, "  %s (depth %d) %s\n", l.Repo, l.Depth, strings.Join(parts, " "))
+	// When every route site in the section is declared in one file, that file
+	// goes on the section line once instead of after every site.
+	sharedFile := sharedRouteFile(l.Sites, sites)
+	if sharedFile != "" {
+		parts = append(parts, "routes in "+sharedFile)
+	}
+	// Depth 1 is the default and the common case; only deeper links say so.
+	if l.Depth > 1 {
+		parts = append([]string{fmt.Sprintf("depth=%d", l.Depth)}, parts...)
+	}
+	fmt.Fprintf(out, "  %s %s\n", l.Repo, strings.Join(parts, " "))
 	for i, s := range l.Sites {
 		if sites == 0 {
 			break
 		}
 		if i == sites {
-			fmt.Fprintf(out, "      +%d more\n", len(l.Sites)-sites)
+			fmt.Fprintf(out, "    +%d more\n", len(l.Sites)-sites)
 			break
 		}
 		target := ""
 		if s.Target != member && s.Target != l.Repo {
 			target = s.Target + " "
 		}
-		if s.Route != "" {
+		if s.Route != "" && (sharedFile != "" || s.RouteFile == "") {
+			target += s.Route
+		} else if s.Route != "" {
 			target += fmt.Sprintf("%s (%s)", s.Route, s.RouteFile)
 		} else if s.Env != "" {
 			target += "via " + s.Env
@@ -131,14 +143,37 @@ func writeServiceLink(out io.Writer, member string, l rank.ServiceLink, sites in
 			target = s.Target // no route or env to show: keep the member name
 		}
 		where := s.Path
-		if s.Repo != l.Repo {
+		if s.Repo != l.Repo && s.Repo != member {
 			where = s.Repo + ":" + s.Path
 		}
 		if s.Line > 0 {
 			where += fmt.Sprintf(":%d", s.Line)
 		}
-		fmt.Fprintf(out, "      %s %s -> %s [%s]\n", where, s.Symbol, target, s.Match)
+		fmt.Fprintf(out, "    %s %s -> %s [%s]\n", where, s.Symbol, target, s.Match)
 	}
+}
+
+// sharedRouteFile is the one file that declares the routes of every printed
+// route site, when there are at least two such sites; otherwise "".
+func sharedRouteFile(sites []rank.ServiceSite, limit int) string {
+	file, n := "", 0
+	for i, s := range sites {
+		if i == limit {
+			break
+		}
+		if s.Route == "" {
+			continue
+		}
+		if s.RouteFile == "" || (file != "" && s.RouteFile != file) {
+			return ""
+		}
+		file = s.RouteFile
+		n++
+	}
+	if n < 2 {
+		return ""
+	}
+	return file
 }
 
 // writeEndpoint prints who serves an endpoint and who calls it. Call sites

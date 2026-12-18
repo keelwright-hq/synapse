@@ -28,20 +28,31 @@ func TestQueryTextFormatsAreCompact(t *testing.T) {
 	for _, want := range []string{
 		"seed=func:a.go#Alpha L3 hits=",
 		"func Alpha(xs []int) int {",
-		"] func:a.go#Beta L7 (out:calls)",
+		"  d1 func:a.go#Beta L7 (out:calls)\n    func Beta() int { return 1 }\n",
+		"  d2 func:b.go#Delta L3 (in:calls)\n",
 		"external: len\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("neighborhood missing %q:\n%s", want, out)
 		}
 	}
-	for _, bad := range []string{"(seed)", " function ", "symbol:len", "Gamma", "file:a.go", "truncated=false"} {
+	// d2 hits are one line: no score column and no snippet.
+	for _, bad := range []string{"(seed)", " function ", "symbol:len", "Gamma", "file:a.go", "truncated=false", "[0.", "func Delta("} {
 		if strings.Contains(out, bad) {
 			t.Errorf("neighborhood should not print %q:\n%s", bad, out)
 		}
 	}
 
-	out = string(runCLI(t, "query", "neighborhood", "Alpha", "--data-dir", data, "--repo", "demo", "--root", root, "--external"))
+	out = string(runCLI(t, "query", "neighborhood", "Alpha", "--data-dir", data, "--repo", "demo", "--root", root, "--external=false", "--snippets"))
+	if !strings.Contains(out, "func Delta(xs []int) int {") {
+		t.Errorf("--snippets should print the d2 snippet:\n%s", out)
+	}
+	out = string(runCLI(t, "query", "neighborhood", "Alpha", "--data-dir", data, "--repo", "demo", "--root", root, "--external=false", "--snippets=false", "--explain"))
+	if !strings.Contains(out, "] func:a.go#Beta L7 (out:calls)") || !strings.Contains(out, "[0.") {
+		t.Errorf("--explain should keep the score column:\n%s", out)
+	}
+
+	out = string(runCLI(t, "query", "neighborhood", "Alpha", "--data-dir", data, "--repo", "demo", "--root", root, "--explain=false", "--external"))
 	if !strings.Contains(out, "symbol:len") || strings.Contains(out, "external:") {
 		t.Errorf("--external should list symbol:len as a hit:\n%s", out)
 	}
