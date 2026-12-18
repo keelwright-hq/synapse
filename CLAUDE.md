@@ -51,7 +51,7 @@ go vet ./...
 | `internal/git`, `internal/docs`, `internal/otel` | Co-change, doc links, runtime hot paths |
 | `testdata/fixtures` | One fixture per language, plus `workspace` and `workspace-http` |
 | `bench/harness` | Benchmark runner (Python stdlib) and a synthetic fixture |
-| `third_party` | Vendored Swift and Kotlin grammars. Keep Kotlin's `LICENSE`; the Swift copy has none yet, so say so if you touch it |
+| `third_party` | Vendored Swift and Kotlin grammars. Each keeps its upstream `LICENSE`; copy it again when refreshing sources (see each folder's README) |
 
 ## How to change things
 
