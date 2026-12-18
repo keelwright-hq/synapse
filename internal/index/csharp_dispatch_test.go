@@ -64,6 +64,15 @@ public class EmailNotifierUser {
     public void Use(EmailNotifier e) { e.Log(); }
 }
 }`)
+	// A test double implements the interface: test callers reach it,
+	// production callers do not.
+	write("tests/Fakes.cs", `namespace Shop.Tests {
+public class FakeOrderService : IOrderService {
+    public Order PlaceOrder(string? c) { return null; }
+    public void Save() {}
+}
+public class ControllerTests { public void Run(IOrderService s) { s.Save(); } }
+}`)
 	// A hub interface with more implementations than the cap.
 	var hub strings.Builder
 	hub.WriteString("namespace Hub {\npublic interface IHandler { void Handle(); }\n")
@@ -132,6 +141,7 @@ public class EmailNotifierUser {
 		{ctl + "Repo(IRepository<Order>)", []out{{"method:src/Contracts.cs#IRepository.Add(T)", ""}, {"method:src/Impl.cs#OrderRepository.Add(Order)", "method:src/Contracts.cs#IRepository.Add(T)"}}},
 		// Method declared on the base type of the receiver's type.
 		{"method:src/Controllers.cs#EmailNotifierUser.Use(EmailNotifier)", []out{{log, ""}}},
+		{"method:tests/Fakes.cs#ControllerTests.Run(IOrderService)", []out{{ifS, ""}, {impS, ifS}, {"method:tests/Fakes.cs#FakeOrderService.Save()", ifS}}},
 		// Over the cap: the interface method only.
 		{"method:src/Hub.cs#Bus.Run(IHandler)", []out{{"method:src/Hub.cs#IHandler.Handle()", ""}}},
 	} {

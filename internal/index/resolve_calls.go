@@ -758,7 +758,7 @@ func pickTypedReceiver(caller graph.Node, calleeName string, candidates []graph.
 	}
 	var impls []graph.NodeID
 	if hier != nil {
-		impls = dispatchTargets(match[0], types[0], candidates, hier)
+		impls = dispatchTargets(caller, match[0], types[0], candidates, hier)
 	}
 	return match[0].ID, impls, true
 }
@@ -770,12 +770,15 @@ const maxDispatchTargets = 16
 
 // dispatchTargets returns the methods a C# call through a value declared as
 // recv may run besides target: on every type that inherits recv, directly or
-// not, the method of target's name with target's parameter list, or the only
-// method of that name when no parameter list matches (a generic interface
-// method implemented with a concrete type argument).
-func dispatchTargets(target graph.Node, recv string, candidates []graph.Node, hier *typeHierarchy) []graph.NodeID {
+// not, the method of target's name with target's parameter list (nullable
+// markers ignored), or the only method of that name when no parameter list
+// matches (a generic interface method implemented with a concrete type
+// argument). Implementations in test files count only for callers in test
+// files: production code does not run a test double.
+func dispatchTargets(caller, target graph.Node, recv string, candidates []graph.Node, hier *typeHierarchy) []graph.NodeID {
 	fam := languageFamily(target.Path)
-	sig := methodSig(target)
+	sig := strings.ReplaceAll(methodSig(target), "?", "")
+	callerIsTest := parse.IsTestPath(caller.Path)
 	var out []graph.NodeID
 	for _, sub := range hier.descendants(recv) {
 		var named, exact []graph.Node
@@ -783,8 +786,11 @@ func dispatchTargets(target graph.Node, recv string, candidates []graph.Node, hi
 			if c.Kind != parse.KindMethod || c.ID == target.ID || languageFamily(c.Path) != fam || methodReceiver(c) != sub {
 				continue
 			}
+			if !callerIsTest && parse.IsTestPath(c.Path) {
+				continue
+			}
 			named = append(named, c)
-			if methodSig(c) == sig {
+			if strings.ReplaceAll(methodSig(c), "?", "") == sig {
 				exact = append(exact, c)
 			}
 		}
