@@ -21,7 +21,7 @@ Synapse indexes your repositories with tree-sitter, stores a code graph in an em
 - The author wrote the questions, the answer keys and the fixes, and wrote the fixes after seeing the results. An independent task set would be a better test.
 - The test repos are private, so the original runs cannot be reproduced. The harness in `bench/harness` ships with a small synthetic fixture.
 - Tokens are estimated as characters divided by 4. No live agent ran.
-- Type edges exist for Swift, JavaScript, TypeScript and Python only. Go, Java, Kotlin, Ruby, PHP, C, C++ and C# are not benchmarked.
+- Type edges exist for Swift, JavaScript, TypeScript, Python and C#. Go, Java, Kotlin, Ruby, PHP, C, C++ and C# are not benchmarked.
 - Numbers were measured on `main` before the v0.5.0 tag.
 
 It also indexes **OpenAPI 3.x**, **GraphQL SDL**, and **Protobuf / gRPC** specs into the
@@ -43,7 +43,8 @@ Supported source languages: **Go**, **JavaScript/JSX**, **TypeScript/TSX**, **Py
 | Swift | Yes; calls through typed values resolve by type | Yes | No |
 | JavaScript, TypeScript | Yes; relative imports resolve to files | Yes | Express, Hono, Next.js routes; `fetch`, axios, got, ky clients |
 | Python | Yes; local imports resolve to files | Yes | FastAPI, Flask routes; httpx, requests clients |
-| Go, Java, Kotlin, Ruby, PHP, C, C++, C# | See [docs/tree-sitter.md](docs/tree-sitter.md) | Not yet | Not yet |
+| C# | See [docs/tree-sitter.md](docs/tree-sitter.md) | Yes, from type positions and base lists; not attributes, generic constraints or `nameof` | Not yet |
+| Go, Java, Kotlin, Ruby, PHP, C, C++ | See [docs/tree-sitter.md](docs/tree-sitter.md) | Not yet | Not yet |
 
 Benchmarked so far: Swift, JavaScript, TypeScript, React, Python and Next.js. Not
 benchmarked yet: Go, Java, Kotlin, Ruby, PHP, C, C++ and C#.
