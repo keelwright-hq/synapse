@@ -4,6 +4,25 @@
 
 ### Added
 
+- **String constants in C#, Java and Kotlin are nodes** (C#, Java, Kotlin).
+  C# `const string` and `static readonly string` fields, Java
+  `static final String` fields and interface fields, and Kotlin `const val`
+  (plus `val` at file level or in an `object`) bound to a string literal
+  become `constant` nodes, so name and value lookup work as they do for Go,
+  Python and JS/TS. Example: `synapse query affected orders.shipped` returns
+  the Kotlin `Topics.SHIPPED` constant and the files that use it. Uses link
+  when qualified (`Topics.OrderCreated`, `Order.KIND` for a companion
+  object), or bare inside the declaring type, through `import static` /
+  `using static` / a Kotlin import, or for a Kotlin top-level constant in the
+  same folder. Locals (`const` in a C# method), parameters, lambda and loop
+  variables are never constants, and a local or parameter with a constant's
+  name is not counted as a use of it. Limits: constant names that start with
+  a lower-case letter are not linked; a bare use from a nested or derived
+  type, or through Java interface inheritance, is not linked; two types with
+  the same name declaring the same constant link to neither; interpolated
+  strings, concatenations, Java text blocks and non-string constants are not
+  nodes.
+
 - **C# calls through an interface or base type reach the implementations**
   (C#). `_orders.PlaceOrder(c)` with `_orders` declared as `IOrderService`
   used to link only to `IOrderService.PlaceOrder`, so
@@ -76,8 +95,8 @@
   by value: `synapse query affected '"orders.created"'` (quotes optional)
   returns the constant that holds that string and the files using it. On this
   repo, `query affected EdgeReferences` now lists the same 7 files as
-  `grep -rlw`. Limits: C#, Java, Kotlin, Swift, Ruby, PHP and C/C++ constants
-  are not extracted; non-string constants (numbers, `iota`) are not nodes;
+  `grep -rlw`. Limits: Swift, Ruby, PHP and C/C++ constants are not
+  extracted (C#, Java and Kotlin: see above); non-string constants (numbers, `iota`) are not nodes;
   Python and JS/TS uses are only linked for `UPPER_CASE` names; a use only
   links when exactly one constant has that name (Go: in the same package, or
   in the package named by `pkg.Name`); string literals that are not bound to a
@@ -186,6 +205,15 @@
 
 ### Fixed
 
+- **Go calls and constants resolve when a package is not named after its
+  folder** (Go). `client.Do()` with `go-client/` declaring `package client`,
+  or `store.Save()` with `store/v2/` declaring `package store`, stayed an
+  unresolved symbol, and `client.Endpoint` linked to no constant. The index
+  now matches the qualifier against the package names declared in the
+  imported folder as well as the folder name. Limit: a constant read as
+  `pkg.Name` is matched by package name without checking the file's imports,
+  so two packages of the same name that both declare it link to neither.
+
 - **Go calls through an aliased import and inside package-level func
   literals** (Go). A call written `synapsegit.AnalyzeReport()` after
   `import synapsegit ".../internal/git"` now resolves to `AnalyzeReport`, the
@@ -220,6 +248,32 @@
 
 ### Changed
 
+- **Shorter `neighborhood`, `affected`, `services` and ambiguity text, second
+  pass** (all languages). On the mesh bench (`bench/harness/tasks.mesh.json`,
+  tasks unchanged) Synapse's estimated tokens fall from 2,483 to 2,056 with
+  the same 28 of 28 items found; grep still uses fewer, 1,903. What changed:
+  - `neighborhood` drops the score column (`  d1 func:src/api/orders.ts#submitOrder L13 (in:consumes)`);
+    hits stay best first, and `--explain` prints the scores again.
+  - Only the seed and its direct (d1) neighbors get a snippet line. `--snippets`
+    prints one for every hit. A snippet is also left out when the id already
+    says it: route operations (`POST /api/orders`), methods whose id holds the
+    parameter types (C#, Java, Kotlin), and declarations such as
+    `public class Order…` that add no word to the id.
+  - `affected` and `dependencies` write an owner once per edge group:
+    `[references] IOrderRepository.Find L9, .All L10, .Save L11`.
+  - `services`: a section whose route sites are all declared in one file
+    names it once (`web calls=2 env=ORDERS_API_URL routes in src/Controllers/OrdersController.cs`),
+    `(depth 1)` is no longer printed (deeper links show `depth=2`), and
+    `--calls-from` sites drop the caller's own member prefix.
+  - An ambiguous name lists each `repo://` candidate with its line only
+    (`... #method:IOrderService.PlaceOrder(string,IList<OrderLine>) L10`); the
+    kind and path were already in the ref.
+  `--json` and MCP output are unchanged. Not changed: ranking, depth and
+  max-nodes defaults. Where grep still wins on the mesh: questions answered
+  by one file list (`grep -rlw IOrderService`), since Synapse also names the
+  symbol, edge and line in each file, and tasks that run two Synapse queries
+  for one answer.
+
 - **Smaller `neighborhood`, `affected`, `dependencies` and `services` output**
   (all languages). On the mesh bench (`bench/harness/tasks.mesh.json`, tasks
   unchanged) Synapse's estimated tokens fall from 3,648 to 2,483 with the same
@@ -233,7 +287,7 @@
   - `neighborhood` walks up to the seed's file but not back down, so the
     rest of a large file no longer fills the result. File, module and package
     hits whose file another hit already names are left out.
-  - Text lines print the id once: `[0.900 d=1] func:src/api/orders.ts#submitOrder L13 (in:consumes)`.
+  - Text lines print the id once: `func:src/api/orders.ts#submitOrder L13 (in:consumes)`.
     The kind and path columns are gone (the id holds both), the seed's line
     number and snippet move to the `seed=` header, C# `[Attribute]` and
     `@decorator` lines are skipped so the snippet shows the signature, and

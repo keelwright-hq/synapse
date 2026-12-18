@@ -38,20 +38,35 @@ to pass back, and exits 0. With `--json` it prints
 
 ### String constants
 
-A top-level constant bound to a string literal is a `constant` node: a Go
-`const`, a Python module-level `UPPER_CASE = "..."`, or a JS/TS `const` at the
-top of a file (or `export const`). Code that uses it gets a `references` edge,
-so `affected ORDERS_TOPIC` lists the files that use the topic.
+A constant bound to a string literal is a `constant` node: a Go `const`, a
+Python module-level `UPPER_CASE = "..."`, a JS/TS `const` at the top of a file
+(or `export const`), a C# `const string` or `static readonly string` field, a
+Java `static final String` field or interface field, or a Kotlin `const val`
+(or `val` at file level or in an `object` or companion object). Code that uses
+it gets a `references` edge, so `affected ORDERS_TOPIC` lists the files that
+use the topic.
 
 - Go: a bare name links to the one constant of that name in the same package,
-  and `pkg.Name` to the one in a directory named `pkg`. Names a function
-  declares itself (parameters, locals, `range` variables) and struct-literal
-  keys are not uses.
+  and `pkg.Name` to the one in the imported directory whose name or declared
+  package is `pkg`. Names a function declares itself (parameters, locals,
+  `range` variables) and struct-literal keys are not uses.
 - Python and JS/TS: only `UPPER_CASE` names are linked as uses, to the one
   constant of that name in the language.
-- Not indexed: constants in C#, Java, Kotlin, Swift, Ruby, PHP and C/C++;
-  non-string constants (numbers, `iota`); string literals that are not bound
-  to a constant.
+- C#, Java and Kotlin: `Topics.OrderCreated` links to the one constant of that
+  name declared by a type named `Topics` (a Kotlin companion constant is
+  reached through its outer class, `Order.KIND`). A bare name links only to a
+  constant of the user's own type, one brought in by `using static`,
+  `import static` or a Kotlin import, or (Kotlin) one in the same file or a
+  top-level one in the same folder. Locals, parameters, lambda, loop and catch
+  variables are never constants, and a name a method declares itself is not a
+  use. Java and Kotlin share one namespace.
+- Not linked in C#, Java and Kotlin: names that start with a lower-case
+  letter; bare uses from a nested or derived type, or through Java interface
+  inheritance; a constant whose type name and constant name are both declared
+  twice.
+- Not indexed: constants in Swift, Ruby, PHP and C/C++; non-string constants
+  (numbers, `iota`); interpolated strings, concatenations and Java text
+  blocks; string literals that are not bound to a constant.
 
 ## Nested functions and closures
 

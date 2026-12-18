@@ -18,8 +18,11 @@ const (
 	KindService   = "service"
 	KindDoc       = "doc"     // Markdown / ADR document node (Phase 3)
 	KindHeading   = "heading" // Doc section heading (Phase 3)
-	// KindConstant is a top-level constant bound to a string literal
-	// (Go const, Python module-level UPPER_CASE, JS/TS top-level const).
+	// KindConstant is a constant bound to a string literal: top-level in Go,
+	// Python and JS/TS; a type member in C# and Java; top-level or an object
+	// member in Kotlin (Go const, Python module-level UPPER_CASE, JS/TS
+	// top-level const, C# const or static readonly, Java static final or
+	// interface field, Kotlin const val or object/top-level val).
 	KindConstant = "constant"
 )
 
@@ -62,6 +65,10 @@ const (
 	// PropConstRefs holds comma-separated constant names a declaration uses;
 	// the index resolves them to constant nodes as references edges.
 	PropConstRefs = "const_refs"
+	// PropConstContainer names the type that declares a C#, Java or Kotlin
+	// constant (Topics for Topics.OrderCreated; the outer class for a Kotlin
+	// companion object). Empty for a Kotlin top-level constant.
+	PropConstContainer = "container"
 	// PropVarTypes holds "name:Type" pairs for the parameters, locals and
 	// stored properties a declaration gives a type, so a call through one
 	// (`store.save()`) can be resolved against that type's methods.

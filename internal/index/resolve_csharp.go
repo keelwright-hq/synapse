@@ -85,7 +85,7 @@ func typeFactoryLocals(caller graph.Node, argLists map[string][][]string, defsBy
 				id = tid
 			} else {
 				named := narrowOverloads(caller, implsByName[member], args, propTypes, hier)
-				if nid, _, ok := pickCalleeTarget(caller, callee, named, fileImports); ok {
+				if nid, _, ok := pickCalleeTarget(caller, callee, named, fileImports, nil); ok {
 					id = nid
 				}
 			}

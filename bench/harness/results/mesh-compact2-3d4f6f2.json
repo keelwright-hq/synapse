@@ -1,0 +1,591 @@
+{
+ "repo": "mesh",
+ "repo_commit": "fe904c8",
+ "token_estimate": "ceil(characters / 4); command text + full stdout/stderr",
+ "tasks": [
+  {
+   "id": "cs-interface-impact",
+   "question": "Which files are affected if the IOrderService interface changes (implementations, DI registration, constructor injection, tests)?",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -rlw IOrderService --include='*.cs' .",
+       "exit": 0,
+       "output_bytes": 206,
+       "output_lines": 5
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 249,
+     "est_tokens": 63,
+     "found": 4,
+     "expected": 4,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 63,
+     "tool_calls_to_answer": 1
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query affected IOrderService",
+       "exit": 0,
+       "output_bytes": 378,
+       "output_lines": 6
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 413,
+     "est_tokens": 104,
+     "found": 4,
+     "expected": 4,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 104,
+     "tool_calls_to_answer": 1
+    }
+   }
+  },
+  {
+   "id": "cs-repository-usage",
+   "question": "Which files use IOrderRepository (implementation, DI registration, injection, mocks)?",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -rlw IOrderRepository --include='*.cs' .",
+       "exit": 0,
+       "output_bytes": 196,
+       "output_lines": 5
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 242,
+     "est_tokens": 61,
+     "found": 4,
+     "expected": 4,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 61,
+     "tool_calls_to_answer": 1
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query affected IOrderRepository",
+       "exit": 0,
+       "output_bytes": 362,
+       "output_lines": 6
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 400,
+     "est_tokens": 100,
+     "found": 4,
+     "expected": 4,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 100,
+     "tool_calls_to_answer": 1
+    }
+   }
+  },
+  {
+   "id": "cs-type-usage",
+   "question": "Which files use the Order model type?",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -rlw Order --include='*.cs' .",
+       "exit": 0,
+       "output_bytes": 253,
+       "output_lines": 6
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 288,
+     "est_tokens": 72,
+     "found": 5,
+     "expected": 5,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 72,
+     "tool_calls_to_answer": 1
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query affected Order",
+       "exit": 0,
+       "output_bytes": 530,
+       "output_lines": 7
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 557,
+     "est_tokens": 140,
+     "found": 5,
+     "expected": 5,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 140,
+     "tool_calls_to_answer": 1
+    }
+   }
+  },
+  {
+   "id": "cs-inheritance",
+   "question": "Which classes extend DiscountPolicy?",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -rnE ':[[:space:]]*DiscountPolicy\\b' --include='*.cs' .",
+       "exit": 0,
+       "output_bytes": 201,
+       "output_lines": 2
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 262,
+     "est_tokens": 66,
+     "found": 2,
+     "expected": 2,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 66,
+     "tool_calls_to_answer": 1
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query affected DiscountPolicy",
+       "exit": 0,
+       "output_bytes": 335,
+       "output_lines": 6
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 371,
+     "est_tokens": 93,
+     "found": 2,
+     "expected": 2,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 93,
+     "tool_calls_to_answer": 1
+    }
+   }
+  },
+  {
+   "id": "cs-ambiguous-class",
+   "question": "Which files are affected if the OrderService class (not the interface) changes?",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -rlw OrderService --include='*.cs' .",
+       "exit": 0,
+       "output_bytes": 110,
+       "output_lines": 3
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 152,
+     "est_tokens": 38,
+     "found": 2,
+     "expected": 2,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 38,
+     "tool_calls_to_answer": 1
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query affected OrderService",
+       "exit": 0,
+       "output_bytes": 210,
+       "output_lines": 4
+      },
+      {
+       "command": "{syn} query affected 'repo://orders-api/src/Services/OrderService.cs#type:OrderService'",
+       "exit": 0,
+       "output_bytes": 210,
+       "output_lines": 4
+      }
+     ],
+     "tool_calls": 2,
+     "chars_read": 542,
+     "est_tokens": 136,
+     "found": 2,
+     "expected": 2,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 136,
+     "tool_calls_to_answer": 2
+    }
+   }
+  },
+  {
+   "id": "cs-callers",
+   "question": "What calls PlaceOrder?",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -rn -B 5 'PlaceOrder(' --include='*.cs' .",
+       "exit": 0,
+       "output_bytes": 2005,
+       "output_lines": 27
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 2052,
+     "est_tokens": 513,
+     "found": 2,
+     "expected": 2,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 513,
+     "tool_calls_to_answer": 1
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query affected PlaceOrder",
+       "exit": 0,
+       "output_bytes": 340,
+       "output_lines": 3
+      },
+      {
+       "command": "{syn} query affected 'repo://orders-api/src/Services/IOrderService.cs#method:IOrderService.PlaceOrder(string,IList<OrderLine>)'",
+       "exit": 0,
+       "output_bytes": 197,
+       "output_lines": 3
+      },
+      {
+       "command": "{syn} query affected 'repo://orders-api/src/Services/OrderService.cs#method:OrderService.PlaceOrder(string,IList<OrderLine>)'",
+       "exit": 0,
+       "output_bytes": 284,
+       "output_lines": 4
+      }
+     ],
+     "tool_calls": 3,
+     "chars_read": 1107,
+     "est_tokens": 277,
+     "found": 2,
+     "expected": 2,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 277,
+     "tool_calls_to_answer": 3
+    }
+   }
+  },
+  {
+   "id": "cs-dependencies",
+   "question": "Which local files does OrdersController.cs depend on?",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "cat orders-api/src/Controllers/OrdersController.cs",
+       "exit": 0,
+       "output_bytes": 924,
+       "output_lines": 38
+      },
+      {
+       "command": "grep -rlE '(class|interface|record) (IOrderService|Order|OrderSummary|CreateOrderRequest)\\b' --include='*.cs' orders-api/src",
+       "exit": 0,
+       "output_bytes": 159,
+       "output_lines": 4
+      }
+     ],
+     "tool_calls": 2,
+     "chars_read": 1259,
+     "est_tokens": 315,
+     "found": 4,
+     "expected": 4,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 315,
+     "tool_calls_to_answer": 2
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query dependencies OrdersController.cs",
+       "exit": 0,
+       "output_bytes": 492,
+       "output_lines": 7
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 537,
+     "est_tokens": 135,
+     "found": 4,
+     "expected": 4,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 135,
+     "tool_calls_to_answer": 1
+    }
+   }
+  },
+  {
+   "id": "http-provider-web",
+   "question": "Which code serves the summary request that web's loadOrderSummary sends?",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -n -A 2 'async function loadOrderSummary' web/src/api/orders.ts",
+       "exit": 0,
+       "output_bytes": 157,
+       "output_lines": 3
+      },
+      {
+       "command": "grep -rn -A 2 -E '\\[(Route|HttpGet)' --include='*.cs' orders-api/src/Controllers",
+       "exit": 0,
+       "output_bytes": 720,
+       "output_lines": 11
+      }
+     ],
+     "tool_calls": 2,
+     "chars_read": 1027,
+     "est_tokens": 257,
+     "found": 1,
+     "expected": 1,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 257,
+     "tool_calls_to_answer": 2
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query services --calls-from web --sites 5",
+       "exit": 0,
+       "output_bytes": 325,
+       "output_lines": 5
+      },
+      {
+       "command": "{syn} query dependencies loadOrderSummary",
+       "exit": 0,
+       "output_bytes": 254,
+       "output_lines": 5
+      }
+     ],
+     "tool_calls": 2,
+     "chars_read": 669,
+     "est_tokens": 168,
+     "found": 1,
+     "expected": 1,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 168,
+     "tool_calls_to_answer": 2
+    }
+   }
+  },
+  {
+   "id": "http-provider-mobile",
+   "question": "Which code serves the request that mobile's fetchOrder sends?",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -n -A 2 'async function fetchOrder(' mobile/src/ordersClient.ts",
+       "exit": 0,
+       "output_bytes": 129,
+       "output_lines": 3
+      },
+      {
+       "command": "grep -rn -A 2 -E '\\[(Route|HttpGet)' --include='*.cs' orders-api/src/Controllers",
+       "exit": 0,
+       "output_bytes": 720,
+       "output_lines": 11
+      }
+     ],
+     "tool_calls": 2,
+     "chars_read": 999,
+     "est_tokens": 250,
+     "found": 1,
+     "expected": 1,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 250,
+     "tool_calls_to_answer": 2
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query services --calls-from mobile --sites 5",
+       "exit": 0,
+       "output_bytes": 249,
+       "output_lines": 4
+      },
+      {
+       "command": "{syn} query dependencies fetchOrder",
+       "exit": 0,
+       "output_bytes": 239,
+       "output_lines": 5
+      }
+     ],
+     "tool_calls": 2,
+     "chars_read": 575,
+     "est_tokens": 144,
+     "found": 1,
+     "expected": 1,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 144,
+     "tool_calls_to_answer": 2
+    }
+   }
+  },
+  {
+   "id": "http-consumers",
+   "question": "Which client functions call the orders summary endpoint (GET /api/orders/summary), not counting mocks?",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -rn -B 2 'api/orders/summary' --include='*.ts' web/src mobile/src | grep -v -e '/mocks/' -e '/test/'",
+       "exit": 0,
+       "output_bytes": 397,
+       "output_lines": 8
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 503,
+     "est_tokens": 126,
+     "found": 2,
+     "expected": 2,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 126,
+     "tool_calls_to_answer": 1
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query services --consumers-of orders-api --sites 10",
+       "exit": 0,
+       "output_bytes": 549,
+       "output_lines": 8
+      },
+      {
+       "command": "{syn} query neighborhood 'GET /api/orders/summary'",
+       "exit": 0,
+       "output_bytes": 915,
+       "output_lines": 12
+      }
+     ],
+     "tool_calls": 2,
+     "chars_read": 1571,
+     "est_tokens": 393,
+     "found": 2,
+     "expected": 2,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 393,
+     "tool_calls_to_answer": 2
+    }
+   }
+  },
+  {
+   "id": "http-route-by-path",
+   "question": "Which handler serves POST /api/orders?",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -rn -A 2 -E '\\[(Route|HttpPost)' --include='*.cs' orders-api/src/Controllers",
+       "exit": 0,
+       "output_bytes": 484,
+       "output_lines": 7
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 566,
+     "est_tokens": 142,
+     "found": 1,
+     "expected": 1,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 142,
+     "tool_calls_to_answer": 1
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query neighborhood '/api/orders'",
+       "exit": 0,
+       "output_bytes": 692,
+       "output_lines": 8
+      },
+      {
+       "command": "{syn} query neighborhood 'POST /api/orders'",
+       "exit": 0,
+       "output_bytes": 692,
+       "output_lines": 8
+      }
+     ],
+     "tool_calls": 2,
+     "chars_read": 1463,
+     "est_tokens": 366,
+     "found": 1,
+     "expected": 1,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 366,
+     "tool_calls_to_answer": 2
+    }
+   }
+  }
+ ],
+ "totals": {
+  "grep": {
+   "est_tokens": 1903,
+   "est_tokens_to_answer": 1903,
+   "tool_calls_to_answer": 14,
+   "tasks_complete": 11,
+   "items_found": 28,
+   "items_expected": 28
+  },
+  "synapse": {
+   "est_tokens": 2056,
+   "est_tokens_to_answer": 2056,
+   "tool_calls_to_answer": 18,
+   "tasks_complete": 11,
+   "items_found": 28,
+   "items_expected": 28
+  }
+ }
+}
