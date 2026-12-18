@@ -77,8 +77,9 @@ def main():
     ap.add_argument("--approaches", default=",".join(APPROACHES), help="comma-separated subset of grep,graphify,synapse; grep is required")
     args = ap.parse_args()
 
-    approaches = tuple(a for a in APPROACHES if a in args.approaches.split(","))
-    unknown = set(args.approaches.split(",")) - set(APPROACHES)
+    picked = {a.strip() for a in args.approaches.split(",") if a.strip()}
+    approaches = tuple(a for a in APPROACHES if a in picked)
+    unknown = picked - set(APPROACHES)
     if unknown or "grep" not in approaches:
         sys.exit(f"run.py: --approaches must be a subset of {','.join(APPROACHES)} that includes grep")
     if "graphify" in approaches and not args.graph:
@@ -90,7 +91,9 @@ def main():
     name = args.repo_name or spec["repo"]
     scope = ["--workspace", os.path.abspath(args.workspace)] if args.workspace else ["--repo", name]
     syn = " ".join(shlex.quote(x) for x in [os.path.abspath(args.synapse), *scope, "--data-dir", os.path.abspath(args.data_dir)])
-    subs = {"{graph}": shlex.quote(os.path.abspath(args.graph or "")), "{syn}": syn, "{root}": shlex.quote(repo)}
+    subs = {"{syn}": syn, "{root}": shlex.quote(repo)}
+    if args.graph:
+        subs["{graph}"] = shlex.quote(os.path.abspath(args.graph))
     if args.raw_dir:
         os.makedirs(args.raw_dir, exist_ok=True)
 
