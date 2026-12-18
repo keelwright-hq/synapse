@@ -4,6 +4,29 @@
 
 ### Added
 
+- **C# calls resolve through the receiver's declared type** (C#). A call
+  `x.Method()` or `this.x.Method()` now links to `Method` on x's type when x
+  is a field, property, method or primary-constructor parameter, an explicitly
+  typed local, or `var x = new T(...)` / `var x = (T)y`. Example: in
+  `OrdersController`, `_orders.PlaceOrder(...)` with
+  `private readonly IOrderService _orders` now calls
+  `IOrderService.PlaceOrder`, so `query affected` on that method lists
+  `OrdersController.Create`. Before, two methods named `PlaceOrder` left the
+  call unresolved. Not yet: receivers declared in a base class,
+  `var x = Factory()`, pattern variables, `x?.Method()`, and overloaded
+  methods (two `Save` on one type link neither). A call through an interface
+  links to the interface method, not to its implementations.
+
+- **Absolute-URL clients link on one specific path segment** (JS/TS, Python).
+  A client URL written as an absolute literal, with same-file constants
+  inlined (`const BASE = "https://orders.example.com"; fetch(`${BASE}/api/orders/${id}`)`),
+  now links to the one other workspace member that serves exactly that path
+  (`GET /api/orders/{id}`), with `match=whole_path`. Before, inference needed
+  two specific segments (`api` does not count). The whole path must match,
+  with nothing before it, and exactly one member may serve it. Not yet: an
+  absolute URL whose host comes from an env var or config. Known risk: a
+  third-party URL whose path equals one member's route exactly would link.
+
 - **`query co-changes` says why a result is empty** (all languages). An empty
   answer now prints the reasons from the last index, and `--explain` prints the
   commit counts for any result (with `--json`, output becomes
@@ -105,6 +128,12 @@
 
 
 ### Changed
+
+- **HTTP route ties prefer matching parameters** (all languages with HTTP
+  linking). When a call's path ties between routes on literal segments,
+  the route whose parameters line up with the call's dynamic segments wins:
+  `/api/orders/${id}` picks `/api/orders/{id}` over `/api/orders/summary`
+  instead of being left unlinked as ambiguous.
 
 - **Mocks and test servers no longer serve client calls** in a workspace
   (all languages). Routes in test, mock or fixture code (directories such as

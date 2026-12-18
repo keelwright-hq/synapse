@@ -24,6 +24,7 @@ const (
 	MatchPathSuffix  = "path_suffix"  // no declared target; unique path match
 	MatchEnvRead     = "env_read"     // member reads another member's env var
 	MatchSameOrigin  = "same_origin"  // root-relative call to its own member's route
+	MatchWholePath   = "whole_path"   // absolute-URL call; one member serves the exact path
 )
 
 // Service nodes stand for a whole member in env_read edges.
@@ -181,7 +182,7 @@ func bindHTTP(opts Options, routes map[string][]graph.Node, write edgeWriter) (H
 				switch len(targets) {
 				case 0:
 					var ambiguous bool
-					hits, match, provenance, ambiguous = matchUndeclared(members, hm, method, pathSegments(tail), parse.IsSameOrigin(tokens))
+					hits, match, provenance, ambiguous = matchUndeclared(members, hm, method, pathSegments(tail), parse.IsSameOrigin(tokens), parse.IsAbsoluteURL(tokens))
 					if ambiguous {
 						st.Ambiguous++
 						continue
@@ -306,11 +307,13 @@ func inferRoutes(members []*httpMember, self, method string, tail []string) []ht
 // matchUndeclared matches a call whose tokens name no declared member. A
 // same-origin call goes to its own member's route; only when its own member
 // serves no route at that path (a frontend whose /api/* is proxied to a
-// backend member) is it inferred against the other members. When its own
+// backend member) is it inferred against the other members. An absolute-URL
+// call that suffix inference cannot link gets one more try: inferWholePath.
+// When its own
 // member serves the path ambiguously (an unknown method against GET and
 // POST), the call is ambiguous: inferring it would link it to a sibling
 // member that merely mirrors the path.
-func matchUndeclared(members []*httpMember, self *httpMember, method string, tail []string, sameOrigin bool) (hits []httpRoute, match, provenance string, ambiguous bool) {
+func matchUndeclared(members []*httpMember, self *httpMember, method string, tail []string, sameOrigin, absolute bool) (hits []httpRoute, match, provenance string, ambiguous bool) {
 	if sameOrigin {
 		hits, served := matchSameOrigin(self.routes, method, tail)
 		if len(hits) > 0 {
@@ -320,7 +323,46 @@ func matchUndeclared(members []*httpMember, self *httpMember, method string, tai
 			return nil, "", "", true
 		}
 	}
-	return inferRoutes(members, self.m.Name, method, tail), MatchPathSuffix, parse.ProvenanceInferred, false
+	hits = inferRoutes(members, self.m.Name, method, tail)
+	if len(hits) == 0 && absolute {
+		if hits = inferWholePath(members, self.m.Name, method, tail); len(hits) > 0 {
+			return hits, MatchWholePath, parse.ProvenanceInferred, false
+		}
+	}
+	return hits, MatchPathSuffix, parse.ProvenanceInferred, false
+}
+
+// inferWholePath links an absolute-URL call ('https://host/api/orders/{}')
+// to the one other member with a route at exactly that path: same segment
+// count, nothing before the tail. Because the URL gives the whole path, one
+// specific literal segment is enough (inferRoutes needs two, since a suffix
+// match leaves the start of the path unknown). As in inferRoutes, a call that
+// its own member also serves is not linked, and neither is one that two
+// members serve.
+func inferWholePath(members []*httpMember, self, method string, tail []string) []httpRoute {
+	var found []httpRoute
+	owners := 0
+	for _, hm := range members {
+		var whole []httpRoute
+		for _, r := range hm.routes {
+			if len(r.segs) == len(tail) {
+				whole = append(whole, r)
+			}
+		}
+		hits := matchRoutes(whole, nil, method, tail, 1)
+		if len(hits) == 0 {
+			continue
+		}
+		if hm.m.Name == self {
+			return nil
+		}
+		found = hits
+		owners++
+	}
+	if owners != 1 {
+		return nil
+	}
+	return found
 }
 
 // matchSameOrigin links a root-relative call ('/api/users/{}') to its own
@@ -351,7 +393,9 @@ func matchSameOrigin(routes []httpRoute, method string, tail []string) (hits []h
 
 // matchRoutes returns the routes whose path ends with tail (segment by
 // segment, {} matching anything) with the most literal segments in common,
-// then the fewest segments before the tail (the part a base URL supplies).
+// then the fewest segments before the tail (the part a base URL supplies),
+// then the most parameters lined up with the call's dynamic segments
+// ('/orders/{}' prefers '/orders/{id}' to '/orders/summary').
 // With common set (inference, any member), the part before the tail must
 // also be one of the member's common prefixes, so /athletes matches
 // /api/v1/athletes but not /api/v1/teams/{}/athletes; with common nil (the
@@ -362,7 +406,7 @@ func matchRoutes(routes []httpRoute, common map[string]bool, method string, tail
 	if len(tail) == 0 {
 		return nil
 	}
-	bestLit, bestOff := -1, 0
+	bestLit, bestOff, bestPar := -1, 0, 0
 	var hits []httpRoute
 	for _, r := range routes {
 		if !methodsAgree(method, r.method) || len(tail) > len(r.segs) {
@@ -372,10 +416,13 @@ func matchRoutes(routes []httpRoute, common map[string]bool, method string, tail
 		if common != nil && off > 0 && !common[strings.Join(r.segs[:off], "/")] {
 			continue
 		}
-		lit, specific := 0, 0
+		lit, specific, par := 0, 0, 0
 		ok := true
 		for i, t := range tail {
 			s := r.segs[off+i]
+			if t == "{}" && s == "{}" {
+				par++
+			}
 			if t == "{}" || s == "{}" {
 				continue
 			}
@@ -392,9 +439,10 @@ func matchRoutes(routes []httpRoute, common map[string]bool, method string, tail
 			continue
 		}
 		switch {
-		case lit > bestLit || lit == bestLit && off < bestOff:
-			bestLit, bestOff, hits = lit, off, []httpRoute{r}
-		case lit == bestLit && off == bestOff:
+		case lit > bestLit || lit == bestLit && off < bestOff ||
+			lit == bestLit && off == bestOff && par > bestPar:
+			bestLit, bestOff, bestPar, hits = lit, off, par, []httpRoute{r}
+		case lit == bestLit && off == bestOff && par == bestPar:
 			hits = append(hits, r)
 		}
 	}

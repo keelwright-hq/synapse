@@ -188,26 +188,76 @@ func TestMatchUndeclaredSameOrigin(t *testing.T) {
 	tail := pathSegments("/billing/invoices")
 
 	// Its own member serves the path: linked there, not to the sibling.
-	hits, match, _, amb := matchUndeclared(members, web, "GET", tail, true)
+	hits, match, _, amb := matchUndeclared(members, web, "GET", tail, true, false)
 	if amb || match != MatchSameOrigin || names(hits) != "GET /billing/invoices" {
 		t.Errorf("GET: %q %s ambiguous=%v", names(hits), match, amb)
 	}
 	// An unknown method ties on its own member: ambiguous, and never inferred
 	// onto the sibling's GET /api/v1/billing/invoices.
-	hits, _, _, amb = matchUndeclared(members, web, "*", tail, true)
+	hits, _, _, amb = matchUndeclared(members, web, "*", tail, true, false)
 	if !amb || len(hits) != 0 {
 		t.Errorf("* tie: linked %q ambiguous=%v", names(hits), amb)
 	}
 	// Its own member doesn't serve the method or path: a proxied call falls
 	// through to inference.
 	front := mk("front", "GET /home h#GET")
-	hits, match, _, amb = matchUndeclared([]*httpMember{front, api}, front, "GET", tail, true)
+	hits, match, _, amb = matchUndeclared([]*httpMember{front, api}, front, "GET", tail, true, false)
 	if amb || match != MatchPathSuffix || names(hits) != "GET /api/v1/billing/invoices" {
 		t.Errorf("proxied: %q %s ambiguous=%v", names(hits), match, amb)
 	}
 	// A call that isn't same-origin is never matched on its own member first.
-	hits, match, _, amb = matchUndeclared(members, web, "GET", tail, false)
+	hits, match, _, amb = matchUndeclared(members, web, "GET", tail, false, false)
 	if amb || match != MatchPathSuffix || len(hits) != 0 {
 		t.Errorf("not same-origin: %q %s ambiguous=%v", names(hits), match, amb)
+	}
+}
+
+// An absolute-URL call gives the whole path, so one specific segment links
+// it when exactly one other member serves exactly that path.
+func TestMatchUndeclaredAbsoluteWholePath(t *testing.T) {
+	mk := func(name string, specs ...string) *httpMember {
+		hm := &httpMember{m: Member{Name: name}, routes: testRoutes(specs...)}
+		for i := range hm.routes {
+			hm.routes[i].repo = name
+		}
+		hm.common = commonPrefixes(hm.routes)
+		return hm
+	}
+	api := mk("api", "GET /api/orders/{} byid#GET", "GET /api/orders/summary sum#GET", "POST /api/orders create#POST")
+	mobile := mk("mobile", "GET /home h#GET")
+	tail := pathSegments("/api/orders/{}")
+
+	// The parameter lines up with {}, not with the literal 'summary'.
+	hits, match, _, amb := matchUndeclared([]*httpMember{mobile, api}, mobile, "GET", tail, false, true)
+	if amb || match != MatchWholePath || names(hits) != "GET /api/orders/{}" {
+		t.Errorf("absolute: %q %s ambiguous=%v", names(hits), match, amb)
+	}
+	// Without the absolute token the one-segment rule does not apply.
+	if hits, _, _, _ := matchUndeclared([]*httpMember{mobile, api}, mobile, "GET", tail, false, false); len(hits) != 0 {
+		t.Errorf("not absolute: linked %q", names(hits))
+	}
+	// Two members serve the path: not linked.
+	other := mk("other", "GET /api/orders/{} o#GET")
+	if hits, _, _, _ := matchUndeclared([]*httpMember{mobile, api, other}, mobile, "GET", tail, false, true); len(hits) != 0 {
+		t.Errorf("two owners: linked %q", names(hits))
+	}
+	// The caller's own member serves it: not linked to the sibling.
+	self := mk("self", "GET /api/orders/{} s#GET")
+	if hits, _, _, _ := matchUndeclared([]*httpMember{self, api}, self, "GET", tail, false, true); len(hits) != 0 {
+		t.Errorf("self serves: linked %q", names(hits))
+	}
+	// Whole path only: a route with more segments before the tail is not it.
+	deep := mk("deep", "GET /api/v1/shop/orders/{} d#GET")
+	if hits, _, _, _ := matchUndeclared([]*httpMember{mobile, deep}, mobile, "GET", pathSegments("/orders/{}"), false, true); len(hits) != 0 {
+		t.Errorf("suffix only: linked %q", names(hits))
+	}
+	// Generic segments alone are not enough (no specific literal).
+	health := mk("health", "GET /api/health hh#GET", "GET /api/{} hx#GET")
+	if hits, _, _, _ := matchUndeclared([]*httpMember{mobile, health}, mobile, "GET", pathSegments("/api/{}"), false, true); len(hits) != 0 {
+		t.Errorf("generic only: linked %q", names(hits))
+	}
+	// The method must agree.
+	if hits, _, _, _ := matchUndeclared([]*httpMember{mobile, api}, mobile, "DELETE", tail, false, true); len(hits) != 0 {
+		t.Errorf("method: linked %q", names(hits))
 	}
 }
