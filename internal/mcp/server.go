@@ -86,7 +86,7 @@ func ServeStdio(s *server.MCPServer) error {
 func registerTools(s *server.MCPServer, opts Options) {
 	getSymbol := mcp.NewTool("get_symbol",
 		mcp.WithDescription("Fetch a graph node by repo:// URI, Phase-1 id, or unique name"),
-		mcp.WithString("symbol", mcp.Required(), mcp.Description("repo:// URI, node id, or symbol name")),
+		mcp.WithString("symbol", mcp.Required(), mcp.Description("repo:// URI, node id, symbol name, route (GET /api/x or /api/x), or a string constant's value; an ambiguous name returns ranked candidates to pick from")),
 	)
 	s.AddTool(getSymbol, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		sym, err := req.RequireString("symbol")
@@ -111,7 +111,7 @@ func registerTools(s *server.MCPServer, opts Options) {
 
 	findRefs := mcp.NewTool("find_references",
 		mcp.WithDescription("Find incoming call edges to a symbol"),
-		mcp.WithString("symbol", mcp.Required(), mcp.Description("repo:// URI, node id, or symbol name")),
+		mcp.WithString("symbol", mcp.Required(), mcp.Description("repo:// URI, node id, symbol name, route (GET /api/x or /api/x), or a string constant's value; an ambiguous name returns ranked candidates to pick from")),
 	)
 	s.AddTool(findRefs, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		sym, err := req.RequireString("symbol")
@@ -136,7 +136,7 @@ func registerTools(s *server.MCPServer, opts Options) {
 
 	getNeighborhood := mcp.NewTool("get_neighborhood",
 		mcp.WithDescription("Ranked neighborhood context around a symbol"),
-		mcp.WithString("symbol", mcp.Required(), mcp.Description("repo:// URI, node id, or symbol name")),
+		mcp.WithString("symbol", mcp.Required(), mcp.Description("repo:// URI, node id, symbol name, route (GET /api/x or /api/x), or a string constant's value; an ambiguous name returns ranked candidates to pick from")),
 		mcp.WithNumber("depth", mcp.Description("Traversal depth (default 2)")),
 		mcp.WithNumber("max_nodes", mcp.Description("Max nodes (default 32)")),
 		mcp.WithNumber("budget", mcp.Description("Character budget (0 = unlimited)")),
@@ -203,7 +203,7 @@ func registerTools(s *server.MCPServer, opts Options) {
 
 	hotPaths := mcp.NewTool("hot_paths",
 		mcp.WithDescription("Runtime observed_calls hot paths for a symbol (Phase 3)"),
-		mcp.WithString("symbol", mcp.Required(), mcp.Description("repo:// URI, node id, or symbol name")),
+		mcp.WithString("symbol", mcp.Required(), mcp.Description("repo:// URI, node id, symbol name, route (GET /api/x or /api/x), or a string constant's value; an ambiguous name returns ranked candidates to pick from")),
 		mcp.WithNumber("limit", mcp.Description("Max results (default 20)")),
 	)
 	s.AddTool(hotPaths, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -226,7 +226,7 @@ func registerTools(s *server.MCPServer, opts Options) {
 
 	docsForSymbol := mcp.NewTool("docs_for_symbol",
 		mcp.WithDescription("Documentation tied to a symbol via docs edges or PropDoc (Phase 3)"),
-		mcp.WithString("symbol", mcp.Required(), mcp.Description("repo:// URI, node id, or symbol name")),
+		mcp.WithString("symbol", mcp.Required(), mcp.Description("repo:// URI, node id, symbol name, route (GET /api/x or /api/x), or a string constant's value; an ambiguous name returns ranked candidates to pick from")),
 		mcp.WithNumber("limit", mcp.Description("Max results (default 20)")),
 	)
 	s.AddTool(docsForSymbol, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -257,7 +257,7 @@ func registerTools(s *server.MCPServer, opts Options) {
 		query := tool.query
 		s.AddTool(mcp.NewTool(tool.name,
 			mcp.WithDescription(tool.desc),
-			mcp.WithString("symbol", mcp.Required(), mcp.Description("repo:// URI, node id, or symbol name")),
+			mcp.WithString("symbol", mcp.Required(), mcp.Description("repo:// URI, node id, symbol name, route (GET /api/x or /api/x), or a string constant's value; an ambiguous name returns ranked candidates to pick from")),
 			mcp.WithNumber("depth", mcp.Description("Hops to follow (default 1)")),
 			mcp.WithNumber("limit", mcp.Description("Max files (default 100)")),
 		), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -284,8 +284,8 @@ func registerTools(s *server.MCPServer, opts Options) {
 
 	shortestPath := mcp.NewTool("shortest_path",
 		mcp.WithDescription("Fewest-hop calls/references/inherits chain from one symbol to another; a type target is reached at any of its members. Hops include contains steps from a type into its methods; each step carries its edge type"),
-		mcp.WithString("from", mcp.Required(), mcp.Description("repo:// URI, node id, or symbol name")),
-		mcp.WithString("to", mcp.Required(), mcp.Description("repo:// URI, node id, or symbol name")),
+		mcp.WithString("from", mcp.Required(), mcp.Description("repo:// URI, node id, symbol name, route (GET /api/x or /api/x), or a string constant's value; an ambiguous name returns ranked candidates to pick from")),
+		mcp.WithString("to", mcp.Required(), mcp.Description("repo:// URI, node id, symbol name, route (GET /api/x or /api/x), or a string constant's value; an ambiguous name returns ranked candidates to pick from")),
 		mcp.WithNumber("max_hops", mcp.Description("Longest path to search (default 8)")),
 	)
 	s.AddTool(shortestPath, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {

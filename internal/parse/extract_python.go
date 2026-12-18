@@ -38,6 +38,8 @@ func walkPython(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 		// hint) is a type reference; the index keeps only names that resolve.
 		if t := b.text(n); looksLikeTypeName(t) {
 			b.addListProp(ownerOr(current, module), PropTypeRefs, t)
+		} else if looksLikeConstName(t) {
+			b.addListProp(ownerOr(current, module), PropConstRefs, t)
 		}
 		return
 
@@ -58,6 +60,14 @@ func walkPython(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 		return
 
 	case "assignment":
+		// Module-level `ORDERS_TOPIC = "orders.created"` is a constant.
+		if current == "" && isPythonModuleStatement(n) {
+			if left := field(n, "left"); left != nil && left.Kind() == "identifier" && looksLikeConstName(b.text(left)) {
+				if v, ok := stringLiteral(b, field(n, "right")); ok {
+					b.putConstant(n, module, b.text(left), v)
+				}
+			}
+		}
 		// `X = ...` / `x: T = ...`: the target is not a use; its hint and value are.
 		for _, part := range []string{"type", "right"} {
 			walkPython(b, field(n, part), module, current)
@@ -196,4 +206,11 @@ func extractPythonImport(b *builder, n *tree_sitter.Node, parent graph.NodeID) {
 		b.put(graph.Node{ID: iid, Kind: KindImport, Name: spec, Path: b.path})
 		b.edge(parent, iid, EdgeImports)
 	}
+}
+
+// isPythonModuleStatement reports an assignment written directly at module
+// level, not in a class body or a block.
+func isPythonModuleStatement(n *tree_sitter.Node) bool {
+	stmt := n.Parent()
+	return stmt != nil && stmt.Kind() == "expression_statement" && stmt.Parent() != nil && stmt.Parent().Kind() == "module"
 }

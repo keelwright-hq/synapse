@@ -90,6 +90,9 @@ func walkGo(b *builder, n *tree_sitter.Node, file graph.NodeID, pkgID *graph.Nod
 			b.edge(parent, id, EdgeContains)
 			body := field(n, "body")
 			walkGo(b, body, file, pkgID, id)
+			// A name the function declares (parameter, receiver, local) shadows
+			// any package constant of that name, so it is not a constant use.
+			b.dropListValues(id, PropConstRefs, goDeclaredNames(b, n))
 			return
 		}
 
@@ -114,6 +117,9 @@ func walkGo(b *builder, n *tree_sitter.Node, file graph.NodeID, pkgID *graph.Nod
 			b.edge(parent, id, EdgeContains)
 			body := field(n, "body")
 			walkGo(b, body, file, pkgID, id)
+			// A name the function declares (parameter, receiver, local) shadows
+			// any package constant of that name, so it is not a constant use.
+			b.dropListValues(id, PropConstRefs, goDeclaredNames(b, n))
 			return
 		}
 
@@ -145,6 +151,53 @@ func walkGo(b *builder, n *tree_sitter.Node, file graph.NodeID, pkgID *graph.Nod
 		}
 		return
 
+	case "var_spec", "short_var_declaration", "range_clause":
+		// The declared names are not uses; the values are.
+		for _, f := range []string{"value", "right"} {
+			walkGo(b, field(n, f), file, pkgID, current)
+		}
+		return
+
+	case "parameter_declaration", "variadic_parameter_declaration":
+		return // names and types only, no constant uses
+
+	case "composite_literal":
+		// Keys of a struct literal (Opt{status: "y"}) are field names; keys
+		// of a map literal are expressions and may be constants.
+		typ := field(n, "type")
+		isMap := typ != nil && typ.Kind() == "map_type"
+		walkGoLiteral(b, field(n, "body"), isMap, file, pkgID, current)
+		return
+
+	case "const_spec":
+		// Package-level `const X = "..."` (alone or in a block) is a constant.
+		if current == "" {
+			parent := file
+			if *pkgID != "" {
+				parent = *pkgID
+			}
+			goConstSpec(b, n, parent)
+		}
+		return
+
+	case "identifier":
+		// A name used in code may be a package constant; the index keeps only
+		// names that resolve to one constant in the same package. Outside a
+		// function (a package-level var or map), the package node owns it.
+		if owner := goRefOwner(current, *pkgID); owner != "" && b.text(n) != "_" {
+			b.addListProp(owner, PropConstRefs, b.text(n))
+		}
+		return
+
+	case "selector_expression":
+		// pkg.Name may be another package's constant.
+		if owner := goRefOwner(current, *pkgID); owner != "" {
+			if op, fld := field(n, "operand"), field(n, "field"); op != nil && fld != nil && op.Kind() == "identifier" {
+				b.addListProp(owner, PropConstRefs, b.text(op)+"."+b.text(fld))
+				return // the operand is a package or a variable, not a constant
+			}
+		}
+
 	case "call_expression":
 		if current != "" {
 			fn := field(n, "function")
@@ -155,9 +208,14 @@ func walkGo(b *builder, n *tree_sitter.Node, file graph.NodeID, pkgID *graph.Nod
 				b.edge(current, sid, EdgeCalls)
 			}
 		}
-		// walk args for nested calls
+		// walk args for nested calls; the callee name itself is not a constant
+		fn := field(n, "function")
 		for i := uint(0); i < n.NamedChildCount(); i++ {
-			walkGo(b, n.NamedChild(i), file, pkgID, current)
+			c := n.NamedChild(i)
+			if fn != nil && c.Id() == fn.Id() && isGoNameExpr(c) {
+				continue
+			}
+			walkGo(b, c, file, pkgID, current)
 		}
 		return
 	}
@@ -184,4 +242,128 @@ func receiverTypeName(b *builder, recv *tree_sitter.Node) string {
 		return "_"
 	}
 	return typ
+}
+
+// goConstSpec records the names of a const spec bound to string literals:
+// `A = "a"`, `A, B = "a", "b"`, `A T = "a"`.
+func goConstSpec(b *builder, n *tree_sitter.Node, parent graph.NodeID) {
+	var names []string
+	var values []*tree_sitter.Node
+	for i := uint(0); i < n.NamedChildCount(); i++ {
+		c := n.NamedChild(i)
+		switch n.FieldNameForNamedChild(uint32(i)) {
+		case "name":
+			names = append(names, b.text(c))
+		case "value":
+			if c.Kind() == "expression_list" {
+				for j := uint(0); j < c.NamedChildCount(); j++ {
+					values = append(values, c.NamedChild(j))
+				}
+			} else {
+				values = append(values, c)
+			}
+		}
+	}
+	if len(names) != len(values) {
+		return
+	}
+	for i, name := range names {
+		if v, ok := stringLiteral(b, values[i]); ok {
+			b.putConstant(n, parent, name, v)
+		}
+	}
+}
+
+func goRefOwner(current, pkg graph.NodeID) graph.NodeID {
+	if current != "" {
+		return current
+	}
+	return pkg
+}
+
+// isGoNameExpr reports a bare name or pkg.Name, the callee shapes that hold
+// no constant use.
+func isGoNameExpr(n *tree_sitter.Node) bool {
+	switch n.Kind() {
+	case "identifier":
+		return true
+	case "selector_expression":
+		op := field(n, "operand")
+		return op != nil && op.Kind() == "identifier"
+	}
+	return false
+}
+
+// goDeclaredNames returns the names a function declares anywhere in it:
+// receiver, parameters and named results, var and const specs, := and range
+// variables, and type-switch aliases.
+func goDeclaredNames(b *builder, fn *tree_sitter.Node) map[string]bool {
+	names := map[string]bool{}
+	var walk func(*tree_sitter.Node)
+	addIdents := func(n *tree_sitter.Node) {
+		if n == nil {
+			return
+		}
+		if n.Kind() == "identifier" {
+			names[b.text(n)] = true
+			return
+		}
+		for i := uint(0); i < n.NamedChildCount(); i++ {
+			if c := n.NamedChild(i); c != nil && c.Kind() == "identifier" {
+				names[b.text(c)] = true
+			}
+		}
+	}
+	walk = func(n *tree_sitter.Node) {
+		if n == nil {
+			return
+		}
+		switch n.Kind() {
+		case "parameter_declaration", "variadic_parameter_declaration", "var_spec", "const_spec":
+			for i := uint(0); i < n.NamedChildCount(); i++ {
+				if n.FieldNameForNamedChild(uint32(i)) == "name" {
+					names[b.text(n.NamedChild(i))] = true
+				}
+			}
+		case "short_var_declaration", "range_clause":
+			addIdents(field(n, "left"))
+		case "type_switch_statement":
+			addIdents(field(n, "alias"))
+		}
+		for i := uint(0); i < n.NamedChildCount(); i++ {
+			walk(n.NamedChild(i))
+		}
+	}
+	walk(fn)
+	return names
+}
+
+// walkGoLiteral walks a literal_value, skipping struct field-name keys.
+// Elided inner literals ({...} inside []T{...}) are walked as struct
+// literals unless the outer one is a map.
+func walkGoLiteral(b *builder, lv *tree_sitter.Node, isMap bool, file graph.NodeID, pkgID *graph.NodeID, current graph.NodeID) {
+	if lv == nil {
+		return
+	}
+	for i := uint(0); i < lv.NamedChildCount(); i++ {
+		c := lv.NamedChild(i)
+		elems := []*tree_sitter.Node{c}
+		if c.Kind() == "keyed_element" && c.NamedChildCount() == 2 {
+			if isMap {
+				elems = []*tree_sitter.Node{c.NamedChild(0), c.NamedChild(1)}
+			} else {
+				elems = []*tree_sitter.Node{c.NamedChild(1)}
+			}
+		}
+		for _, e := range elems {
+			if e.Kind() == "literal_element" && e.NamedChildCount() == 1 {
+				e = e.NamedChild(0)
+			}
+			if e.Kind() == "literal_value" {
+				walkGoLiteral(b, e, isMap, file, pkgID, current)
+			} else {
+				walkGo(b, e, file, pkgID, current)
+			}
+		}
+	}
 }

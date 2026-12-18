@@ -460,7 +460,7 @@ func ResolveSeed(store graph.Store, query string) (graph.NodeID, error) {
 			switch n.Kind {
 			case parse.KindSymbol, parse.KindImport:
 				symMatches = append(symMatches, n)
-			case parse.KindFunction, parse.KindMethod, parse.KindType, parse.KindOperation, parse.KindSchema:
+			case parse.KindFunction, parse.KindMethod, parse.KindType, parse.KindOperation, parse.KindSchema, parse.KindConstant:
 				codeMatches = append(codeMatches, n)
 				defMatches = append(defMatches, n)
 			default:
@@ -484,7 +484,26 @@ func ResolveSeed(store graph.Store, query string) (graph.NodeID, error) {
 		}
 	}
 	if len(matches) == 0 {
+		// "/api/orders", "post /api/orders/{id}", or a full URL: code routes.
+		if matches, err = routeMatches(store, query); err != nil {
+			return "", err
+		}
+	}
+	if len(matches) == 0 {
+		// "orders.created": the constant whose string value it is.
+		if matches, err = constantValueMatches(store, query); err != nil {
+			return "", err
+		}
+	}
+	if len(matches) == 0 {
 		matches = symMatches
+	}
+	if len(matches) > 1 {
+		// Production code wins over tests and mocks when it is the only
+		// production match.
+		if prod := productionOnly(matches); len(prod) == 1 {
+			matches = prod
+		}
 	}
 	if len(matches) == 1 {
 		if u := propURI(matches[0]); u != "" {
@@ -495,20 +514,7 @@ func ResolveSeed(store graph.Store, query string) (graph.NodeID, error) {
 	if len(matches) == 0 {
 		return "", fmt.Errorf("%w: symbol %q", graph.ErrNotFound, query)
 	}
-	candidates := make([]string, 0, len(matches))
-	for _, m := range matches {
-		if u := propURI(m); u != "" {
-			candidates = append(candidates, u)
-		} else {
-			candidates = append(candidates, string(m.ID))
-		}
-	}
-	sort.Strings(candidates)
-	if len(candidates) > 5 {
-		candidates = append(candidates[:5], "...")
-	}
-	return "", fmt.Errorf("rank: ambiguous symbol %q (%d matches: %s); use a repo:// URI or --repo to scope",
-		query, len(matches), strings.Join(candidates, ", "))
+	return "", newAmbiguousError(query, matches)
 }
 
 // rootForNode picks the filesystem root for snippet extraction.

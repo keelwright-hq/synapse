@@ -33,6 +33,7 @@ const (
 	KindService   = "service"
 	KindDoc       = "doc"
 	KindHeading   = "heading"
+	KindConst     = "const"
 )
 
 var (
@@ -43,7 +44,7 @@ var (
 		KindFile: {}, KindPackage: {}, KindModule: {}, KindFunc: {},
 		KindMethod: {}, KindType: {}, KindImport: {}, KindSymbol: {},
 		KindOperation: {}, KindSchema: {}, KindField: {}, KindService: {},
-		KindDoc: {}, KindHeading: {},
+		KindDoc: {}, KindHeading: {}, KindConst: {},
 	}
 )
 
@@ -86,6 +87,8 @@ func KindToken(nodeKind string) (string, error) {
 		return KindDoc, nil
 	case "heading":
 		return KindHeading, nil
+	case "constant":
+		return KindConst, nil
 	default:
 		return "", fmt.Errorf("%w: unknown node kind %q", ErrInvalid, nodeKind)
 	}
@@ -122,6 +125,8 @@ func NodeKind(kindToken string) (string, error) {
 		return "doc", nil
 	case KindHeading:
 		return "heading", nil
+	case KindConst:
+		return "constant", nil
 	default:
 		return "", fmt.Errorf("%w: unknown kind token %q", ErrInvalid, kindToken)
 	}

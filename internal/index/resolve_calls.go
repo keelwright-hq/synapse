@@ -73,6 +73,7 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 	// the stored property and field types of each type, by type name.
 	propTypesByFamily := map[string]map[string]map[string][]string{}
 	typesByFamily := map[string]map[string][]graph.Node{}
+	constsByFamily := map[string]map[string][]graph.Node{}
 	importsByFile := make(map[string][]string)
 	var callers, typeUsers []graph.Node
 	existingSymbols := make(map[graph.NodeID]bool)
@@ -106,6 +107,13 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 				}
 				typesByFamily[fam][n.Name] = append(typesByFamily[fam][n.Name], n)
 			}
+		case parse.KindConstant:
+			if fam := languageFamily(n.Path); n.Name != "" && fam != "" {
+				if constsByFamily[fam] == nil {
+					constsByFamily[fam] = map[string][]graph.Node{}
+				}
+				constsByFamily[fam][n.Name] = append(constsByFamily[fam][n.Name], n)
+			}
 		case parse.KindImport:
 			if n.Path != "" && n.Name != "" {
 				importsByFile[n.Path] = append(importsByFile[n.Path], n.Name)
@@ -116,7 +124,7 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 		if n.Props != nil && n.Props[propCallees] != "" {
 			callers = append(callers, n)
 		}
-		if n.Props != nil && (n.Props[parse.PropTypeRefs] != "" || n.Props[parse.PropSupertypes] != "") {
+		if n.Props != nil && (n.Props[parse.PropTypeRefs] != "" || n.Props[parse.PropSupertypes] != "" || n.Props[parse.PropConstRefs] != "") {
 			typeUsers = append(typeUsers, n)
 		}
 		return true
@@ -128,6 +136,9 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 	swiftTypesByName := typesByFamily["swift"]
 	byNames := []map[string][]graph.Node{defsByName, implsByName}
 	for _, m := range typesByFamily {
+		byNames = append(byNames, m)
+	}
+	for _, m := range constsByFamily {
 		byNames = append(byNames, m)
 	}
 	for _, byName := range byNames {
@@ -230,7 +241,8 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 
 	sort.Slice(typeUsers, func(i, j int) bool { return typeUsers[i].ID < typeUsers[j].ID })
 	for _, user := range typeUsers {
-		if err := idx.resolveTypeEdges(user, typesByFamily[languageFamily(user.Path)]); err != nil {
+		fam := languageFamily(user.Path)
+		if err := idx.resolveTypeEdges(user, typesByFamily[fam], constsByFamily[fam]); err != nil {
 			return err
 		}
 	}
@@ -268,7 +280,11 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 // Names resolve within the declaration's language family (typesByName), and
 // only when exactly one repo type declares them (String, Codable, Promise
 // produce no edge and no placeholder node).
-func (idx *Indexer) resolveTypeEdges(user graph.Node, typesByName map[string][]graph.Node) error {
+//
+// const_refs also become references edges, to the one constant of that name:
+// in the same directory for a bare Go name, in a directory named after the
+// qualifier for pkg.Name, and anywhere in the language family otherwise.
+func (idx *Indexer) resolveTypeEdges(user graph.Node, typesByName, constsByName map[string][]graph.Node) error {
 	for _, spec := range []struct {
 		prop string
 		typ  graph.EdgeType
@@ -295,6 +311,19 @@ func (idx *Indexer) resolveTypeEdges(user graph.Node, typesByName map[string][]g
 				prov = parse.ProvenanceExtracted
 			}
 			desired[types[0].ID] = prov
+		}
+		if spec.typ == parse.EdgeReferences {
+			for _, ref := range strings.Split(user.Props[parse.PropConstRefs], ",") {
+				c, ok := pickConstant(user, strings.TrimSpace(ref), constsByName)
+				if !ok || ((user.Kind == parse.KindModule || user.Kind == parse.KindPackage) && c.Path == user.Path) {
+					continue
+				}
+				prov := parse.ProvenanceInferred
+				if c.Path == user.Path {
+					prov = parse.ProvenanceExtracted
+				}
+				desired[c.ID] = prov
+			}
 		}
 		existing, err := idx.store.OutEdges(user.ID, spec.typ)
 		if err != nil {
@@ -324,6 +353,36 @@ func (idx *Indexer) resolveTypeEdges(user graph.Node, typesByName map[string][]g
 		}
 	}
 	return nil
+}
+
+// pickConstant resolves one const_refs entry to a constant node.
+func pickConstant(user graph.Node, ref string, constsByName map[string][]graph.Node) (graph.Node, bool) {
+	if ref == "" || len(constsByName) == 0 {
+		return graph.Node{}, false
+	}
+	qualifier, name := "", ref
+	if i := strings.LastIndexByte(ref, '.'); i >= 0 {
+		qualifier, name = ref[:i], ref[i+1:]
+	}
+	cands := constsByName[name]
+	if len(cands) == 0 {
+		return graph.Node{}, false
+	}
+	if strings.EqualFold(filepath.Ext(user.Path), ".go") {
+		userDir := filepath.ToSlash(filepath.Dir(user.Path))
+		var hit []graph.Node
+		for _, c := range cands {
+			dir := filepath.ToSlash(filepath.Dir(c.Path))
+			if qualifier == "" && dir == userDir || qualifier != "" && filepath.Base(dir) == qualifier && dir != userDir {
+				hit = append(hit, c)
+			}
+		}
+		cands = hit
+	}
+	if len(cands) != 1 {
+		return graph.Node{}, false
+	}
+	return cands[0], true
 }
 
 func splitCalleeQualifier(calleeName string) (qualifier, member string) {
@@ -700,6 +759,8 @@ func languageFamily(p string) string {
 		return "py"
 	case ".cs":
 		return "cs"
+	case ".go":
+		return "go"
 	}
 	return ""
 }
