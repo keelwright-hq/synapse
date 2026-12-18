@@ -15,6 +15,7 @@ your own repos, or on the small synthetic fixture here.
 | `fixture-mesh/` | A small service mesh: a C# ASP.NET Core `orders-api`, and `web` and `mobile` TypeScript clients with MSW and Express mocks |
 | `make_mesh_fixture.sh` | Copies `fixture-mesh/` to a new folder and commits it once |
 | `tasks.mesh.json` | 11 tasks against the mesh: C# type and interface questions, and which code serves or calls an HTTP route |
+| `tasks.mesh-endpoint.json` | 3 more mesh tasks that ask the same HTTP questions with `query services --endpoint` (added after `tasks.mesh.json`, kept separate so its totals stay comparable across runs) |
 | `results/` | Recorded runs, named by fixture and Synapse commit |
 
 ## Run it on the fixture
@@ -92,6 +93,9 @@ python3 run.py --repo /tmp/bench/mesh --workspace /tmp/bench/mesh/synapse.yaml \
   --synapse "$(command -v synapse)" --data-dir /tmp/bench/ws \
   --tasks tasks.mesh.json --approaches grep,synapse --out /tmp/bench/mesh.json
 ```
+
+For the endpoint tasks, run the same command with
+`--tasks tasks.mesh-endpoint.json`.
 
 The questions follow the shapes an outside tester reported on a C# and
 TypeScript workspace: who uses an interface (implementations, DI
