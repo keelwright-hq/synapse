@@ -79,7 +79,7 @@ For cross-repo, use the same `--workspace` / `--data-dir` args as the Cursor wor
 |------|---------|
 | `get_symbol` | Fetch a node by `repo://` URI, Phase-1 id, or unique name |
 | `find_references` | Incoming call edges to a symbol |
-| `get_neighborhood` | Ranked neighborhood with optional depth/budget/`explain` |
+| `get_neighborhood` | Ranked neighborhood with optional depth/budget/`explain`. Unresolved calls (builtins, library calls) are named in `external`, not listed as hits, unless `include_external` is true |
 | `search_graph` | Substring search over node ids/names |
 | `resolve_api` | Resolve a contract operation to providers + consumers |
 | `list_providers` | Symbols that **implement** a contract operation |

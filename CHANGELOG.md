@@ -195,6 +195,34 @@
 
 ### Changed
 
+- **Smaller `neighborhood`, `affected`, `dependencies` and `services` output**
+  (all languages). On the mesh bench (`bench/harness/tasks.mesh.json`, tasks
+  unchanged) Synapse's estimated tokens fall from 3,648 to 2,483 with the same
+  28 of 28 items found; grep uses 1,903 on the same tasks. What changed:
+  - `neighborhood` no longer walks through unresolved calls. A call to `len`,
+    `append` or `fetch` is one `symbol:` node shared by every caller in the
+    repo, so the walk used to list unrelated callers of `len` at depth 2. The
+    seed's own unresolved calls are now named on one `external: len, append`
+    line (`external` in `--json` and MCP); `--external` (MCP
+    `include_external`) lists them as hits again.
+  - `neighborhood` walks up to the seed's file but not back down, so the
+    rest of a large file no longer fills the result. File, module and package
+    hits whose file another hit already names are left out.
+  - Text lines print the id once: `[0.900 d=1] func:src/api/orders.ts#submitOrder L13 (in:consumes)`.
+    The kind and path columns are gone (the id holds both), the seed's line
+    number and snippet move to the `seed=` header, C# `[Attribute]` and
+    `@decorator` lines are skipped so the snippet shows the signature, and
+    `truncated=` is printed only when true.
+  - `affected` and `dependencies` write each edge once per file and a
+    workspace member once as a heading:
+    `  src/Data/IOrderRepository.cs: [references] IOrderRepository.Find L9, IOrderRepository.All L10`.
+  - `services` call sites drop member names the section heading already gives.
+  - MCP tool results are compact JSON (no indentation).
+
+  Scripts that parsed the text columns need updating; `--json` field names are
+  unchanged. Not changed: ranking weights, depth and max-nodes defaults, and
+  calls the resolver misses (those also land in `external:`).
+
 - **Breaking: an ambiguous name returns a ranked list and exits 0.** Scripts
   that checked for exit code 1 should check `"ambiguous": true` in `--json`
   output instead. When a

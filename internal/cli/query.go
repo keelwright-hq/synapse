@@ -21,6 +21,7 @@ var (
 	queryRoot     string
 	queryJSON     bool
 	queryExplain  bool
+	queryExternal bool
 	queryLimit    int
 
 	queryImpactDepth int
@@ -67,6 +68,8 @@ var queryNeighborhoodCmd = &cobra.Command{
 			Budget:   queryBudget,
 			RootDir:  queryRoot,
 			Explain:  queryExplain,
+
+			IncludeExternal: queryExternal,
 		})
 		if err != nil {
 			return err
@@ -244,6 +247,8 @@ func runWorkspaceNeighborhood(cmd *cobra.Command, symbol string) error {
 		Budget:    queryBudget,
 		RepoRoots: opened.Workspace.RepoRoots(),
 		Explain:   queryExplain,
+
+		IncludeExternal: queryExternal,
 	}
 	if repoName != "" {
 		member, err := opened.Workspace.Lookup(repoName)
@@ -374,25 +379,47 @@ func runImpactQuery(cmd *cobra.Command, symbol string, query func(graph.Store, g
 	if queryJSON {
 		return writeJSON(cmd, res)
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "seed=%s files=%d symbols=%d truncated=%v\n", res.Seed, len(res.Files), res.Symbols, res.Truncated)
+	fmt.Fprintf(cmd.OutOrStdout(), "seed=%s files=%d symbols=%d%s\n", res.Seed, len(res.Files), res.Symbols, truncatedMark(res.Truncated))
 	// One line per file keeps the answer small. Every symbol is listed: a
-	// "+N more" tail would hide part of the answer.
+	// "+N more" tail would hide part of the answer. Symbols are grouped by
+	// edge, in first-seen order, so the edge is written once per group.
+	lastRepo := ""
 	for _, g := range res.Files {
-		var parts []string
+		var (
+			edges  []string
+			byEdge = map[string][]string{}
+		)
 		for _, sym := range g.Symbols {
-			if sym.Line > 0 {
-				parts = append(parts, fmt.Sprintf("%s [%s] L%d", sym.Name, sym.Edge, sym.Line))
-			} else {
-				parts = append(parts, fmt.Sprintf("%s [%s]", sym.Name, sym.Edge)) // module-level code
+			if _, ok := byEdge[sym.Edge]; !ok {
+				edges = append(edges, sym.Edge)
 			}
+			name := sym.Name
+			if sym.Line > 0 {
+				name = fmt.Sprintf("%s L%d", sym.Name, sym.Line)
+			} // else module-level code
+			byEdge[sym.Edge] = append(byEdge[sym.Edge], name)
 		}
-		where := g.Path
-		if g.Repo != "" {
-			where = g.Repo + ":" + g.Path
+		groups := make([]string, 0, len(edges))
+		for _, e := range edges {
+			groups = append(groups, "["+e+"] "+strings.Join(byEdge[e], ", "))
 		}
-		fmt.Fprintf(cmd.OutOrStdout(), "  %s: %s\n", where, strings.Join(parts, ", "))
+		// In a workspace, a member line heads its files instead of prefixing
+		// every path with the member name.
+		if g.Repo != "" && g.Repo != lastRepo {
+			fmt.Fprintf(cmd.OutOrStdout(), "%s:\n", g.Repo)
+			lastRepo = g.Repo
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "  %s: %s\n", g.Path, strings.Join(groups, "; "))
 	}
 	return nil
+}
+
+// truncatedMark is " truncated=true" when a cap cut the result, else empty.
+func truncatedMark(truncated bool) string {
+	if truncated {
+		return " truncated=true"
+	}
+	return ""
 }
 
 func writeNeighborhood(cmd *cobra.Command, res rank.Result) error {
@@ -401,20 +428,90 @@ func writeNeighborhood(cmd *cobra.Command, res rank.Result) error {
 		enc.SetIndent("", "  ")
 		return enc.Encode(res)
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "seed=%s hits=%d truncated=%v\n", res.Seed, len(res.Hits), res.Truncated)
-	for _, h := range res.Hits {
-		fmt.Fprintf(cmd.OutOrStdout(), "  [%.3f d=%d] %s %s %s (%s)\n",
-			h.Score, h.Depth, h.Kind, h.ID, h.Path, h.EdgeReason)
+	w := cmd.OutOrStdout()
+	// The seed is the first hit; its line number and snippet go on the header
+	// line instead of repeating its id.
+	hits := res.Hits
+	header := fmt.Sprintf("seed=%s", res.Seed)
+	var seedSnip string
+	if len(hits) > 0 && hits[0].Depth == 0 && hits[0].ID == res.Seed {
+		if hits[0].StartLine > 0 && !isContainerHit(hits[0].Kind) {
+			header += fmt.Sprintf(" L%d", hits[0].StartLine)
+		}
+		seedSnip = snippetHeadline(hits[0])
+		hits = hits[1:]
+	}
+	fmt.Fprintf(w, "%s hits=%d%s\n", header, len(res.Hits), truncatedMark(res.Truncated))
+	if seedSnip != "" {
+		fmt.Fprintf(w, "    %s\n", truncateOneLine(seedSnip, 120))
+	}
+	for _, h := range hits {
+		// The id already carries the kind (func:, method:, type:, operation:)
+		// and, for code in a file, the path; print the path only when it does not.
+		line := fmt.Sprintf("  [%.3f d=%d] %s", h.Score, h.Depth, h.ID)
+		if !strings.HasPrefix(string(h.ID), h.Kind) && !strings.HasPrefix(h.Kind, idPrefix(h.ID)) {
+			line += " " + h.Kind
+		}
+		if h.Path != "" && !strings.Contains(string(h.ID), h.Path) {
+			line += " " + h.Path
+		}
+		if h.StartLine > 0 && !isContainerHit(h.Kind) {
+			line += fmt.Sprintf(" L%d", h.StartLine)
+		}
+		fmt.Fprintf(w, "%s (%s)\n", line, h.EdgeReason)
 		if queryExplain && len(h.Explain) > 0 {
 			for _, p := range h.Explain {
-				fmt.Fprintf(cmd.OutOrStdout(), "      explain %s %s w=%.3f (%s)\n", p.Family, p.Type, p.Weight, p.Dir)
+				fmt.Fprintf(w, "      explain %s %s w=%.3f (%s)\n", p.Family, p.Type, p.Weight, p.Dir)
 			}
 		}
-		if h.Snippet != "" {
-			fmt.Fprintf(cmd.OutOrStdout(), "    %s\n", truncateOneLine(h.Snippet, 120))
+		if snip := snippetHeadline(h); snip != "" {
+			fmt.Fprintf(w, "    %s\n", truncateOneLine(snip, 120))
 		}
 	}
+	if len(res.External) > 0 {
+		fmt.Fprintf(w, "external: %s\n", strings.Join(res.External, ", "))
+	}
 	return nil
+}
+
+func idPrefix(id graph.NodeID) string {
+	s := string(id)
+	if i := strings.IndexByte(s, ':'); i > 0 {
+		return s[:i]
+	}
+	return s
+}
+
+func isContainerHit(kind string) bool {
+	return kind == "file" || kind == "module" || kind == "package"
+}
+
+// snippetHeadline is the snippet a text line shows: for a declaration, the
+// first line after any C# [Attribute] or @decorator lines, so the signature
+// shows instead of [HttpPost]. A route operation keeps its attribute line,
+// which is where the route is. Indentation is trimmed.
+func snippetHeadline(h rank.Hit) string {
+	s := h.Snippet
+	if s == "" {
+		return ""
+	}
+	lines := strings.Split(s, "\n")
+	start := 0
+	if h.Kind != "operation" {
+		for start < len(lines)-1 {
+			t := strings.TrimSpace(lines[start])
+			if t == "" || strings.HasPrefix(t, "@") || (strings.HasPrefix(t, "[") && strings.HasSuffix(t, "]")) {
+				start++
+				continue
+			}
+			break
+		}
+	}
+	head := strings.TrimSpace(lines[start])
+	if start < len(lines)-1 {
+		head += "…"
+	}
+	return head
 }
 
 func truncateOneLine(s string, n int) string {
@@ -437,6 +534,7 @@ func init() {
 	queryNeighborhoodCmd.Flags().StringVar(&queryRoot, "root", ".", "Repo root for snippet extraction")
 	queryNeighborhoodCmd.Flags().BoolVar(&queryJSON, "json", false, "Emit JSON")
 	queryNeighborhoodCmd.Flags().BoolVar(&queryExplain, "explain", false, "Show per-family score breakdown")
+	queryNeighborhoodCmd.Flags().BoolVar(&queryExternal, "external", false, "List unresolved calls (builtins, library calls) as hits instead of one external: line")
 
 	queryCoChangesCmd.Flags().BoolVar(&queryCoChangeExplain, "explain", false, "Show the commit counts behind the result (printed anyway when the result is empty)")
 	for _, c := range []*cobra.Command{queryCoChangesCmd, queryHotPathsCmd, queryDocsCmd} {

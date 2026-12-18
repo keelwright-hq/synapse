@@ -363,11 +363,19 @@ paths:
 	for _, wantURI := range []string{
 		"repo://api/svc/handler.go#func:Users",
 		"repo://worker/svc/handler.go#func:Users",
-		"repo://api/svc/handler.go#package:svc",
-		"repo://worker/svc/handler.go#package:svc",
 	} {
 		if _, ok := hitByURI[wantURI]; !ok {
 			t.Fatalf("missing %s in neighborhood hits: %+v", wantURI, nb.Hits)
+		}
+	}
+	// Each repo's package container repeats a file its own func hit already
+	// names, so it is left out per repo, not merged across the colliding IDs.
+	for _, dropped := range []string{
+		"repo://api/svc/handler.go#package:svc",
+		"repo://worker/svc/handler.go#package:svc",
+	} {
+		if _, ok := hitByURI[dropped]; ok {
+			t.Fatalf("covered container %s should be left out: %+v", dropped, nb.Hits)
 		}
 	}
 	if !strings.Contains(hitByURI["repo://api/svc/handler.go#func:Users"].Snippet, "from-api") {

@@ -51,7 +51,7 @@ export async function profile() {
 		return string(runCLI(t, "query", "affected", uri, "--data-dir", data, "--repo", "next"))
 	}
 	list := affected("repo://next/src/app/api/users/route.ts#func:GET")
-	if !strings.Contains(list, "src/components/user-list.tsx: loadUsers") {
+	if !strings.Contains(list, "src/components/user-list.tsx: [calls_api] loadUsers") {
 		t.Errorf("GET /api/users affected:\n%s", list)
 	}
 	// The absolute URL to another host is not a call to this app.
