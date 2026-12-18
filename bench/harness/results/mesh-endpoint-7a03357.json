@@ -1,0 +1,169 @@
+{
+ "repo": "mesh",
+ "repo_commit": "fe904c8",
+ "token_estimate": "ceil(characters / 4); command text + full stdout/stderr",
+ "tasks": [
+  {
+   "id": "endpoint-route-by-path",
+   "question": "Which handler serves POST /api/orders?",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -rn -A 2 -E '\\[(Route|HttpPost)' --include='*.cs' orders-api/src/Controllers",
+       "exit": 0,
+       "output_bytes": 484,
+       "output_lines": 7
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 566,
+     "est_tokens": 142,
+     "found": 1,
+     "expected": 1,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 142,
+     "tool_calls_to_answer": 1
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query services --endpoint 'POST /api/orders'",
+       "exit": 0,
+       "output_bytes": 396,
+       "output_lines": 7
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 447,
+     "est_tokens": 112,
+     "found": 1,
+     "expected": 1,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 112,
+     "tool_calls_to_answer": 1
+    }
+   }
+  },
+  {
+   "id": "endpoint-consumers",
+   "question": "Which client functions call the orders summary endpoint (GET /api/orders/summary), not counting mocks?",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -rn -B 2 'api/orders/summary' --include='*.ts' web/src mobile/src | grep -v -e '/mocks/' -e '/test/'",
+       "exit": 0,
+       "output_bytes": 397,
+       "output_lines": 8
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 503,
+     "est_tokens": 126,
+     "found": 2,
+     "expected": 2,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 126,
+     "tool_calls_to_answer": 1
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query services --endpoint 'GET /api/orders/summary'",
+       "exit": 0,
+       "output_bytes": 548,
+       "output_lines": 9
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 606,
+     "est_tokens": 152,
+     "found": 2,
+     "expected": 2,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 152,
+     "tool_calls_to_answer": 1
+    }
+   }
+  },
+  {
+   "id": "endpoint-provider-by-id",
+   "question": "Which code serves GET /api/orders/{id}, and which client calls it?",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -rn -A 2 -E '\\[(Route|HttpGet)' --include='*.cs' orders-api/src/Controllers",
+       "exit": 0,
+       "output_bytes": 720,
+       "output_lines": 11
+      },
+      {
+       "command": "grep -rn -B 2 -E 'api/orders/\\$\\{' --include='*.ts' web/src mobile/src | grep -v -e '/mocks/' -e '/test/'",
+       "exit": 0,
+       "output_bytes": 190,
+       "output_lines": 3
+      }
+     ],
+     "tool_calls": 2,
+     "chars_read": 1097,
+     "est_tokens": 275,
+     "found": 2,
+     "expected": 2,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 275,
+     "tool_calls_to_answer": 2
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query services --endpoint 'GET /api/orders/{id}'",
+       "exit": 0,
+       "output_bytes": 406,
+       "output_lines": 7
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 461,
+     "est_tokens": 116,
+     "found": 2,
+     "expected": 2,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 116,
+     "tool_calls_to_answer": 1
+    }
+   }
+  }
+ ],
+ "totals": {
+  "grep": {
+   "est_tokens": 543,
+   "est_tokens_to_answer": 543,
+   "tool_calls_to_answer": 4,
+   "tasks_complete": 3,
+   "items_found": 5,
+   "items_expected": 5
+  },
+  "synapse": {
+   "est_tokens": 380,
+   "est_tokens_to_answer": 380,
+   "tool_calls_to_answer": 3,
+   "tasks_complete": 3,
+   "items_found": 5,
+   "items_expected": 5
+  }
+ }
+}
