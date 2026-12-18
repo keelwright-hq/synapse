@@ -18,6 +18,7 @@ func extractCSharp(path string, src []byte, root *tree_sitter.Node) Result {
 	b.put(graph.Node{ID: mid, Kind: KindModule, Name: modName, Path: path})
 	b.edge(fid, mid, EdgeContains)
 
+	b.csMembers = csharpMemberNames(b, root)
 	walkCSharp(b, root, mid, "")
 	return b.result("csharp")
 }
@@ -128,8 +129,11 @@ func walkCSharp(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 
 	case "member_access_expression":
 		// `Order.Create()`, `Status.Paid`: a type used through a static member.
+		// C# properties are PascalCase too, so this is a guess: a receiver
+		// named like a property or field declared in this file is skipped,
+		// and the index keeps only names that resolve to one repo type.
 		if e := field(n, "expression"); e != nil && e.Kind() == "identifier" {
-			if t := b.text(e); looksLikeTypeName(t) {
+			if t := b.text(e); looksLikeTypeName(t) && !b.csMembers[t] {
 				b.addListProp(ownerOr(current, module), PropTypeRefs, t)
 			}
 		}
@@ -246,6 +250,43 @@ func recordCSharpTypeArgs(b *builder, n *tree_sitter.Node, owner graph.NodeID) {
 	for i := uint(0); i < n.NamedChildCount(); i++ {
 		recordCSharpTypeArgs(b, n.NamedChild(i), owner)
 	}
+}
+
+// csharpMemberNames returns the names of every property and field declared
+// in the file (`public IConfiguration Configuration { get; }`, `ILogger Logger;`).
+func csharpMemberNames(b *builder, root *tree_sitter.Node) map[string]bool {
+	out := map[string]bool{}
+	var walk func(*tree_sitter.Node)
+	walk = func(n *tree_sitter.Node) {
+		if n == nil {
+			return
+		}
+		switch n.Kind() {
+		case "property_declaration":
+			if name := field(n, "name"); name != nil {
+				out[b.text(name)] = true
+			}
+		case "field_declaration", "event_field_declaration":
+			for i := uint(0); i < n.NamedChildCount(); i++ {
+				vd := n.NamedChild(i)
+				if vd == nil || vd.Kind() != "variable_declaration" {
+					continue
+				}
+				for j := uint(0); j < vd.NamedChildCount(); j++ {
+					if d := vd.NamedChild(j); d != nil && d.Kind() == "variable_declarator" {
+						if name := field(d, "name"); name != nil {
+							out[b.text(name)] = true
+						}
+					}
+				}
+			}
+		}
+		for i := uint(0); i < n.NamedChildCount(); i++ {
+			walk(n.NamedChild(i))
+		}
+	}
+	walk(root)
+	return out
 }
 
 func containingCSharpType(b *builder, n *tree_sitter.Node) string {

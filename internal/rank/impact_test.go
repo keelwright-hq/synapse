@@ -283,6 +283,21 @@ func TestResolveSeedPrefersTypeOverItsConstructor(t *testing.T) {
 	if got, err := rank.ResolveSeed(s, "Foo"); err != nil || got != "type:Foo.java#Foo" {
 		t.Fatalf("ResolveSeed(Foo) = %q, %v", got, err)
 	}
+	// A constructor-shaped method from another workspace member with the same
+	// path is not this type's constructor.
+	other := memory.New()
+	for _, n := range []graph.Node{
+		{ID: "type:Foo.java#Foo", Kind: parse.KindType, Name: "Foo", Path: "Foo.java", Props: map[string]string{uri.PropKey: "repo://a/Foo.java#type:Foo"}},
+		{ID: "method:Foo.java#Foo.Foo(int)", Kind: parse.KindMethod, Name: "Foo", Path: "Foo.java", Props: map[string]string{uri.PropKey: "repo://b/Foo.java#method:Foo.Foo(int)"}},
+	} {
+		if err := other.PutNode(n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := rank.ResolveSeed(other, "Foo"); err == nil {
+		t.Fatal("type in repo a + constructor-shaped method in repo b should be ambiguous")
+	}
+
 	// A method named Foo on another type is not a constructor of Foo.
 	if err := s.PutNode(graph.Node{ID: "method:Bar.java#Bar.Foo()", Kind: parse.KindMethod, Name: "Foo", Path: "Bar.java"}); err != nil {
 		t.Fatal(err)

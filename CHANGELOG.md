@@ -29,8 +29,10 @@
   and `affected`, `dependencies` and `path` follow them. Covered: parameter,
   return, field, property and local types; generic arguments
   (`services.AddScoped<IOrderService, OrderService>()`, `new Mock<IOrderService>()`);
-  `new T()`, `typeof(T)`, casts, `is`/`as`, `catch (T e)`; static access
-  (`Order.Create()`); and the base list of classes, interfaces, structs and
+  `new T()`, `typeof(T)`, casts, `is`/`as`, `catch (T e)`; a PascalCase
+  receiver (`Order.Create()`), which is a guess since properties are
+  PascalCase too (same-file properties and fields are skipped; an inherited
+  property named like a repo type gives a false edge); and the base list of classes, interfaces, structs and
   records. Example: `synapse query affected IOrderService` on a service with
   an implementation, a controller that takes it by constructor, a DI
   registration and a Moq test now lists all 4 files (it listed 0). Not yet:

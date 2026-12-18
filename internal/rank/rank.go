@@ -621,10 +621,26 @@ func uniqueTypeDeclaration(matches []graph.Node) (graph.Node, bool) {
 }
 
 // isConstructorOf reports whether method m is a constructor of type t:
-// same file, same name, and t is its receiver (method:<path>#T.T(...)).
+// same repo, same file, same name, and t is its receiver
+// (method:<path>#T.T(...)). In a workspace two members can hold the same path,
+// so the repo from each node's repo:// URI must match too.
 func isConstructorOf(m, t graph.Node) bool {
-	if m.Path != t.Path || m.Name != t.Name {
+	if m.Path != t.Path || m.Name != t.Name || nodeRepo(m) != nodeRepo(t) {
 		return false
 	}
 	return strings.HasPrefix(string(m.ID), fmt.Sprintf("method:%s#%s.%s(", t.Path, t.Name, t.Name))
+}
+
+// nodeRepo is the repo segment of n's repo:// URI, or "" for a single-repo
+// graph without URIs.
+func nodeRepo(n graph.Node) string {
+	raw := propURI(n)
+	if raw == "" {
+		return ""
+	}
+	u, err := uri.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return u.Repo
 }

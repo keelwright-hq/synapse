@@ -43,7 +43,7 @@ Supported source languages: **Go**, **JavaScript/JSX**, **TypeScript/TSX**, **Py
 | Swift | Yes; calls through typed values resolve by type | Yes | No |
 | JavaScript, TypeScript | Yes; relative imports resolve to files | Yes | Express, Hono, Next.js routes; `fetch`, axios, got, ky clients |
 | Python | Yes; local imports resolve to files | Yes | FastAPI, Flask routes; httpx, requests clients |
-| C# | See [docs/tree-sitter.md](docs/tree-sitter.md) | Yes, from type positions and base lists; not attributes, generic constraints or `nameof` | Not yet |
+| C# | See [docs/tree-sitter.md](docs/tree-sitter.md) | Yes, from type positions and base lists; `Foo.Bar()` receivers are a guess; not attributes, generic constraints or `nameof` | Not yet |
 | Go, Java, Kotlin, Ruby, PHP, C, C++ | See [docs/tree-sitter.md](docs/tree-sitter.md) | Not yet | Not yet |
 
 Benchmarked so far: Swift, JavaScript, TypeScript, React, Python and Next.js. Not

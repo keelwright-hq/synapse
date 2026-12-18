@@ -1169,6 +1169,8 @@ namespace Shop;
 public class OrderService : BaseService, IOrderService, IRepo<Order> {
     private readonly Dictionary<string, List<Line>> _lines = new();
     public Customer? Owner { get; set; }
+    public IConfiguration Configuration { get; }
+    private readonly ILogger Logger;
     public OrderService(ILogger<OrderService> log) : base(log) { }
     public Shop.Models.Receipt Pay(Order order, (Money, Currency) amount) {
         var r = new Receipt();
@@ -1180,6 +1182,8 @@ public class OrderService : BaseService, IOrderService, IRepo<Order> {
         Status.Paid.ToString();
         services.AddScoped<IAudit, Audit>();
         _lines.Clear();
+        Configuration.GetSection("x");
+        Logger.Log("x");
         return r;
     }
 }
@@ -1198,7 +1202,7 @@ public record Admin(string Name, Role Role) : User(Name);
 		t.Errorf("supertypes = %q", got)
 	}
 	// Generic arguments of a base type are uses; field and property types belong to the type.
-	if got := props[typ][parse.PropTypeRefs]; got != "Order,Dictionary,List,Line,Customer" {
+	if got := props[typ][parse.PropTypeRefs]; got != "Order,Dictionary,List,Line,Customer,IConfiguration,ILogger" {
 		t.Errorf("type refs on type = %q", got)
 	}
 	ctor := graph.NodeID("method:" + path + "#OrderService.OrderService(ILogger<OrderService>)")
