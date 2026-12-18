@@ -18,6 +18,7 @@ func extractCSharp(path string, src []byte, root *tree_sitter.Node) Result {
 	b.put(graph.Node{ID: mid, Kind: KindModule, Name: modName, Path: path})
 	b.edge(fid, mid, EdgeContains)
 
+	b.csMembers = csharpMemberNames(b, root)
 	walkCSharp(b, root, mid, "")
 	extractHTTPCSharp(b, root, mid)
 	return b.result("csharp")
@@ -46,14 +47,44 @@ func walkCSharp(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 		return
 
 	case "class_declaration", "interface_declaration", "struct_declaration", "enum_declaration", "record_declaration":
-		if nameNode := field(n, "name"); nameNode != nil {
+		nameNode := field(n, "name")
+		if nameNode != nil {
 			name := b.text(nameNode)
 			id := typeID(b.path, name)
 			b.putSpan(n, graph.Node{ID: id, Kind: KindType, Name: name, Path: b.path})
 			b.edge(module, id, EdgeContains)
+			current = id
 		}
 		for i := uint(0); i < n.NamedChildCount(); i++ {
-			walkCSharp(b, n.NamedChild(i), module, current)
+			c := n.NamedChild(i)
+			if c == nil || sameNode(c, nameNode) {
+				continue
+			}
+			if c.Kind() == "base_list" {
+				// `class OrderService : BaseService, IOrderService`: C# does not
+				// mark which entry is the base class, so every entry is a supertype.
+				for j := uint(0); j < c.NamedChildCount(); j++ {
+					entry := c.NamedChild(j)
+					if entry == nil {
+						continue
+					}
+					if entry.Kind() == "primary_constructor_base_type" {
+						// `record Admin(string Name) : User(Name)`
+						entry = field(entry, "type")
+					}
+					if entry == nil || entry.Kind() == "argument_list" {
+						continue
+					}
+					for _, t := range csharpTypeNames(b, entry) {
+						b.addListProp(ownerOr(current, module), PropSupertypes, t)
+					}
+					// Type arguments (`IRepository<Order>`) are uses, not supertypes.
+					recordCSharpTypeArgs(b, entry, ownerOr(current, module))
+				}
+				continue
+			}
+			// Field, property and member types in the body belong to the type.
+			walkCSharp(b, c, module, current)
 		}
 		return
 
@@ -79,8 +110,33 @@ func walkCSharp(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 			}
 			b.putSpan(n, graph.Node{ID: id, Kind: kind, Name: name, Path: b.path})
 			b.edge(module, id, EdgeContains)
-			walkCSharp(b, field(n, "body"), module, id)
+			// Return type, parameters, constructor initializer and body all
+			// belong to the method.
+			typed := recordCSharpTypeFields(b, n, id)
+			for i := uint(0); i < n.NamedChildCount(); i++ {
+				if c := n.NamedChild(i); c != nil && !sameNode(c, nameNode) && !typed[c.Id()] {
+					walkCSharp(b, c, module, id)
+				}
+			}
 			return
+		}
+
+	case "generic_name":
+		// `AddScoped<IOrderService, OrderService>()`, `Mock<IOrderService>`:
+		// the type arguments are uses. The generic's own name is recorded only
+		// when it sits in a type position (handled by the caller).
+		recordCSharpTypeArgs(b, n, ownerOr(current, module))
+		return
+
+	case "member_access_expression":
+		// `Order.Create()`, `Status.Paid`: a type used through a static member.
+		// C# properties are PascalCase too, so this is a guess: a receiver
+		// named like a property or field declared in this file is skipped,
+		// and the index keeps only names that resolve to one repo type.
+		if e := field(n, "expression"); e != nil && e.Kind() == "identifier" {
+			if t := b.text(e); looksLikeTypeName(t) && !b.csMembers[t] {
+				b.addListProp(ownerOr(current, module), PropTypeRefs, t)
+			}
 		}
 
 	case "invocation_expression":
@@ -108,9 +164,130 @@ func walkCSharp(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 		return
 	}
 
+	// Parameters, fields, properties, locals, `new T()`, `typeof(T)`, casts,
+	// `catch (T e)`, `x is T`, `x as T`: the node in the type position is a
+	// type use by the enclosing member (or type, or module).
+	typed := recordCSharpTypeFields(b, n, ownerOr(current, module))
 	for i := uint(0); i < n.NamedChildCount(); i++ {
-		walkCSharp(b, n.NamedChild(i), module, current)
+		c := n.NamedChild(i)
+		if c != nil && typed[c.Id()] {
+			continue
+		}
+		walkCSharp(b, c, module, current)
 	}
+}
+
+// recordCSharpTypeFields records the types in n's type positions (`type`,
+// `returns`, the right side of `as`/`is`) as uses by owner and returns those
+// child nodes so the caller does not walk them again.
+func recordCSharpTypeFields(b *builder, n *tree_sitter.Node, owner graph.NodeID) map[uintptr]bool {
+	typed := map[uintptr]bool{}
+	for _, f := range []string{"type", "returns", "right"} {
+		if f == "right" && n.Kind() != "as_expression" && n.Kind() != "is_expression" {
+			continue
+		}
+		t := field(n, f)
+		if t == nil {
+			continue
+		}
+		for _, name := range csharpTypeNames(b, t) {
+			b.addListProp(owner, PropTypeRefs, name)
+		}
+		recordCSharpTypeArgs(b, t, owner)
+		typed[t.Id()] = true
+	}
+	return typed
+}
+
+// csharpTypeNames returns the user type names a C# type node names directly:
+// `Order`, `Shop.Orders.Order` (last part), `Order?`, `Order[]`,
+// `(Order, Customer)`, and the outer name of `List<Order>` (List). Built-in
+// types (`int`, `string`, `var`) and single-letter generics are skipped.
+// Type arguments are left to recordCSharpTypeArgs.
+func csharpTypeNames(b *builder, t *tree_sitter.Node) []string {
+	if t == nil {
+		return nil
+	}
+	switch t.Kind() {
+	case "identifier":
+		if name := b.text(t); looksLikeTypeName(name) {
+			return []string{name}
+		}
+	case "generic_name":
+		for i := uint(0); i < t.NamedChildCount(); i++ {
+			if c := t.NamedChild(i); c != nil && c.Kind() == "identifier" {
+				return csharpTypeNames(b, c)
+			}
+		}
+	case "qualified_name", "alias_qualified_name":
+		return csharpTypeNames(b, field(t, "name"))
+	case "nullable_type", "array_type", "pointer_type", "ref_type", "scoped_type":
+		return csharpTypeNames(b, field(t, "type"))
+	case "tuple_element":
+		return csharpTypeNames(b, field(t, "type"))
+	case "tuple_type":
+		var out []string
+		for i := uint(0); i < t.NamedChildCount(); i++ {
+			out = append(out, csharpTypeNames(b, t.NamedChild(i))...)
+		}
+		return out
+	}
+	return nil
+}
+
+// recordCSharpTypeArgs records every type argument under n
+// (`Dictionary<string, List<Order>>` -> List, Order) as a use by owner.
+func recordCSharpTypeArgs(b *builder, n *tree_sitter.Node, owner graph.NodeID) {
+	if n == nil {
+		return
+	}
+	if n.Kind() == "type_argument_list" {
+		for i := uint(0); i < n.NamedChildCount(); i++ {
+			for _, name := range csharpTypeNames(b, n.NamedChild(i)) {
+				b.addListProp(owner, PropTypeRefs, name)
+			}
+		}
+	}
+	for i := uint(0); i < n.NamedChildCount(); i++ {
+		recordCSharpTypeArgs(b, n.NamedChild(i), owner)
+	}
+}
+
+// csharpMemberNames returns the names of every property and field declared
+// in the file (`public IConfiguration Configuration { get; }`, `ILogger Logger;`).
+func csharpMemberNames(b *builder, root *tree_sitter.Node) map[string]bool {
+	out := map[string]bool{}
+	var walk func(*tree_sitter.Node)
+	walk = func(n *tree_sitter.Node) {
+		if n == nil {
+			return
+		}
+		switch n.Kind() {
+		case "property_declaration":
+			if name := field(n, "name"); name != nil {
+				out[b.text(name)] = true
+			}
+		case "field_declaration", "event_field_declaration":
+			for i := uint(0); i < n.NamedChildCount(); i++ {
+				vd := n.NamedChild(i)
+				if vd == nil || vd.Kind() != "variable_declaration" {
+					continue
+				}
+				for j := uint(0); j < vd.NamedChildCount(); j++ {
+					if d := vd.NamedChild(j); d != nil && d.Kind() == "variable_declarator" {
+						if name := field(d, "name"); name != nil {
+							out[b.text(name)] = true
+						}
+					}
+				}
+			}
+		}
+		for i := uint(0); i < n.NamedChildCount(); i++ {
+			walk(n.NamedChild(i))
+		}
+	}
+	walk(root)
+	return out
 }
 
 func containingCSharpType(b *builder, n *tree_sitter.Node) string {

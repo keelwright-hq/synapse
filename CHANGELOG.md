@@ -18,6 +18,20 @@
   Token values are lower-cased; other route text keeps its case and matching
   is case-sensitive.
 
+- **Benchmark harness: a C# and multi-service fixture** (C#, TypeScript).
+  `bench/harness/fixture-mesh` is a synthetic workspace: an ASP.NET Core
+  `orders-api` with an interface, DI registrations, a class hierarchy and Moq
+  tests, plus `web` and `mobile` TypeScript clients with MSW and Express mocks.
+  `tasks.mesh.json` asks 11 questions about it (interface impact, type usages,
+  inheritance, an ambiguous class name, callers, file dependencies, and which
+  code serves or calls an HTTP route). Build it with
+  `./make_mesh_fixture.sh /tmp/bench/mesh` and run it with
+  `run.py --workspace … --approaches grep,synapse`. The `--approaches` flag is
+  new: it skips Graphify, so `--graph` is no longer required. The baseline at
+  `74c707b` is in `bench/harness/results/mesh-baseline-74c707b.json`. Limits:
+  one author wrote the questions and keys, the members share one git repo, and
+  no co-change questions are asked.
+
 - **Inngest events link senders to the functions they trigger** (JavaScript,
   TypeScript). A new `triggers` edge goes from code that sends an event
   (`inngest.send(...)`, `step.sendEvent(...)`, or an outbox insert such as
@@ -38,6 +52,30 @@
   through. Collection and promise methods (`rows.map(fn)`,
   `fetch(url).then(fn)`) produce values and are not indexed as functions, and
   neither is anything inside a function.
+- **C# type references and inheritance** (C#). The C# extractor now records the
+  types a declaration uses, so `references` and `inherits` edges exist for C#
+  and `affected`, `dependencies` and `path` follow them. Covered: parameter,
+  return, field, property and local types; generic arguments
+  (`services.AddScoped<IOrderService, OrderService>()`, `new Mock<IOrderService>()`);
+  `new T()`, `typeof(T)`, casts, `is`/`as`, `catch (T e)`; a PascalCase
+  receiver (`Order.Create()`), which is a guess since properties are
+  PascalCase too (same-file properties and fields are skipped; an inherited
+  property named like a repo type gives a false edge); and the base list of classes, interfaces, structs and
+  records. Example: `synapse query affected IOrderService` on a service with
+  an implementation, a controller that takes it by constructor, a DI
+  registration and a Moq test now lists all 4 files (it listed 0). Not yet:
+  attributes (`[Authorize]`), generic constraints (`where T : IFoo`),
+  `nameof(T)`, and two types with the same simple name in different
+  namespaces (no edge is made, as in the other languages).
+
+### Fixed
+
+- **A class name no longer resolves as ambiguous because of its constructor**
+  (C#, Java). `synapse query affected OrdersController` failed with
+  "ambiguous symbol (3 matches)" because the constructor is a method with the
+  same name in the same file. The type declaration now wins over its own
+  constructors. A same-named method on another type still makes the name
+  ambiguous.
 
 
 ### Changed

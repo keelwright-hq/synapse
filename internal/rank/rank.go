@@ -589,20 +589,58 @@ func max(a, b int) int {
 }
 
 // uniqueTypeDeclaration returns the single type declaration in matches when
-// every other match is an extension of it or a file/module/package container.
-// Any other definition (a function, a second declaration) keeps it ambiguous.
+// every other match is an extension of it, a file/module/package container, or
+// one of its own constructors (a C# or Java constructor is a method named after
+// its type, declared in the same file). Any other definition (a function, a
+// second declaration) keeps it ambiguous.
 func uniqueTypeDeclaration(matches []graph.Node) (graph.Node, bool) {
 	var decl graph.Node
 	found := 0
+	var ctors []graph.Node
 	for _, m := range matches {
 		switch {
 		case m.Kind == parse.KindType && m.Props[parse.PropExtension] == "":
 			decl = m
 			found++
 		case m.Kind == parse.KindType, m.Kind == parse.KindModule, m.Kind == parse.KindFile, m.Kind == parse.KindPackage:
+		case m.Kind == parse.KindMethod:
+			ctors = append(ctors, m)
 		default:
 			return graph.Node{}, false
 		}
 	}
-	return decl, found == 1
+	if found != 1 {
+		return graph.Node{}, false
+	}
+	for _, c := range ctors {
+		if !isConstructorOf(c, decl) {
+			return graph.Node{}, false
+		}
+	}
+	return decl, true
+}
+
+// isConstructorOf reports whether method m is a constructor of type t:
+// same repo, same file, same name, and t is its receiver
+// (method:<path>#T.T(...)). In a workspace two members can hold the same path,
+// so the repo from each node's repo:// URI must match too.
+func isConstructorOf(m, t graph.Node) bool {
+	if m.Path != t.Path || m.Name != t.Name || nodeRepo(m) != nodeRepo(t) {
+		return false
+	}
+	return strings.HasPrefix(string(m.ID), fmt.Sprintf("method:%s#%s.%s(", t.Path, t.Name, t.Name))
+}
+
+// nodeRepo is the repo segment of n's repo:// URI, or "" for a single-repo
+// graph without URIs.
+func nodeRepo(n graph.Node) string {
+	raw := propURI(n)
+	if raw == "" {
+		return ""
+	}
+	u, err := uri.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return u.Repo
 }

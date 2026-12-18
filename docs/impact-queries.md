@@ -165,4 +165,4 @@ function into a nested function, so "3 hops" is not always three calls.
 - **Events link by name within one repo.** A sender in one workspace member
   does not reach a function in another.
 - **Type edges** (`references`, `inherits`) exist for Swift, JavaScript,
-  TypeScript and Python only.
+  TypeScript, Python and C# only.
