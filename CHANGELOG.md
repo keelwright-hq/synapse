@@ -4,6 +4,25 @@
 
 ### Added
 
+- **C# calls through an interface or base type reach the implementations**
+  (C#). `_orders.PlaceOrder(c)` with `_orders` declared as `IOrderService`
+  used to link only to `IOrderService.PlaceOrder`, so
+  `query affected OrderService.PlaceOrder` missed every controller that holds
+  the interface. The call now also links to `PlaceOrder` on every type that
+  implements or inherits `IOrderService` (directly or through a base class)
+  with the same parameter list. These edges are `calls` edges with
+  `dispatch=implementation` and `via=<the named method>`, and query output
+  labels them `calls_impl` instead of `calls`. Fields and properties declared
+  in a base class (`protected readonly IOrderService _orders;` in
+  `BaseController`) and methods inherited from a base type now resolve too.
+  On dotnet/eShop this adds 117 dispatch edges and resolves 19 calls that
+  were unresolved before. Limits: a call through an interface with more than
+  16 implementations links to none of them; implementations in test files
+  are linked only from test code; a method hidden with `new` instead of
+  `override` is still linked; bare calls (`Send()` inside the base class),
+  `var x = Factory()` receivers and overloaded interface methods are not
+  resolved; Java, Kotlin and Swift calls are unchanged.
+
 - **Find a route by its path** (all languages with route extraction). Every
   command that takes a symbol (`neighborhood`, `affected`, `dependencies`,
   `path`, and the MCP tools) now accepts `/api/orders`, `post /api/orders/{id}`,
@@ -141,6 +160,19 @@
   namespaces (no edge is made, as in the other languages).
 
 ### Fixed
+
+- **Go calls through an aliased import and inside package-level func
+  literals** (Go). A call written `synapsegit.AnalyzeReport()` after
+  `import synapsegit ".../internal/git"` now resolves to `AnalyzeReport`, the
+  same as `git.AnalyzeReport()`; constants read through an alias link too. A
+  package-level var whose value holds a func literal, such as a cobra command
+  with a `RunE`, is now a function node named after the var, and the calls in
+  it belong to it. Example: `synapse query affected runWorkspaceIndex` on this
+  repo used to list nothing; it now lists `indexCmd`. Calls in func literals
+  inside named functions already belonged to the enclosing function and still
+  do. Not yet: package-level vars whose initializer calls code without a func
+  literal (`var re = regexp.MustCompile(...)`), and a local variable that
+  shadows an import alias is read as the alias.
 
 - **Shallow clones get co-change from the history they have** (all
   languages). `index` used to log `WARN git co-change analyze err="object not

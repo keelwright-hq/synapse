@@ -72,6 +72,9 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 	// propTypesByFamily holds, per language family with typed receivers,
 	// the stored property and field types of each type, by type name.
 	propTypesByFamily := map[string]map[string]map[string][]string{}
+	// csHier holds the C# base lists by type name, for receivers and
+	// methods declared on a base type and for dispatch to overrides.
+	csHier := newTypeHierarchy()
 	typesByFamily := map[string]map[string][]graph.Node{}
 	constsByFamily := map[string]map[string][]graph.Node{}
 	importsByFile := make(map[string][]string)
@@ -100,6 +103,9 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 					byType[n.Name] = map[string][]string{}
 				}
 				addVarTypes(byType[n.Name], n.Props[parse.PropVarTypes])
+			}
+			if languageFamily(n.Path) == "cs" && n.Name != "" && n.Props[parse.PropSupertypes] != "" {
+				csHier.add(n.Name, n.Props[parse.PropSupertypes])
 			}
 			if fam := languageFamily(n.Path); n.Name != "" && fam != "" && n.Props[parse.PropExtension] == "" {
 				if typesByFamily[fam] == nil {
@@ -156,6 +162,13 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 		}
 		calleeNames := strings.Split(raw, ",")
 		desired := make(map[graph.NodeID]string, len(calleeNames))
+		// via marks a desired target reached only by dispatch: the method the
+		// call names, whose override or implementation the target is.
+		via := map[graph.NodeID]graph.NodeID{}
+		direct := func(id graph.NodeID, prov string) {
+			desired[id] = prov
+			delete(via, id)
+		}
 		fileImports := importsByFile[caller.Path]
 
 		for _, calleeName := range calleeNames {
@@ -170,10 +183,20 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 			// name-based tiers find.
 			typedOK := false
 			if fam := typedReceiverFamily(caller.Path); fam != "" {
-				if id, ok := pickTypedReceiver(caller, calleeName, defsByName[memberName], propTypesByFamily[fam]); ok {
+				var hier *typeHierarchy
+				if fam == "cs" {
+					hier = csHier
+				}
+				if id, impls, ok := pickTypedReceiver(caller, calleeName, defsByName[memberName], propTypesByFamily[fam], hier); ok {
 					typedOK = true
 					if id != caller.ID {
-						desired[id] = parse.ProvenanceInferred
+						direct(id, parse.ProvenanceInferred)
+					}
+					for _, impl := range impls {
+						if _, seen := desired[impl]; !seen && impl != caller.ID {
+							desired[impl] = parse.ProvenanceInferred
+							via[impl] = id
+						}
 					}
 					if !isRequirementIn(defsByName[memberName], id) {
 						continue
@@ -186,7 +209,7 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 			}
 			if ok {
 				if targetID != caller.ID {
-					desired[targetID] = prov
+					direct(targetID, prov)
 				}
 				continue
 			}
@@ -204,7 +227,7 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 				}
 				existingSymbols[symID] = true
 			}
-			desired[symID] = parse.ProvenanceExtracted
+			direct(symID, parse.ProvenanceExtracted)
 		}
 
 		outEdges, err := idx.store.OutEdges(caller.ID, parse.EdgeCalls)
@@ -225,14 +248,16 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 		}
 		sort.Slice(targetIDs, func(i, j int) bool { return targetIDs[i] < targetIDs[j] })
 		for _, to := range targetIDs {
-			prov := desired[to]
+			props := map[string]string{parse.PropProvenance: desired[to]}
+			if v, ok := via[to]; ok {
+				props[parse.PropDispatch] = parse.DispatchImplementation
+				props[parse.PropVia] = string(v)
+			}
 			if err := idx.store.PutEdge(graph.Edge{
-				From: caller.ID,
-				To:   to,
-				Type: parse.EdgeCalls,
-				Props: map[string]string{
-					parse.PropProvenance: prov,
-				},
+				From:  caller.ID,
+				To:    to,
+				Type:  parse.EdgeCalls,
+				Props: props,
 			}); err != nil {
 				return err
 			}
@@ -652,10 +677,15 @@ func typedReceiverFamily(p string) string {
 // only when x has exactly one known type and that type declares exactly one
 // method of the name in the caller's language family. A Swift protocol type
 // gives its requirement; a C# interface gives its method.
-func pickTypedReceiver(caller graph.Node, calleeName string, candidates []graph.Node, propTypes map[string]map[string][]string) (graph.NodeID, bool) {
+//
+// With a C# hierarchy (hier non-nil), a field declared on a base type of the
+// caller's type and a method declared on a base type of x's type also
+// resolve, nearest base first, and impls lists the methods that override or
+// implement the target on types inheriting x's type (see dispatchTargets).
+func pickTypedReceiver(caller graph.Node, calleeName string, candidates []graph.Node, propTypes map[string]map[string][]string, hier *typeHierarchy) (graph.NodeID, []graph.NodeID, bool) {
 	qualifier, _ := splitCalleeQualifier(calleeName)
 	if qualifier == "" {
-		return "", false
+		return "", nil, false
 	}
 	segs := strings.Split(qualifier, ".")
 	self := "self"
@@ -667,11 +697,11 @@ func pickTypedReceiver(caller graph.Node, calleeName string, candidates []graph.
 		segs = segs[1:]
 	}
 	if len(segs) != 1 {
-		return "", false
+		return "", nil, false
 	}
 	name := strings.TrimRight(segs[0], "?!")
 	if name == "" {
-		return "", false
+		return "", nil, false
 	}
 	var types []string
 	if !viaSelf {
@@ -682,21 +712,190 @@ func pickTypedReceiver(caller graph.Node, calleeName string, candidates []graph.
 	if len(types) == 0 {
 		if recv := methodReceiver(caller); recv != "" {
 			types = propTypes[recv][name]
+			if len(types) == 0 && hier != nil {
+				// A field or property inherited from a base type.
+				for _, level := range hier.ancestors(recv) {
+					var found []string
+					for _, base := range level {
+						for _, t := range propTypes[base][name] {
+							if !containsString(found, t) {
+								found = append(found, t)
+							}
+						}
+					}
+					if len(found) > 0 {
+						types = found
+						break
+					}
+				}
+			}
 		}
 	}
 	if len(types) != 1 {
-		return "", false
+		return "", nil, false
 	}
-	var match []graph.Node
-	for _, c := range candidates {
-		if c.Kind == parse.KindMethod && languageFamily(c.Path) == languageFamily(caller.Path) && methodReceiver(c) == types[0] {
-			match = append(match, c)
+	fam := languageFamily(caller.Path)
+	declaredOn := func(owners []string) []graph.Node {
+		var match []graph.Node
+		for _, c := range candidates {
+			if c.Kind == parse.KindMethod && languageFamily(c.Path) == fam && containsString(owners, methodReceiver(c)) {
+				match = append(match, c)
+			}
+		}
+		return match
+	}
+	match := declaredOn(types)
+	if len(match) == 0 && hier != nil {
+		// A method inherited from a base type: the nearest level decides.
+		for _, level := range hier.ancestors(types[0]) {
+			if match = declaredOn(level); len(match) > 0 {
+				break
+			}
 		}
 	}
 	if len(match) != 1 {
-		return "", false
+		return "", nil, false
 	}
-	return match[0].ID, true
+	var impls []graph.NodeID
+	if hier != nil {
+		impls = dispatchTargets(caller, match[0], types[0], candidates, hier)
+	}
+	return match[0].ID, impls, true
+}
+
+// maxDispatchTargets caps the overrides one call links to. A call through a
+// hub type (a generic repository interface with dozens of implementations)
+// says little about any one of them, so above the cap it links to none.
+const maxDispatchTargets = 16
+
+// dispatchTargets returns the methods a C# call through a value declared as
+// recv may run besides target: on every type that inherits recv, directly or
+// not, the method of target's name with target's parameter list (nullable
+// markers ignored), or the only method of that name when no parameter list
+// matches (a generic interface method implemented with a concrete type
+// argument). Implementations in test files count only for callers in test
+// files: production code does not run a test double.
+func dispatchTargets(caller, target graph.Node, recv string, candidates []graph.Node, hier *typeHierarchy) []graph.NodeID {
+	fam := languageFamily(target.Path)
+	sig := strings.ReplaceAll(methodSig(target), "?", "")
+	callerIsTest := parse.IsTestPath(caller.Path)
+	var out []graph.NodeID
+	for _, sub := range hier.descendants(recv) {
+		var named, exact []graph.Node
+		for _, c := range candidates {
+			if c.Kind != parse.KindMethod || c.ID == target.ID || languageFamily(c.Path) != fam || methodReceiver(c) != sub {
+				continue
+			}
+			if !callerIsTest && parse.IsTestPath(c.Path) {
+				continue
+			}
+			named = append(named, c)
+			if strings.ReplaceAll(methodSig(c), "?", "") == sig {
+				exact = append(exact, c)
+			}
+		}
+		switch {
+		case len(exact) > 0:
+			for _, c := range exact {
+				out = append(out, c.ID)
+			}
+		case len(named) == 1:
+			out = append(out, named[0].ID)
+		}
+	}
+	if len(out) > maxDispatchTargets {
+		return nil
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
+}
+
+// methodSig returns the parameter list in a method node ID ("(string,int)"),
+// or "".
+func methodSig(n graph.Node) string {
+	id := string(n.ID)
+	if i := strings.LastIndexByte(id, '#'); i >= 0 {
+		id = id[i+1:]
+	}
+	if j := strings.IndexByte(id, '('); j >= 0 {
+		return id[j:]
+	}
+	return ""
+}
+
+// typeHierarchy holds base lists by type name (partial declarations merge).
+type typeHierarchy struct {
+	supers map[string][]string
+	subs   map[string][]string
+}
+
+func newTypeHierarchy() *typeHierarchy {
+	return &typeHierarchy{supers: map[string][]string{}, subs: map[string][]string{}}
+}
+
+// add records the comma-separated supertypes of the type named name.
+func (h *typeHierarchy) add(name, raw string) {
+	for _, s := range strings.Split(raw, ",") {
+		s = strings.TrimSpace(s)
+		if s == "" || s == name || containsString(h.supers[name], s) {
+			continue
+		}
+		h.supers[name] = append(h.supers[name], s)
+		h.subs[s] = append(h.subs[s], name)
+	}
+}
+
+// ancestors returns the supertypes of name level by level, nearest first,
+// each type once.
+func (h *typeHierarchy) ancestors(name string) [][]string {
+	seen := map[string]bool{name: true}
+	var levels [][]string
+	cur := []string{name}
+	for len(cur) > 0 {
+		var next []string
+		for _, t := range cur {
+			for _, s := range h.supers[t] {
+				if !seen[s] {
+					seen[s] = true
+					next = append(next, s)
+				}
+			}
+		}
+		if len(next) > 0 {
+			levels = append(levels, next)
+		}
+		cur = next
+	}
+	return levels
+}
+
+// descendants returns every type that inherits name, directly or not, sorted.
+func (h *typeHierarchy) descendants(name string) []string {
+	seen := map[string]bool{name: true}
+	var out []string
+	stack := []string{name}
+	for len(stack) > 0 {
+		t := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		for _, s := range h.subs[t] {
+			if !seen[s] {
+				seen[s] = true
+				out = append(out, s)
+				stack = append(stack, s)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func containsString(xs []string, x string) bool {
+	for _, s := range xs {
+		if s == x {
+			return true
+		}
+	}
+	return false
 }
 
 // isRequirementIn reports whether id is a protocol requirement among nodes.

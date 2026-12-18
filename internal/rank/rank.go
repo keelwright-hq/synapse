@@ -196,7 +196,7 @@ func Neighborhood(store graph.Store, seed graph.NodeID, opts Options) (Result, e
 				w = 0.99
 			}
 			score := cur.score * w
-			reason := fmt.Sprintf("%s:%s", dir, e.Type)
+			reason := fmt.Sprintf("%s:%s", dir, edgeLabel(e))
 			var explain []ScorePart
 			if opts.Explain {
 				explain = append(append([]ScorePart{}, cur.explain...), ScorePart{

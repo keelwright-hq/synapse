@@ -68,6 +68,17 @@ const (
 	PropVarTypes = "var_types"
 	// PropRequirement marks a method a protocol declares without a body.
 	PropRequirement = "requirement"
+	// PropDeclaredAs is "var" on a Go function node made from a package-level
+	// var whose value holds a func literal (a cobra command, a handler var).
+	PropDeclaredAs = "declared_as"
+	// PropDispatch on a calls edge says the call names another method and
+	// reaches this one by dispatch; PropVia holds the named method's ID.
+	PropDispatch = "dispatch"
+	PropVia      = "via"
+
+	// DispatchImplementation: the target overrides or implements the method
+	// the call names on the receiver's declared type.
+	DispatchImplementation = "implementation"
 
 	ProvenanceExtracted  = "EXTRACTED"
 	ProvenanceInferred   = "INFERRED"
