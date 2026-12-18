@@ -1,0 +1,20 @@
+{"repo": "mesh", "repo_commit": "fe904c8", "tasks": [
+ {"id": "endpoint-route-by-path",
+  "question": "Which handler serves POST /api/orders?",
+  "expected": [["OrdersController.Create", "Create(CreateOrderRequest"]],
+  "approaches": {
+   "grep": ["grep -rn -A 2 -E '\\[(Route|HttpPost)' --include='*.cs' orders-api/src/Controllers"],
+   "synapse": ["{syn} query services --endpoint 'POST /api/orders'"]}},
+ {"id": "endpoint-consumers",
+  "question": "Which client functions call the orders summary endpoint (GET /api/orders/summary), not counting mocks?",
+  "expected": [["loadOrderSummary"], ["fetchOrderSummary"]],
+  "approaches": {
+   "grep": ["grep -rn -B 2 'api/orders/summary' --include='*.ts' web/src mobile/src | grep -v -e '/mocks/' -e '/test/'"],
+   "synapse": ["{syn} query services --endpoint 'GET /api/orders/summary'"]}},
+ {"id": "endpoint-provider-by-id",
+  "question": "Which code serves GET /api/orders/{id}, and which client calls it?",
+  "expected": [["OrdersController.GetById", "GetById(Guid"], ["fetchOrder"]],
+  "approaches": {
+   "grep": ["grep -rn -A 2 -E '\\[(Route|HttpGet)' --include='*.cs' orders-api/src/Controllers", "grep -rn -B 2 -E 'api/orders/\\$\\{' --include='*.ts' web/src mobile/src | grep -v -e '/mocks/' -e '/test/'"],
+   "synapse": ["{syn} query services --endpoint 'GET /api/orders/{id}'"]}}
+]}
