@@ -267,3 +267,27 @@ func TestShortestPathFindsExtensionMembersOnFederatedStore(t *testing.T) {
 		t.Fatalf("path to Foo = %+v", p.Steps)
 	}
 }
+
+func TestResolveSeedPrefersTypeOverItsConstructor(t *testing.T) {
+	s := memory.New()
+	for _, n := range []graph.Node{
+		{ID: "type:Foo.java#Foo", Kind: parse.KindType, Name: "Foo", Path: "Foo.java"},
+		{ID: "module:Foo.java", Kind: parse.KindModule, Name: "Foo", Path: "Foo.java"},
+		{ID: "method:Foo.java#Foo.Foo(int)", Kind: parse.KindMethod, Name: "Foo", Path: "Foo.java"},
+		{ID: "method:Foo.java#Foo.Foo(String)", Kind: parse.KindMethod, Name: "Foo", Path: "Foo.java"},
+	} {
+		if err := s.PutNode(n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := rank.ResolveSeed(s, "Foo"); err != nil || got != "type:Foo.java#Foo" {
+		t.Fatalf("ResolveSeed(Foo) = %q, %v", got, err)
+	}
+	// A method named Foo on another type is not a constructor of Foo.
+	if err := s.PutNode(graph.Node{ID: "method:Bar.java#Bar.Foo()", Kind: parse.KindMethod, Name: "Foo", Path: "Bar.java"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rank.ResolveSeed(s, "Foo"); err == nil {
+		t.Fatal("type Foo + method Bar.Foo should be ambiguous")
+	}
+}

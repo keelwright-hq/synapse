@@ -1160,3 +1160,68 @@ export async function approve(tx: Tx) {
 		}
 	}
 }
+
+func TestCSharpTypeRelationshipsRecorded(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "Svc.cs")
+	mustWrite(t, path, `
+namespace Shop;
+public class OrderService : BaseService, IOrderService, IRepo<Order> {
+    private readonly Dictionary<string, List<Line>> _lines = new();
+    public Customer? Owner { get; set; }
+    public OrderService(ILogger<OrderService> log) : base(log) { }
+    public Shop.Models.Receipt Pay(Order order, (Money, Currency) amount) {
+        var r = new Receipt();
+        var m = new Mock<IGateway>();
+        var t = typeof(Invoice);
+        var x = (Refund)order;
+        if (order is Draft d) { }
+        try { } catch (PaymentException e) { }
+        Status.Paid.ToString();
+        services.AddScoped<IAudit, Audit>();
+        _lines.Clear();
+        return r;
+    }
+}
+public record Admin(string Name, Role Role) : User(Name);
+`)
+	res, err := parse.ParseFile(parse.NewRegistry(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	props := map[graph.NodeID]map[string]string{}
+	for _, n := range res.Nodes {
+		props[n.ID] = n.Props
+	}
+	typ := graph.NodeID("type:" + path + "#OrderService")
+	if got := props[typ][parse.PropSupertypes]; got != "BaseService,IOrderService,IRepo" {
+		t.Errorf("supertypes = %q", got)
+	}
+	// Generic arguments of a base type are uses; field and property types belong to the type.
+	if got := props[typ][parse.PropTypeRefs]; got != "Order,Dictionary,List,Line,Customer" {
+		t.Errorf("type refs on type = %q", got)
+	}
+	ctor := graph.NodeID("method:" + path + "#OrderService.OrderService(ILogger<OrderService>)")
+	if got := props[ctor][parse.PropTypeRefs]; got != "ILogger,OrderService" {
+		t.Errorf("type refs on ctor = %q", got)
+	}
+	pay := graph.NodeID("method:" + path + "#OrderService.Pay(Order,(Money,Currency))")
+	if props[pay] == nil {
+		var ids []string
+		for id := range props {
+			ids = append(ids, string(id))
+		}
+		t.Fatalf("Pay method not found; nodes: %v", ids)
+	}
+	want := "Receipt,Order,Money,Currency,Mock,IGateway,Invoice,Refund,Draft,PaymentException,Status,IAudit,Audit"
+	if got := props[pay][parse.PropTypeRefs]; got != want {
+		t.Errorf("type refs on Pay = %q\n want %q", got, want)
+	}
+	admin := graph.NodeID("type:" + path + "#Admin")
+	if got := props[admin][parse.PropSupertypes]; got != "User" {
+		t.Errorf("record supertypes = %q", got)
+	}
+	if got := props[admin][parse.PropTypeRefs]; got != "Role" {
+		t.Errorf("record type refs = %q", got)
+	}
+}
