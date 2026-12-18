@@ -48,6 +48,8 @@ public class OrdersController {
     public void ViaProp() { Orders.Save(); }
     public void Overloaded() { Log.Save(); }
     public void Param(IOrderService svc) { svc.PlaceOrder("x"); }
+    public void Lambda(IOrderService svc) { Run((Audit svc) => 1); svc.Save(); }
+    void Run(System.Func<Audit, int> f) {}
 }
 public class Primary(IOrderService repo) {
     public void Go() { repo.Save(); }
@@ -101,10 +103,12 @@ public class OrderServiceTests {
 		caller graph.NodeID
 		want   string
 	}{
-		{ctl + "Create(string)", ifPlace},                       // field typed as the interface
-		{ctl + "ViaThis()", ifSave},                             // this.field
-		{ctl + "ViaProp()", ifSave},                             // property
-		{ctl + "Param(IOrderService)", ifPlace},                 // parameter
+		{ctl + "Create(string)", ifPlace},       // field typed as the interface
+		{ctl + "ViaThis()", ifSave},             // this.field
+		{ctl + "ViaProp()", ifSave},             // property
+		{ctl + "Param(IOrderService)", ifPlace}, // parameter
+		// A lambda parameter named like the method's does not shadow it.
+		{ctl + "Lambda(IOrderService)", ifSave + ",method:src/OrdersController.cs#OrdersController.Run(System.Func<Audit,int>)"},
 		{"method:src/OrdersController.cs#Primary.Go()", ifSave}, // primary constructor parameter
 		// Audit declares two Save overloads: not one method, so not linked.
 		{ctl + "Overloaded()", "symbol:Log.Save"},

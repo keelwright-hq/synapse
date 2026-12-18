@@ -599,7 +599,11 @@ func pickTypedReceiver(caller graph.Node, calleeName string, candidates []graph.
 		return "", false
 	}
 	segs := strings.Split(qualifier, ".")
-	viaSelf := segs[0] == "self" || segs[0] == "this"
+	self := "self"
+	if languageFamily(caller.Path) == "cs" {
+		self = "this"
+	}
+	viaSelf := segs[0] == self
 	if viaSelf {
 		segs = segs[1:]
 	}

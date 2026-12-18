@@ -133,7 +133,11 @@ func walkCSharp(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 		}
 
 	case "parameter", "property_declaration":
-		recordCSharpVarType(b, ownerOr(current, module), field(n, "name"), field(n, "type"), nil)
+		// A lambda's parameters are scoped to the lambda; recorded on the
+		// enclosing method they could shadow a same-named local.
+		if n.Kind() != "parameter" || !inCSharpLambda(n) {
+			recordCSharpVarType(b, ownerOr(current, module), field(n, "name"), field(n, "type"), nil)
+		}
 
 	case "generic_name":
 		// `AddScoped<IOrderService, OrderService>()`, `Mock<IOrderService>`:
@@ -401,4 +405,19 @@ func csharpDeclaratorValue(d *tree_sitter.Node) *tree_sitter.Node {
 		return c
 	}
 	return nil
+}
+
+// inCSharpLambda reports a node inside a lambda or anonymous method, below
+// the nearest member declaration.
+func inCSharpLambda(n *tree_sitter.Node) bool {
+	for p := n.Parent(); p != nil; p = p.Parent() {
+		switch p.Kind() {
+		case "lambda_expression", "anonymous_method_expression":
+			return true
+		case "method_declaration", "constructor_declaration", "local_function_statement",
+			"class_declaration", "struct_declaration", "record_declaration", "interface_declaration":
+			return false
+		}
+	}
+	return false
 }
