@@ -21,8 +21,10 @@ go vet ./...
 ```
 
 - CI (`.github/workflows/ci.yml`) runs `go test ./...`, the race test above and a
-  release-path build smoke. Run the first two before calling work done.
-- Golden files: `internal/rank/testdata/*.golden.json` and the parse goldens.
+  release-path build smoke. Run `make test`, the race test and `go vet ./...`
+  before calling work done.
+- Golden files: `internal/rank/testdata/*.golden.json` and the parse goldens at
+  `testdata/fixtures/<lang>/sample/*.golden.json`.
   Regenerate with `UPDATE_GOLDEN=1 go test ./internal/rank/ ./internal/parse/`,
   then read the diff. A golden change is a behaviour change: say so in the PR.
 - Dogfood on this repo: `./synapse --repo synapse index .` then
@@ -34,26 +36,33 @@ go vet ./...
 | Path | What it holds |
 |---|---|
 | `cmd/synapse` | `main.go` only |
-| `internal/cli` | Cobra commands: `index`, `query …`, `mcp`, `services`, `export`/`import`, `otel` |
-| `internal/parse` | Tree-sitter registry (`registry.go`) and one `extract_<lang>.go` per language; HTTP and event detection |
+| `internal/cli` | Cobra commands: `index`, `query …` (including `query services`), `mcp`, `graph export` / `graph import`, `otel ingest`, `version` |
+| `internal/parse` | Tree-sitter registry (`registry.go`), extractors in `extract_<lang>.go` (C++ shares `extract_c.go`, JSX `extract_javascript.go`, TSX `extract_typescript.go`), edge kinds in `kinds.go`, HTTP and event detection |
 | `internal/index` | Indexer and cross-file resolution: calls, imports, HTTP routes to clients, Inngest events |
 | `internal/rank` | Neighborhood ranking, `affected` / `dependencies` / `path`, API resolution |
-| `internal/graph` | Node and edge types, store interface, analysis, NDJSON snapshots |
+| `internal/graph` | `Node`, `Edge`, `NodeID`, `EdgeType`, store interface, analysis, NDJSON snapshots |
+| `internal/config` | Workspace file (`synapse.yaml`) |
+| `internal/report` | `index --report` output: `GRAPH_REPORT.md`, `graph.html`, `graph.json` |
+| `internal/uri` | Global `repo://` identifiers |
+| `internal/buildinfo` | Version, commit and date stamped by ldflags |
 | `internal/store` | `badger` (default), `memory`, `federated` (workspace shards) |
 | `internal/contract` | OpenAPI, GraphQL, Protobuf specs and `implements` / `consumes` binding |
 | `internal/mcp` | MCP server; tools are registered in `server.go` |
 | `internal/git`, `internal/docs`, `internal/otel` | Co-change, doc links, runtime hot paths |
 | `testdata/fixtures` | One fixture per language, plus `workspace` and `workspace-http` |
 | `bench/harness` | Benchmark runner (Python stdlib) and a synthetic fixture |
-| `third_party` | Vendored Swift and Kotlin grammars; keep their licence notices |
+| `third_party` | Vendored Swift and Kotlin grammars. Keep Kotlin's `LICENSE`; the Swift copy has none yet, so say so if you touch it |
 
 ## How to change things
 
-- New language feature: extend `internal/parse/extract_<lang>.go`, add a case
-  under `testdata/fixtures/<lang>`, and assert the edges in a test. Update the
-  language table in `README.md` and `docs/tree-sitter.md` if support changes.
-- New edge kind or query: add it to `internal/graph/types.go`, make `rank`
-  walk it where it matters, and document it in `docs/impact-queries.md`.
+- New language feature: extend the language's extractor in `internal/parse`,
+  add a case under `testdata/fixtures/<lang>`, and assert the edges in a test.
+  Update the language table in `README.md` and `docs/tree-sitter.md` if support
+  changes.
+- New edge kind: add the constant to `internal/parse/kinds.go`, add it to the
+  walked edges in `internal/rank/impact.go` and give it a weight in
+  `internal/rank/rank.go` if queries should follow it, and document it in
+  `docs/impact-queries.md`. `EdgeTriggers` is a complete recent example.
 - New MCP tool: register it in `internal/mcp/server.go`, cover it in
   `server_test.go` or `e2e_test.go`, and list it in `docs/mcp.md`.
 - Every user-visible change gets a `CHANGELOG.md` entry under `## Unreleased`,

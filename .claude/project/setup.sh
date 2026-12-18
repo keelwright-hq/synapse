@@ -8,7 +8,8 @@
 #
 # What it does:
 #   1. Makes sure a C toolchain exists (CGO is required for tree-sitter).
-#   2. Fetches the Go version go.mod asks for, through GOTOOLCHAIN=auto.
+#   2. Lets Go fetch the toolchain go.mod asks for, only when the image's Go is
+#      older (GOTOOLCHAIN=auto). A newer image Go is used as is.
 #   3. Installs the latest released `synapse` on PATH, so threads can query the
 #      code graph from the shell. Cloud threads do not load .mcp.json, so the
 #      CLI is how they use Synapse.
@@ -18,7 +19,6 @@
 
 set -u
 
-GO_WANT="go1.27.4"   # match go.mod (go 1.27.0) or newer
 export GOTOOLCHAIN=auto
 export CGO_ENABLED=1
 
@@ -35,11 +35,10 @@ if ! command -v go >/dev/null 2>&1; then
   warn "go not found on the image; threads must install Go before building"
 else
   echo "synapse-setup: base $(go version)"
-  # Downloads the toolchain into the module cache if the base Go is older.
-  GOTOOLCHAIN="${GO_WANT}" go version || warn "could not fetch ${GO_WANT}"
 fi
 
-# 3. Released synapse binary on PATH
+# 3. Released synapse binary on PATH. Under GOTOOLCHAIN=auto this also caches
+#    the Go toolchain synapse's go.mod needs, if the base Go is older.
 if command -v go >/dev/null 2>&1; then
   if go install github.com/keelwright-hq/synapse/cmd/synapse@latest; then
     gobin="$(go env GOBIN)"

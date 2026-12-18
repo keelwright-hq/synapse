@@ -94,9 +94,13 @@ Add them from the **+** after the project tabs. None are on by default.
 - **Weekly issue triage:** read new issues on `keelwright-hq/synapse`, label
   them, reproduce bugs on a fixture where possible, and write a short summary
   to the project's files. No PRs.
-- **Weekly dogfood check:** build `main`, run `bench/harness` on its synthetic
-  fixture, and compare with last week's results file. Report any change in
-  items found or tokens.
+- **Weekly dogfood check:** build `main`, then follow "Run it on the fixture"
+  in `bench/harness/README.md`: install Graphify (`uv tool install
+  graphifyy==0.9.45`, the version the write-ups used; `run.py` requires its
+  `--graph`), build the fixture with `make_fixture.sh`, index it with both
+  tools, and run `run.py`. Compare with last week's results file and report
+  any change in items found or tokens. `setup.sh` does not install Graphify,
+  so the task prompt must say to.
 - **Release readiness (before a tag):** check `CHANGELOG.md` "Unreleased"
   against merged PRs since the last tag, and list gaps. No tagging.
 
