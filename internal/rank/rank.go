@@ -44,6 +44,10 @@ type Options struct {
 	FamilyWeights map[EdgeFamily]float64
 	// Explain attaches per-family score contributions on each hit (SYN-88).
 	Explain bool
+	// IncludeExternal lists unresolved symbol:<name> placeholders (builtins,
+	// library calls, names the resolver could not bind) as hits. By default they
+	// are left out and the seed's direct ones are named in Result.External.
+	IncludeExternal bool
 }
 
 // ScorePart is one family's contribution to a hit score.
@@ -82,7 +86,11 @@ type Result struct {
 	Seed      graph.NodeID `json:"seed"`
 	Hits      []Hit        `json:"hits"`
 	Truncated bool         `json:"truncated,omitempty"`
-	Warnings  []string     `json:"warnings,omitempty"`
+	// External names the unresolved calls and references the seed makes directly
+	// (symbol:<name> placeholders such as fetch or append), sorted, when they are
+	// not listed as hits.
+	External []string `json:"external,omitempty"`
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // Neighborhood BFS-ranks nodes around seed with edge weights and optional budget.
@@ -137,6 +145,18 @@ func Neighborhood(store graph.Store, seed graph.NodeID, opts Options) (Result, e
 		cur := queue[0]
 		queue = queue[1:]
 		if cur.depth >= opts.Depth {
+			continue
+		}
+		// An unresolved symbol:<name> placeholder is shared by every call to that
+		// name in the repo (append, len, fetch), so walking through it would list
+		// unrelated callers. It is a leaf.
+		if cur.depth > 0 && isPlaceholderID(cur.id) {
+			continue
+		}
+		// Walking up to the enclosing file, module or package says where the
+		// seed lives; walking back down would list everything else in that
+		// file, which crowds out the code the seed is connected to.
+		if cur.depth > 0 && cur.reason == "in:"+string(parse.EdgeContains) && isContainerID(cur.id) {
 			continue
 		}
 		var (
@@ -214,7 +234,14 @@ func Neighborhood(store graph.Store, seed graph.NodeID, opts Options) (Result, e
 	}
 
 	hits := make([]Hit, 0, len(best))
+	var external []string
 	for _, it := range best {
+		if it.depth > 0 && !opts.IncludeExternal && isPlaceholderID(it.id) {
+			if it.depth == 1 {
+				external = append(external, strings.TrimPrefix(string(it.id), "symbol:"))
+			}
+			continue
+		}
 		var node graph.Node
 		if rss != nil && it.repo != "" {
 			node, err = rss.GetNodeInRepo(it.repo, it.id)
@@ -266,7 +293,8 @@ func Neighborhood(store graph.Store, seed graph.NodeID, opts Options) (Result, e
 		return hits[i].RepoURI < hits[j].RepoURI
 	})
 
-	out := Result{Seed: seedNode.ID, Hits: hits}
+	hits = dropCoveredContainers(hits)
+	out := Result{Seed: seedNode.ID, Hits: hits, External: uniqueSorted(external)}
 	if len(out.Hits) > opts.MaxNodes {
 		out.Hits = out.Hits[:opts.MaxNodes]
 		out.Truncated = true
@@ -275,6 +303,60 @@ func Neighborhood(store graph.Store, seed graph.NodeID, opts Options) (Result, e
 		out.Hits, out.Truncated = PackBudget(out.Hits, opts.Budget)
 	}
 	return out, nil
+}
+
+func isPlaceholderID(id graph.NodeID) bool {
+	return strings.HasPrefix(string(id), "symbol:")
+}
+
+func isContainerID(id graph.NodeID) bool {
+	s := string(id)
+	return strings.HasPrefix(s, "file:") || strings.HasPrefix(s, "module:") || strings.HasPrefix(s, "package:")
+}
+
+func isContainerKind(kind string) bool {
+	return kind == parse.KindFile || kind == parse.KindModule || kind == parse.KindPackage
+}
+
+// dropCoveredContainers leaves out file, module and package hits whose file
+// another hit already names: they repeat a path the reader has. The seed and
+// containers of files no other hit names are kept.
+func dropCoveredContainers(hits []Hit) []Hit {
+	type fileKey struct{ repo, path string }
+	repoOf := func(h Hit) string {
+		if u, err := uri.Parse(h.RepoURI); err == nil {
+			return u.Repo
+		}
+		return ""
+	}
+	covered := map[fileKey]bool{}
+	for _, h := range hits {
+		if h.Path != "" && (h.Depth == 0 || !isContainerKind(h.Kind)) {
+			covered[fileKey{repoOf(h), h.Path}] = true
+		}
+	}
+	out := hits[:0]
+	for _, h := range hits {
+		if h.Depth > 0 && isContainerKind(h.Kind) && covered[fileKey{repoOf(h), h.Path}] {
+			continue
+		}
+		out = append(out, h)
+	}
+	return out
+}
+
+func uniqueSorted(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	sort.Strings(in)
+	out := in[:0]
+	for i, s := range in {
+		if i == 0 || s != in[i-1] {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // PackBudget keeps hits in order until estimated character budget is exhausted.

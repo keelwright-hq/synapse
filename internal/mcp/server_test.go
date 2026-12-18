@@ -119,6 +119,40 @@ func TestToolsAgainstFixtureGraph(t *testing.T) {
 	if !strings.Contains(string(body), `\"explain\"`) || !strings.Contains(string(body), "no co-change data recorded") {
 		t.Fatalf("co_changes should explain an empty result: %s", body)
 	}
+
+	// get_neighborhood names unresolved calls in external instead of listing
+	// symbol:Printf as a hit, and results are compact JSON.
+	neighborhood := func(id int, args map[string]any) string {
+		res := s.HandleMessage(context.Background(), []byte(mustJSON(t, map[string]any{
+			"jsonrpc": "2.0",
+			"id":      id,
+			"method":  "tools/call",
+			"params":  map[string]any{"name": "get_neighborhood", "arguments": args},
+		})))
+		var msg struct {
+			Result struct {
+				Content []struct {
+					Text string `json:"text"`
+				} `json:"content"`
+			} `json:"result"`
+		}
+		b, _ := json.Marshal(res)
+		if err := json.Unmarshal(b, &msg); err != nil || len(msg.Result.Content) == 0 {
+			t.Fatalf("get_neighborhood: %s", b)
+		}
+		return msg.Result.Content[0].Text
+	}
+	text := neighborhood(6, map[string]any{"symbol": "Alpha"})
+	if strings.Contains(text, `"id":"symbol:Printf"`) || !strings.Contains(text, `"external":["Printf"]`) {
+		t.Fatalf("get_neighborhood default should name Printf in external only: %s", text)
+	}
+	if strings.Contains(text, "\n") {
+		t.Fatalf("tool results should be compact JSON: %s", text)
+	}
+	text = neighborhood(7, map[string]any{"symbol": "Alpha", "include_external": true})
+	if !strings.Contains(text, `"id":"symbol:Printf"`) || strings.Contains(text, `"external"`) {
+		t.Fatalf("include_external should list symbol:Printf as a hit: %s", text)
+	}
 }
 
 func isRPCError(msg mcp.JSONRPCMessage) bool {

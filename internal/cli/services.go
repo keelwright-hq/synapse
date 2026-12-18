@@ -90,13 +90,16 @@ mocks, not providers. --sites prints up to that many call sites per member.`,
 		}
 		fmt.Fprintf(out, "%s %s %d member(s)\n", res.Member, verb, len(res.Services))
 		for _, l := range res.Services {
-			writeServiceLink(out, l, servicesSites)
+			writeServiceLink(out, res.Member, l, servicesSites)
 		}
 		return nil
 	},
 }
 
-func writeServiceLink(out io.Writer, l rank.ServiceLink, sites int) {
+// writeServiceLink prints one linked member and its call sites. A site's
+// caller path drops its member prefix when the section is that member, and the
+// target drops its member name when the header or the section already names it.
+func writeServiceLink(out io.Writer, member string, l rank.ServiceLink, sites int) {
 	var parts []string
 	parts = append(parts, fmt.Sprintf("calls=%d", l.Calls))
 	if len(l.EnvReads) > 0 {
@@ -114,13 +117,20 @@ func writeServiceLink(out io.Writer, l rank.ServiceLink, sites int) {
 			fmt.Fprintf(out, "      +%d more\n", len(l.Sites)-sites)
 			break
 		}
-		target := s.Target
-		if s.Route != "" {
-			target = fmt.Sprintf("%s %s (%s)", s.Target, s.Route, s.RouteFile)
-		} else if s.Env != "" {
-			target = fmt.Sprintf("%s via %s", s.Target, s.Env)
+		target := ""
+		if s.Target != member && s.Target != l.Repo {
+			target = s.Target + " "
 		}
-		where := fmt.Sprintf("%s:%s", s.Repo, s.Path)
+		if s.Route != "" {
+			target += fmt.Sprintf("%s (%s)", s.Route, s.RouteFile)
+		} else if s.Env != "" {
+			target += "via " + s.Env
+		}
+		target = strings.TrimSpace(target)
+		where := s.Path
+		if s.Repo != l.Repo {
+			where = s.Repo + ":" + s.Path
+		}
 		if s.Line > 0 {
 			where += fmt.Sprintf(":%d", s.Line)
 		}

@@ -253,3 +253,77 @@ func TestNeighborhoodIncorporatesEdgeWeightAndCount(t *testing.T) {
 		t.Fatalf("expected high-count import (%v) to outrank baseline documents edge (%v)", scores[heavyImport], scores[docNeighbor])
 	}
 }
+
+// A symbol:<name> placeholder is shared by every call to that name, so the
+// walk must not go through it: callers of len elsewhere are not neighbors.
+func TestNeighborhoodPlaceholderIsLeaf(t *testing.T) {
+	store := memory.New()
+	seed := graph.NodeID("func:a.go#Alpha")
+	mustPut(t, store, graph.Node{ID: seed, Kind: parse.KindFunction, Name: "Alpha", Path: "a.go"})
+	mustPut(t, store, graph.Node{ID: "func:b.go#Other", Kind: parse.KindFunction, Name: "Other", Path: "b.go"})
+	mustPut(t, store, graph.Node{ID: "symbol:len", Kind: parse.KindSymbol, Name: "len"})
+	mustPut(t, store, graph.Node{ID: "symbol:append", Kind: parse.KindSymbol, Name: "append"})
+	mustEdge(t, store, graph.Edge{From: seed, To: "symbol:len", Type: parse.EdgeCalls})
+	mustEdge(t, store, graph.Edge{From: seed, To: "symbol:append", Type: parse.EdgeCalls})
+	mustEdge(t, store, graph.Edge{From: "func:b.go#Other", To: "symbol:len", Type: parse.EdgeCalls})
+
+	for _, include := range []bool{false, true} {
+		res, err := rank.Neighborhood(store, seed, rank.Options{Depth: 2, MaxNodes: 10, IncludeExternal: include})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids := map[graph.NodeID]bool{}
+		for _, h := range res.Hits {
+			ids[h.ID] = true
+		}
+		if ids["func:b.go#Other"] {
+			t.Fatalf("include=%v: walked through symbol:len to an unrelated caller: %+v", include, res.Hits)
+		}
+		if include {
+			if !ids["symbol:len"] || len(res.External) != 0 {
+				t.Fatalf("IncludeExternal should list placeholders as hits: %+v external=%v", res.Hits, res.External)
+			}
+		} else {
+			if ids["symbol:len"] || strings.Join(res.External, ",") != "append,len" {
+				t.Fatalf("placeholders should be named in External only: %+v external=%v", res.Hits, res.External)
+			}
+		}
+	}
+}
+
+// Walking up to the seed's file must not walk back down to everything else in
+// it, and a container whose file another hit already names is left out.
+func TestNeighborhoodContainersDoNotListSiblings(t *testing.T) {
+	store := memory.New()
+	seed := graph.NodeID("func:a.go#Alpha")
+	mustPut(t, store, graph.Node{ID: "file:a.go", Kind: parse.KindFile, Name: "a.go", Path: "a.go"})
+	mustPut(t, store, graph.Node{ID: "file:b.go", Kind: parse.KindFile, Name: "b.go", Path: "b.go"})
+	mustPut(t, store, graph.Node{ID: seed, Kind: parse.KindFunction, Name: "Alpha", Path: "a.go"})
+	mustPut(t, store, graph.Node{ID: "func:a.go#Sibling", Kind: parse.KindFunction, Name: "Sibling", Path: "a.go"})
+	mustPut(t, store, graph.Node{ID: "func:b.go#Caller", Kind: parse.KindFunction, Name: "Caller", Path: "b.go"})
+	mustEdge(t, store, graph.Edge{From: "file:a.go", To: seed, Type: parse.EdgeContains})
+	mustEdge(t, store, graph.Edge{From: "file:a.go", To: "func:a.go#Sibling", Type: parse.EdgeContains})
+	mustEdge(t, store, graph.Edge{From: "file:b.go", To: "func:b.go#Caller", Type: parse.EdgeContains})
+	mustEdge(t, store, graph.Edge{From: "func:b.go#Caller", To: seed, Type: parse.EdgeCalls})
+
+	res, err := rank.Neighborhood(store, seed, rank.Options{Depth: 2, MaxNodes: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, h := range res.Hits {
+		got = append(got, string(h.ID))
+	}
+	if strings.Join(got, ",") != "func:a.go#Alpha,func:b.go#Caller" {
+		t.Fatalf("hits = %v, want the seed and its caller only", got)
+	}
+
+	// A file seed still lists what it contains.
+	res, err = rank.Neighborhood(store, "file:a.go", rank.Options{Depth: 1, MaxNodes: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Hits) != 3 {
+		t.Fatalf("file seed hits = %+v, want the file and both functions", res.Hits)
+	}
+}

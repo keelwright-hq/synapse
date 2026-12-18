@@ -141,6 +141,7 @@ func registerTools(s *server.MCPServer, opts Options) {
 		mcp.WithNumber("max_nodes", mcp.Description("Max nodes (default 32)")),
 		mcp.WithNumber("budget", mcp.Description("Character budget (0 = unlimited)")),
 		mcp.WithBoolean("explain", mcp.Description("Include per-family score breakdown")),
+		mcp.WithBoolean("include_external", mcp.Description("List unresolved calls (builtins, library calls such as fetch or append) as hits; by default they are left out and the seed's direct ones are named in external")),
 	)
 	s.AddTool(getNeighborhood, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		sym, err := req.RequireString("symbol")
@@ -166,6 +167,8 @@ func registerTools(s *server.MCPServer, opts Options) {
 			RootDir:   opts.RootDir,
 			RepoRoots: opts.RepoRoots,
 			Explain:   boolArg(req, "explain", false),
+
+			IncludeExternal: boolArg(req, "include_external", false),
 		})
 		if err != nil {
 			return toolErr(err), nil
@@ -488,8 +491,10 @@ func registerResources(s *server.MCPServer, opts Options) {
 	})
 }
 
+// jsonResult writes compact JSON: indentation costs an agent tokens and
+// carries no information.
 func jsonResult(v any) (*mcp.CallToolResult, error) {
-	b, err := json.MarshalIndent(v, "", "  ")
+	b, err := json.Marshal(v)
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}

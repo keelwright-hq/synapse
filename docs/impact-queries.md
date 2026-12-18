@@ -161,17 +161,19 @@ path func:src/app/api/approve/route.ts#POST -> func:src/inngest/functions.ts#pub
 ## Output
 
 ```text
-seed=func:shop/pricing.py#round_money files=4 symbols=4 truncated=false
-  shop/pricing.py: line_total [calls] L17
-  shop/receipt.py: format_receipt [calls] L6
-  shop/tax.py: tax_for [calls] L8
-  tests/test_pricing.py: test_round_money [calls] L6
+seed=func:shop/pricing.py#round_money files=4 symbols=4
+  shop/pricing.py: [calls] line_total L17
+  shop/receipt.py: [calls] format_receipt L6
+  shop/tax.py: [calls] tax_for L8
+  tests/test_pricing.py: [calls] test_round_money L6
 ```
 
-- One line per file. Every symbol is listed with the edge it was reached by
-  and its line; nothing is cut to "+N more".
-- `--limit` caps the number of files (default 100); `truncated=true` means the
-  cap was hit.
+- One line per file. Every symbol is listed with its line, grouped under the
+  edge it was reached by (`[references] A L3, B L5; [calls] C L9`); nothing
+  is cut to "+N more". In a workspace, each member's files follow a
+  `member:` heading line.
+- `--limit` caps the number of files (default 100); `truncated=true` on the
+  header line means the cap was hit.
 - `--depth` follows more hops (default 1). A file reached through an import at
   depth 2 or more counts only its imports and top-level code.
 - `--json` gives the same data with node IDs and depths.
