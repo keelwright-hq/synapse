@@ -100,3 +100,21 @@ func TestResolveSeedPrefersProductionOverTests(t *testing.T) {
 		t.Fatalf("build = %s, %v", got, err)
 	}
 }
+
+// A repo:// ref already names the path and kind, so the candidate line adds
+// only the line number.
+func TestAmbiguousErrorURIRefsAddOnlyTheLine(t *testing.T) {
+	e := &rank.AmbiguousError{Query: "PlaceOrder", Total: 2, Candidates: []rank.Candidate{
+		{ID: "method:src/I.cs#I.PlaceOrder()", URI: "repo://api/src/I.cs#method:I.PlaceOrder()", Kind: "method", Path: "src/I.cs", Line: 10},
+		{ID: "method:src/S.cs#S.PlaceOrder()", URI: "repo://api/src/S.cs#method:S.PlaceOrder()", Kind: "method", Path: "src/S.cs", Line: 26, Test: true},
+	}}
+	msg := e.Error()
+	for _, want := range []string{
+		"\n  1. repo://api/src/I.cs#method:I.PlaceOrder() L10\n",
+		"\n  2. repo://api/src/S.cs#method:S.PlaceOrder() L26 [test/mock]",
+	} {
+		if !strings.Contains(msg+"\n", want) {
+			t.Errorf("missing %q in:\n%s", want, msg)
+		}
+	}
+}

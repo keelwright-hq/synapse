@@ -195,6 +195,32 @@
 
 ### Changed
 
+- **Shorter `neighborhood`, `affected`, `services` and ambiguity text, second
+  pass** (all languages). On the mesh bench (`bench/harness/tasks.mesh.json`,
+  tasks unchanged) Synapse's estimated tokens fall from 2,483 to MESH_NEW with
+  the same 28 of 28 items found; grep still uses fewer, 1,903. What changed:
+  - `neighborhood` drops the score column (`  d1 func:src/api/orders.ts#submitOrder L13 (in:consumes)`);
+    hits stay best first, and `--explain` prints the scores again.
+  - Only the seed and its direct (d1) neighbors get a snippet line. `--snippets`
+    prints one for every hit. A snippet is also left out when the id already
+    says it: route operations (`POST /api/orders`), methods whose id holds the
+    parameter types (C#, Java, Kotlin), and declarations such as
+    `public class Order…` that add no word to the id.
+  - `affected` and `dependencies` write an owner once per edge group:
+    `[references] IOrderRepository.Find L9, .All L10, .Save L11`.
+  - `services`: a section whose route sites are all declared in one file
+    names it once (`web calls=2 env=ORDERS_API_URL routes in src/Controllers/OrdersController.cs`),
+    `(depth 1)` is no longer printed (deeper links show `depth=2`), and
+    `--calls-from` sites drop the caller's own member prefix.
+  - An ambiguous name lists each `repo://` candidate with its line only
+    (`... #method:IOrderService.PlaceOrder(string,IList<OrderLine>) L10`); the
+    kind and path were already in the ref.
+  `--json` and MCP output are unchanged. Not changed: ranking, depth and
+  max-nodes defaults. Where grep still wins on the mesh: questions answered
+  by one file list (`grep -rlw IOrderService`), since Synapse also names the
+  symbol, edge and line in each file, and tasks that run two Synapse queries
+  for one answer.
+
 - **Smaller `neighborhood`, `affected`, `dependencies` and `services` output**
   (all languages). On the mesh bench (`bench/harness/tasks.mesh.json`, tasks
   unchanged) Synapse's estimated tokens fall from 3,648 to 2,483 with the same
@@ -208,7 +234,7 @@
   - `neighborhood` walks up to the seed's file but not back down, so the
     rest of a large file no longer fills the result. File, module and package
     hits whose file another hit already names are left out.
-  - Text lines print the id once: `[0.900 d=1] func:src/api/orders.ts#submitOrder L13 (in:consumes)`.
+  - Text lines print the id once: `func:src/api/orders.ts#submitOrder L13 (in:consumes)`.
     The kind and path columns are gone (the id holds both), the seed's line
     number and snippet move to the `seed=` header, C# `[Attribute]` and
     `@decorator` lines are skipped so the snippet shows the signature, and
