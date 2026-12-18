@@ -25,6 +25,7 @@
       "name": "main",
       "path": "go/sample/greet.go",
       "props": {
+        "const_refs": "g",
         "end_line": "22",
         "start_line": "18"
       }
@@ -41,6 +42,7 @@
       "name": "Greet",
       "path": "go/sample/greet.go",
       "props": {
+        "const_refs": "name",
         "doc": "Greet prints a personalized hello.",
         "end_line": "16",
         "receiver": "Greeter",

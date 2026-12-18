@@ -48,6 +48,8 @@ func walkTS(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 		// look like type names and are skipped.
 		if t := b.text(n); looksLikeTypeName(t) {
 			b.addListProp(ownerOr(current, module), PropTypeRefs, t)
+		} else if looksLikeConstName(t) {
+			b.addListProp(ownerOr(current, module), PropConstRefs, t)
 		}
 		return
 
@@ -95,6 +97,9 @@ func walkTS(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 		return
 
 	case "lexical_declaration", "variable_declaration":
+		if current == "" {
+			jsTopLevelConsts(b, n, module)
+		}
 		for i := uint(0); i < n.NamedChildCount(); i++ {
 			decl := n.NamedChild(i)
 			if decl == nil || decl.Kind() != "variable_declarator" {

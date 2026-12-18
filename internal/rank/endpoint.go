@@ -1,0 +1,131 @@
+package rank
+
+import (
+	"fmt"
+	"sort"
+
+	"github.com/keelwright-hq/synapse/internal/graph"
+	"github.com/keelwright-hq/synapse/internal/parse"
+)
+
+// EndpointRoute is one code route that serves an endpoint, with the code
+// that handles it and the call sites linked to it.
+type EndpointRoute struct {
+	Repo     string        `json:"repo"`
+	Route    string        `json:"route"` // METHOD /path
+	Path     string        `json:"path"`
+	Line     int           `json:"line,omitempty"`
+	URI      string        `json:"uri,omitempty"`
+	Handlers []ServiceSite `json:"handlers"`
+	// Consumers are call sites linked to this route, grouped by member.
+	Consumers []ServiceLink `json:"consumers"`
+	// Test marks a route in test or mock code (an MSW handler, a test
+	// server): it is listed, never counted as the provider.
+	Test       bool   `json:"test,omitempty"`
+	TestReason string `json:"test_reason,omitempty"`
+}
+
+// EndpointResult answers "who serves and who calls METHOD /path".
+type EndpointResult struct {
+	Endpoint  string          `json:"endpoint"`
+	Providers []EndpointRoute `json:"providers"`
+	Mocks     []EndpointRoute `json:"mocks,omitempty"`
+}
+
+// EndpointServices finds every code route in the workspace that matches
+// endpoint ("GET /api/orders/{id}", "/api/orders", or a full URL), and lists
+// its handler and the call sites linked to it. Routes in test or mock code
+// are listed under Mocks.
+func EndpointServices(store graph.Store, endpoint string) (EndpointResult, error) {
+	res := EndpointResult{Endpoint: endpoint}
+	ri, err := asRepoIter(store)
+	if err != nil {
+		return res, err
+	}
+	method, path, ok := parseRouteQuery(endpoint)
+	if !ok {
+		return res, fmt.Errorf("rank: endpoint %q is not METHOD /path, /path or a URL", endpoint)
+	}
+	for _, member := range ri.MemberNames() {
+		var ops []graph.Node
+		err := ri.ForEachNodeInRepo(member, func(n graph.Node) bool {
+			if n.Kind != parse.KindOperation || n.Props["source"] != "code" {
+				return true
+			}
+			if parse.NormalizeHTTPPath(n.Props["path"]) != path {
+				return true
+			}
+			if method != "" && method != "*" && method != "ANY" && n.Props["method"] != method {
+				return true
+			}
+			ops = append(ops, n)
+			return true
+		})
+		if err != nil {
+			return res, err
+		}
+		for _, op := range ops {
+			r, err := endpointRoute(ri, member, op)
+			if err != nil {
+				return res, err
+			}
+			if r.Test {
+				res.Mocks = append(res.Mocks, r)
+			} else {
+				res.Providers = append(res.Providers, r)
+			}
+		}
+	}
+	for _, list := range [][]EndpointRoute{res.Providers, res.Mocks} {
+		sort.Slice(list, func(i, j int) bool {
+			if list[i].Repo != list[j].Repo {
+				return list[i].Repo < list[j].Repo
+			}
+			if list[i].Route != list[j].Route {
+				return list[i].Route < list[j].Route
+			}
+			return list[i].Path < list[j].Path
+		})
+	}
+	return res, nil
+}
+
+func endpointRoute(ri repoIterStore, member string, op graph.Node) (EndpointRoute, error) {
+	r := EndpointRoute{
+		Repo: member, Route: op.Name, Path: op.Path, URI: propURI(op),
+		Line: propInt(op.Props, "start_line"),
+		Test: isTestNode(op), TestReason: op.Props["test_reason"],
+	}
+	impl, err := ri.InEdgesInRepo(member, op.ID, parse.EdgeImplements)
+	if err != nil {
+		return r, err
+	}
+	for _, e := range impl {
+		from := otherRepo(e, "in", member)
+		h, err := ri.GetNodeInRepo(from, e.From)
+		if err != nil {
+			continue
+		}
+		s := ServiceSite{Repo: from, Path: h.Path, Symbol: symbolLabel(h), Target: member, Match: e.Props["match"]}
+		s.Line = propInt(h.Props, "start_line")
+		r.Handlers = append(r.Handlers, s)
+	}
+	sort.Slice(r.Handlers, func(i, j int) bool {
+		return r.Handlers[i].Path+r.Handlers[i].Symbol < r.Handlers[j].Path+r.Handlers[j].Symbol
+	})
+	cons, err := ri.InEdgesInRepo(member, op.ID, parse.EdgeConsumes)
+	if err != nil {
+		return r, err
+	}
+	links := map[string]*ServiceLink{}
+	for _, e := range cons {
+		from := otherRepo(e, "in", member)
+		caller, err := ri.GetNodeInRepo(from, e.From)
+		if err != nil {
+			continue
+		}
+		addSite(links, from, 1, "", site(from, caller, member, op, e))
+	}
+	r.Consumers = sortedLinks(links)
+	return r, nil
+}

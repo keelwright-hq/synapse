@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/keelwright-hq/synapse/internal/rank"
@@ -13,10 +14,11 @@ var (
 	servicesCallsFrom   string
 	servicesDepth       int
 	servicesSites       int
+	servicesEndpoint    string
 )
 
 var queryServicesCmd = &cobra.Command{
-	Use:   "services (--consumers-of <member> | --calls-from <member>)",
+	Use:   "services (--consumers-of <member> | --calls-from <member> | --endpoint '<METHOD> <path>')",
 	Short: "Which workspace members call a member over HTTP, or which it calls",
 	Long: `services lists HTTP dependencies between workspace members, from client
 calls linked to the routes they reach and from reads of a member's declared
@@ -24,20 +26,40 @@ base-URL variables (synapse.yaml http.base_env).
 
 --consumers-of lists the members that call one member; --depth 2 also lists
 members that reach it through those callers. --calls-from lists the members a
-member calls. --sites prints up to that many call sites per member.`,
+member calls. --endpoint 'GET /api/orders/{id}' lists the code that serves
+one endpoint and the call sites linked to it, in every member; a path without
+a method matches every method, and routes in test or mock code are listed as
+mocks, not providers. --sites prints up to that many call sites per member.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if workspacePath == "" {
 			return fmt.Errorf("query services needs --workspace")
 		}
-		if (servicesConsumersOf == "") == (servicesCallsFrom == "") {
-			return fmt.Errorf("pass exactly one of --consumers-of or --calls-from")
+		set := 0
+		for _, f := range []string{servicesConsumersOf, servicesCallsFrom, servicesEndpoint} {
+			if f != "" {
+				set++
+			}
+		}
+		if set != 1 {
+			return fmt.Errorf("pass exactly one of --consumers-of, --calls-from or --endpoint")
 		}
 		opened, err := openWorkspaceStore(workspacePath, dataDir, "")
 		if err != nil {
 			return err
 		}
 		defer opened.Closer.Close()
+		if servicesEndpoint != "" {
+			res, err := rank.EndpointServices(opened.Store, servicesEndpoint)
+			if err != nil {
+				return err
+			}
+			if queryJSON {
+				return writeJSON(cmd, res)
+			}
+			writeEndpoint(cmd.OutOrStdout(), res, servicesSites)
+			return nil
+		}
 		var res rank.ServiceResult
 		if servicesConsumersOf != "" {
 			member, err := opened.Workspace.Lookup(servicesConsumersOf)
@@ -68,6 +90,15 @@ member calls. --sites prints up to that many call sites per member.`,
 		}
 		fmt.Fprintf(out, "%s %s %d member(s)\n", res.Member, verb, len(res.Services))
 		for _, l := range res.Services {
+			writeServiceLink(out, l, servicesSites)
+		}
+		return nil
+	},
+}
+
+func writeServiceLink(out io.Writer, l rank.ServiceLink, sites int) {
+	{
+		{
 			var parts []string
 			parts = append(parts, fmt.Sprintf("calls=%d", l.Calls))
 			if len(l.EnvReads) > 0 {
@@ -78,11 +109,11 @@ member calls. --sites prints up to that many call sites per member.`,
 			}
 			fmt.Fprintf(out, "  %s (depth %d) %s\n", l.Repo, l.Depth, strings.Join(parts, " "))
 			for i, s := range l.Sites {
-				if servicesSites == 0 {
+				if sites == 0 {
 					break
 				}
-				if i == servicesSites {
-					fmt.Fprintf(out, "      +%d more\n", len(l.Sites)-servicesSites)
+				if i == sites {
+					fmt.Fprintf(out, "      +%d more\n", len(l.Sites)-sites)
 					break
 				}
 				target := s.Target
@@ -98,14 +129,72 @@ member calls. --sites prints up to that many call sites per member.`,
 				fmt.Fprintf(out, "      %s %s -> %s [%s]\n", where, s.Symbol, target, s.Match)
 			}
 		}
-		return nil
-	},
+	}
+}
+
+// writeEndpoint prints who serves an endpoint and who calls it. Call sites
+// are always printed (up to sites, default 10): they are the answer.
+func writeEndpoint(out io.Writer, res rank.EndpointResult, sites int) {
+	if sites <= 0 {
+		sites = 10
+	}
+	fmt.Fprintf(out, "%s: %d provider route(s), %d mock route(s)\n", res.Endpoint, len(res.Providers), len(res.Mocks))
+	for _, r := range res.Providers {
+		writeEndpointRoute(out, r, sites)
+	}
+	if len(res.Mocks) > 0 {
+		fmt.Fprintln(out, "mocks (test or mock code, not providers):")
+		for _, r := range res.Mocks {
+			where := r.Path
+			if r.Line > 0 {
+				where = fmt.Sprintf("%s:%d", r.Path, r.Line)
+			}
+			fmt.Fprintf(out, "  %s %s (%s)\n", r.Repo, r.Route, where)
+		}
+	}
+}
+
+func writeEndpointRoute(out io.Writer, r rank.EndpointRoute, sites int) {
+	where := r.Path
+	if r.Line > 0 {
+		where = fmt.Sprintf("%s:%d", r.Path, r.Line)
+	}
+	fmt.Fprintf(out, "  %s %s (%s)\n", r.Repo, r.Route, where)
+	for _, h := range r.Handlers {
+		hw := h.Path
+		if h.Line > 0 {
+			hw = fmt.Sprintf("%s:%d", h.Path, h.Line)
+		}
+		fmt.Fprintf(out, "    handled by %s (%s)\n", h.Symbol, hw)
+	}
+	if len(r.Handlers) == 0 {
+		fmt.Fprintln(out, "    handler: not linked (inline or unresolved)")
+	}
+	calls := 0
+	for _, l := range r.Consumers {
+		calls += len(l.Sites)
+	}
+	fmt.Fprintf(out, "    called from %d site(s) in %d member(s)\n", calls, len(r.Consumers))
+	for _, l := range r.Consumers {
+		for i, s := range l.Sites {
+			if i == sites {
+				fmt.Fprintf(out, "      +%d more in %s\n", len(l.Sites)-sites, l.Repo)
+				break
+			}
+			sw := fmt.Sprintf("%s:%s", s.Repo, s.Path)
+			if s.Line > 0 {
+				sw += fmt.Sprintf(":%d", s.Line)
+			}
+			fmt.Fprintf(out, "      %s %s [%s]\n", sw, s.Symbol, s.Match)
+		}
+	}
 }
 
 func init() {
 	queryServicesCmd.Flags().StringVar(&servicesConsumersOf, "consumers-of", "", "Member whose callers to list")
 	queryServicesCmd.Flags().StringVar(&servicesCallsFrom, "calls-from", "", "Member whose calls to list")
 	queryServicesCmd.Flags().IntVar(&servicesDepth, "depth", 1, "With --consumers-of, follow callers of callers")
+	queryServicesCmd.Flags().StringVar(&servicesEndpoint, "endpoint", "", "Endpoint whose providers and callers to list: 'METHOD /path', '/path' or a URL")
 	queryServicesCmd.Flags().IntVar(&servicesSites, "sites", 0, "Call sites to print per member")
 	queryServicesCmd.Flags().BoolVar(&queryJSON, "json", false, "Emit JSON")
 	queryCmd.AddCommand(queryServicesCmd)

@@ -4,6 +4,65 @@
 
 ### Added
 
+- **Find a route by its path** (all languages with route extraction). Every
+  command that takes a symbol (`neighborhood`, `affected`, `dependencies`,
+  `path`, and the MCP tools) now accepts `/api/orders`, `post /api/orders/{id}`,
+  `GET /api/orders/:id` or a full URL, and returns the code route that serves
+  it. Example: `synapse query neighborhood '/api/orders/summary'` used to say
+  "symbol not found"; it now starts at `GET /api/orders/summary` in the
+  controller. Path parameters match by position (`{id}`, `:id`, `<id>`,
+  `[id]`), the method is case-insensitive, and a path without a method matches
+  every method on it. Not yet: matching a route whose template is built from a
+  constant, or a client call site by its URL.
+
+- **`query services --endpoint 'METHOD /path'`** (workspaces). Lists the code
+  route that serves one endpoint in any member, its handler, and every call
+  site linked to it, grouped by member. Routes in test or mock code (MSW
+  handlers, test servers, `*.Tests` projects) are listed under "mocks", never
+  as the provider. Example: `--endpoint 'GET /api/orders/summary'` on the mesh
+  fixture prints the `OrdersController.GetSummary` handler, `loadOrderSummary`
+  in `web` and `fetchOrderSummary` in `mobile`, and the two mocks. Call sites
+  that HTTP linking did not bind (see the HTTP linking limits) are not listed.
+
+- **String constants are nodes** (Go, Python, JavaScript, TypeScript). A
+  top-level constant bound to a string literal (Go `const`, a Python
+  module-level `UPPER_CASE = "..."`, a JS/TS top-level `const`) becomes a
+  `constant` node with its value, and the code that uses it gets a
+  `references` edge, so `affected` works on it. You can look one up by name or
+  by value: `synapse query affected '"orders.created"'` (quotes optional)
+  returns the constant that holds that string and the files using it. On this
+  repo, `query affected EdgeReferences` now lists the same 7 files as
+  `grep -rlw`. Limits: C#, Java, Kotlin, Swift, Ruby, PHP and C/C++ constants
+  are not extracted; non-string constants (numbers, `iota`) are not nodes;
+  Python and JS/TS uses are only linked for `UPPER_CASE` names; a use only
+  links when exactly one constant has that name (Go: in the same package, or
+  in the package named by `pkg.Name`); string literals that are not bound to a
+  constant cannot be looked up.
+
+### Fixed
+
+- **A class name no longer resolves as ambiguous because of its constructor**
+  (C#, Java). `synapse query affected OrdersController` failed with
+  "ambiguous symbol (3 matches)" because the constructor is a method with the
+  same name in the same file. The type declaration now wins over its own
+  constructors. A same-named method on another type still makes the name
+  ambiguous.
+
+
+### Changed
+
+- **An ambiguous name returns a ranked list instead of an error.** When a
+  symbol matches more than one node, Synapse first prefers production code
+  over test and mock code (so `POST /api/orders` picks the controller over an
+  MSW handler). If it still cannot pick one, the CLI prints up to 10
+  candidates, best first (definitions before files and modules, test and mock
+  code last and flagged), each with the `repo://` URI to pass back, and exits
+  0; `--json` prints `{"ambiguous": true, "candidates": [...]}`. MCP tools
+  return the same list in the error text. Example: `query affected
+  OrderSummary` in the mesh fixture lists the C# record, the TypeScript
+  interface and the C# file module. The choice is still yours: two production
+  definitions of one name are never picked silently.
+
 - **ASP.NET Core routes are extracted** (C#). Attribute routes on controllers
   (`[Route]` on the class and action, `[HttpGet]`/`[HttpPost]`/... with or
   without a template, `[controller]`, `[action]` and `[area]` tokens, and
@@ -67,18 +126,6 @@
   attributes (`[Authorize]`), generic constraints (`where T : IFoo`),
   `nameof(T)`, and two types with the same simple name in different
   namespaces (no edge is made, as in the other languages).
-
-### Fixed
-
-- **A class name no longer resolves as ambiguous because of its constructor**
-  (C#, Java). `synapse query affected OrdersController` failed with
-  "ambiguous symbol (3 matches)" because the constructor is a method with the
-  same name in the same file. The type declaration now wins over its own
-  constructors. A same-named method on another type still makes the name
-  ambiguous.
-
-
-### Changed
 
 - **Mocks and test servers no longer serve client calls** in a workspace
   (all languages). Routes in test, mock or fixture code (directories such as

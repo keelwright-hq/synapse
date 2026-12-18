@@ -18,6 +18,9 @@ const (
 	KindService   = "service"
 	KindDoc       = "doc"     // Markdown / ADR document node (Phase 3)
 	KindHeading   = "heading" // Doc section heading (Phase 3)
+	// KindConstant is a top-level constant bound to a string literal
+	// (Go const, Python module-level UPPER_CASE, JS/TS top-level const).
+	KindConstant = "constant"
 )
 
 // Edge types emitted by extractors and contract binders.
@@ -33,7 +36,7 @@ const (
 	EdgeDocuments     graph.EdgeType = "documents"      // doc → symbol / path reference
 	// Type relationships resolved at index time (Swift today).
 	EdgeInherits   graph.EdgeType = "inherits"   // type → supertype or conformed protocol
-	EdgeReferences graph.EdgeType = "references" // declaration → type it uses in a signature or body
+	EdgeReferences graph.EdgeType = "references" // declaration → type or constant it uses in a signature or body
 	// EdgeTriggers links code that sends an event to a function that runs on
 	// it (Inngest today), resolved at index time by event name.
 	EdgeTriggers graph.EdgeType = "triggers"
@@ -54,6 +57,11 @@ const (
 	// declaration uses or inherits from; the index resolves them to type nodes.
 	PropTypeRefs   = "type_refs"
 	PropSupertypes = "supertypes"
+	// PropConstValue holds a constant node's string value, unquoted.
+	PropConstValue = "value"
+	// PropConstRefs holds comma-separated constant names a declaration uses;
+	// the index resolves them to constant nodes as references edges.
+	PropConstRefs = "const_refs"
 	// PropVarTypes holds "name:Type" pairs for the parameters, locals and
 	// stored properties a declaration gives a type, so a call through one
 	// (`store.save()`) can be resolved against that type's methods.

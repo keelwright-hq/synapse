@@ -145,6 +145,35 @@ func walkGo(b *builder, n *tree_sitter.Node, file graph.NodeID, pkgID *graph.Nod
 		}
 		return
 
+	case "const_spec":
+		// Package-level `const X = "..."` (alone or in a block) is a constant.
+		if current == "" {
+			parent := file
+			if *pkgID != "" {
+				parent = *pkgID
+			}
+			goConstSpec(b, n, parent)
+		}
+		return
+
+	case "identifier":
+		// A name used in code may be a package constant; the index keeps only
+		// names that resolve to one constant in the same package. Outside a
+		// function (a package-level var or map), the package node owns it.
+		if owner := goRefOwner(current, *pkgID); owner != "" {
+			b.addListProp(owner, PropConstRefs, b.text(n))
+		}
+		return
+
+	case "selector_expression":
+		// pkg.Name may be another package's constant.
+		if owner := goRefOwner(current, *pkgID); owner != "" {
+			if op, fld := field(n, "operand"), field(n, "field"); op != nil && fld != nil && op.Kind() == "identifier" {
+				b.addListProp(owner, PropConstRefs, b.text(op)+"."+b.text(fld))
+				return // the operand is a package or a variable, not a constant
+			}
+		}
+
 	case "call_expression":
 		if current != "" {
 			fn := field(n, "function")
@@ -155,9 +184,14 @@ func walkGo(b *builder, n *tree_sitter.Node, file graph.NodeID, pkgID *graph.Nod
 				b.edge(current, sid, EdgeCalls)
 			}
 		}
-		// walk args for nested calls
+		// walk args for nested calls; the callee name itself is not a constant
+		fn := field(n, "function")
 		for i := uint(0); i < n.NamedChildCount(); i++ {
-			walkGo(b, n.NamedChild(i), file, pkgID, current)
+			c := n.NamedChild(i)
+			if fn != nil && c.Id() == fn.Id() && isGoNameExpr(c) {
+				continue
+			}
+			walkGo(b, c, file, pkgID, current)
 		}
 		return
 	}
@@ -184,4 +218,54 @@ func receiverTypeName(b *builder, recv *tree_sitter.Node) string {
 		return "_"
 	}
 	return typ
+}
+
+// goConstSpec records the names of a const spec bound to string literals:
+// `A = "a"`, `A, B = "a", "b"`, `A T = "a"`.
+func goConstSpec(b *builder, n *tree_sitter.Node, parent graph.NodeID) {
+	var names []string
+	var values []*tree_sitter.Node
+	for i := uint(0); i < n.NamedChildCount(); i++ {
+		c := n.NamedChild(i)
+		switch n.FieldNameForNamedChild(uint32(i)) {
+		case "name":
+			names = append(names, b.text(c))
+		case "value":
+			if c.Kind() == "expression_list" {
+				for j := uint(0); j < c.NamedChildCount(); j++ {
+					values = append(values, c.NamedChild(j))
+				}
+			} else {
+				values = append(values, c)
+			}
+		}
+	}
+	if len(names) != len(values) {
+		return
+	}
+	for i, name := range names {
+		if v, ok := stringLiteral(b, values[i]); ok {
+			b.putConstant(n, parent, name, v)
+		}
+	}
+}
+
+func goRefOwner(current, pkg graph.NodeID) graph.NodeID {
+	if current != "" {
+		return current
+	}
+	return pkg
+}
+
+// isGoNameExpr reports a bare name or pkg.Name, the callee shapes that hold
+// no constant use.
+func isGoNameExpr(n *tree_sitter.Node) bool {
+	switch n.Kind() {
+	case "identifier":
+		return true
+	case "selector_expression":
+		op := field(n, "operand")
+		return op != nil && op.Kind() == "identifier"
+	}
+	return false
 }

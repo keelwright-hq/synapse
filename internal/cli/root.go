@@ -1,9 +1,12 @@
 package cli
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 
+	"github.com/keelwright-hq/synapse/internal/rank"
 	"github.com/spf13/cobra"
 )
 
@@ -25,9 +28,33 @@ and serves context to AI IDEs over the Model Context Protocol (MCP).`,
 // Execute runs the root command.
 func Execute() {
 	if err := rootCmd.Execute(); err != nil {
+		if printAmbiguous(os.Stdout, err) {
+			return
+		}
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+// printAmbiguous writes an ambiguous-symbol error as an answer: the ranked
+// candidates on stdout (JSON with --json), so an agent or a person can pick
+// one and rerun. It reports whether err was one.
+func printAmbiguous(out *os.File, err error) bool {
+	var amb *rank.AmbiguousError
+	if !errors.As(err, &amb) {
+		return false
+	}
+	if queryJSON {
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(struct {
+			Ambiguous bool `json:"ambiguous"`
+			*rank.AmbiguousError
+		}{true, amb})
+		return true
+	}
+	fmt.Fprintln(out, amb.Error())
+	return true
 }
 
 // RootCommand returns the root Cobra command (useful for tests).
