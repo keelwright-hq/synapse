@@ -68,6 +68,9 @@ const (
 	PropVarTypes = "var_types"
 	// PropRequirement marks a method a protocol declares without a body.
 	PropRequirement = "requirement"
+	// PropDeclaredAs is "var" on a Go function node made from a package-level
+	// var whose value holds a func literal (a cobra command, a handler var).
+	PropDeclaredAs = "declared_as"
 
 	ProvenanceExtracted  = "EXTRACTED"
 	ProvenanceInferred   = "INFERRED"
