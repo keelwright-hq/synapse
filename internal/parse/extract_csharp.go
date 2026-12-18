@@ -118,8 +118,21 @@ func walkCSharp(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 					walkCSharp(b, c, module, id)
 				}
 			}
+			// A parameter, local or lambda parameter shadows a constant of the
+			// same name anywhere in the member, so it is not a constant use.
+			b.dropListValues(id, PropConstRefs, csharpDeclaredNames(b, n))
 			return
 		}
+
+	case "field_declaration":
+		// `const string X = "..."` and `static readonly string X = "..."`.
+		csharpFieldConstants(b, n, current)
+
+	case "identifier":
+		if csharpConstRefIdentifier(n) {
+			recordMemberConstRef(b, ownerOr(current, module), b.text(n))
+		}
+		return
 
 	case "variable_declaration":
 		// Fields (owner: the type) and locals (owner: the method) give their
@@ -156,6 +169,8 @@ func walkCSharp(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 				b.addListProp(ownerOr(current, module), PropTypeRefs, t)
 			}
 		}
+		// `Topics.OrderCreated` may be a constant of type Topics.
+		csharpQualifiedConstRef(b, n, ownerOr(current, module))
 
 	case "invocation_expression":
 		if current != "" {

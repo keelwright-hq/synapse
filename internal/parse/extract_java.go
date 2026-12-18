@@ -71,9 +71,32 @@ func walkJava(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 			}
 			b.putSpan(n, graph.Node{ID: id, Kind: kind, Name: name, Path: b.path})
 			b.edge(module, id, EdgeContains)
-			walkJava(b, field(n, "body"), module, id)
+			// Annotations, parameters and body belong to the method.
+			for i := uint(0); i < n.NamedChildCount(); i++ {
+				if c := n.NamedChild(i); c != nil && !sameNode(c, nameNode) {
+					walkJava(b, c, module, id)
+				}
+			}
+			// A parameter or local shadows a constant of the same name.
+			b.dropListValues(id, PropConstRefs, javaDeclaredNames(b, n))
 			return
 		}
+
+	case "field_declaration", "constant_declaration":
+		// `static final String X = "..."`, or any interface field.
+		if container := containingJavaType(b, n); container != "" {
+			javaFieldConstants(b, n, typeID(b.path, container))
+		}
+
+	case "field_access":
+		// `Topics.ORDER_CREATED` may be a constant of type Topics.
+		javaQualifiedConstRef(b, n, ownerOr(current, module))
+
+	case "identifier":
+		if javaConstRefIdentifier(b, n) {
+			recordMemberConstRef(b, ownerOr(current, module), b.text(n))
+		}
+		return
 
 	case "method_invocation":
 		if current != "" {

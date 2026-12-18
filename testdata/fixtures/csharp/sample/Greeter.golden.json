@@ -20,6 +20,7 @@
       "name": "Greet",
       "path": "csharp/sample/Greeter.cs",
       "props": {
+        "const_refs": "Console",
         "end_line": "8",
         "start_line": "5",
         "type_refs": "Console"

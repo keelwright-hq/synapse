@@ -69,19 +69,28 @@ func walkKotlin(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 			}
 			b.putSpan(n, graph.Node{ID: id, Kind: kind, Name: name, Path: b.path})
 			b.edge(module, id, EdgeContains)
-			body := field(n, "body")
-			if body == nil {
-				for i := uint(0); i < n.NamedChildCount(); i++ {
-					c := n.NamedChild(i)
-					if c != nil && c.Kind() == "function_body" {
-						body = c
-						break
-					}
-				}
+			// Annotations, parameter defaults and body belong to the function.
+			for i := uint(0); i < n.NamedChildCount(); i++ {
+				walkKotlin(b, n.NamedChild(i), module, id)
 			}
-			walkKotlin(b, body, module, id)
+			// A parameter or local shadows a constant of the same name.
+			b.dropListValues(id, PropConstRefs, kotlinDeclaredNames(b, n))
 			return
 		}
+
+	case "property_declaration":
+		// `const val X = "..."`, or `val X = "..."` at file level or in an object.
+		kotlinPropertyConstant(b, n, module)
+
+	case "navigation_expression":
+		// `Topics.ORDER_CREATED` may be a constant of object Topics.
+		kotlinQualifiedConstRef(b, n, ownerOr(current, module))
+
+	case "simple_identifier":
+		if kotlinConstRefIdentifier(n) {
+			recordMemberConstRef(b, ownerOr(current, module), b.text(n))
+		}
+		return
 
 	case "call_expression":
 		if current != "" {

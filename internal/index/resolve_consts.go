@@ -1,0 +1,135 @@
+package index
+
+import (
+	"path/filepath"
+	"strings"
+
+	"github.com/keelwright-hq/synapse/internal/graph"
+	"github.com/keelwright-hq/synapse/internal/parse"
+)
+
+// constScope is what pickConstant needs beyond the candidates: the user
+// file's imports and the Go package names by directory.
+type constScope struct {
+	imports []string
+	goPkgs  goPackageNames
+}
+
+// goPackageNames maps a Go directory (slash-separated, repo-relative) to the
+// package names its files declare.
+type goPackageNames map[string]map[string]bool
+
+func (g goPackageNames) add(dir, name string) {
+	if g[dir] == nil {
+		g[dir] = map[string]bool{}
+	}
+	g[dir][name] = true
+}
+
+// has reports a file in dir declaring package name.
+func (g goPackageNames) has(dir, name string) bool {
+	return name != "" && g[dir][name]
+}
+
+// named reports whether a pkg.Name qualifier can name dir: the directory's
+// own name (what import aliases are rewritten to) or a package declared there.
+func (g goPackageNames) named(dir, qualifier string) bool {
+	return filepath.Base(dir) == qualifier || g.has(dir, qualifier)
+}
+
+// pickMemberConstant resolves a C#, Java or Kotlin constant use.
+//
+// A qualified use (`Topics.OrderCreated`) needs a constant of that name
+// declared by a type named like the qualifier's last part. A bare use
+// (`ORDER_CREATED`) tries, in order: the user's own type (or a partial of
+// it), the same file (Kotlin), then a constant brought in by the file's imports
+// (`import static shop.Topics.*`, `using static Shop.Topics;`, a Kotlin
+// import of the constant or its object) or a Kotlin top-level constant in
+// the same directory. Each step must find exactly one constant.
+func pickMemberConstant(user graph.Node, qualifier string, cands []graph.Node, imports []string) (graph.Node, bool) {
+	if qualifier != "" {
+		q := qualifier
+		if i := strings.LastIndexByte(q, '.'); i >= 0 {
+			q = q[i+1:]
+		}
+		return onlyOne(cands, func(c graph.Node) bool { return c.Props[parse.PropConstContainer] == q })
+	}
+	own := methodReceiver(user)
+	if user.Kind == parse.KindType {
+		own = user.Name
+	}
+	userDir := filepath.ToSlash(filepath.Dir(user.Path))
+	tiers := []func(graph.Node) bool{
+		func(c graph.Node) bool { return own != "" && c.Props[parse.PropConstContainer] == own },
+		// Same file, Kotlin only: a companion object's method sees the outer
+		// class's constants, and a file's top-level constants. In C# and Java
+		// a bare name in another type of the same file is that type's own
+		// member far more often (a property named like a constant).
+		func(c graph.Node) bool { return c.Path == user.Path && isKotlinPath(user.Path) },
+		func(c graph.Node) bool {
+			container := c.Props[parse.PropConstContainer]
+			if container == "" && filepath.ToSlash(filepath.Dir(c.Path)) == userDir && languageFamily(c.Path) == languageFamily(user.Path) {
+				return true
+			}
+			for _, imp := range imports {
+				if importNamesConstant(imp, container, c.Name) {
+					return true
+				}
+			}
+			return false
+		},
+	}
+	for _, in := range tiers {
+		var hit []graph.Node
+		for _, c := range cands {
+			if in(c) {
+				hit = append(hit, c)
+			}
+		}
+		if len(hit) == 1 {
+			return hit[0], true
+		}
+		if len(hit) > 1 {
+			return graph.Node{}, false
+		}
+	}
+	return graph.Node{}, false
+}
+
+// importNamesConstant reports whether an import spec (wildcards already
+// trimmed by the extractors) brings constant name of container into scope:
+// `shop.Topics` or `shop.Topics.ORDER_CREATED`, or `shop.ORDER_CREATED` for
+// a Kotlin top-level constant.
+func importNamesConstant(spec, container, name string) bool {
+	spec = strings.TrimSpace(strings.TrimSuffix(spec, ".*"))
+	if container == "" {
+		return spec == name || strings.HasSuffix(spec, "."+name)
+	}
+	for _, s := range []string{container, container + "." + name} {
+		if spec == s || strings.HasSuffix(spec, "."+s) {
+			return true
+		}
+	}
+	return false
+}
+
+func onlyOne(cands []graph.Node, keep func(graph.Node) bool) (graph.Node, bool) {
+	var hit []graph.Node
+	for _, c := range cands {
+		if keep(c) {
+			hit = append(hit, c)
+		}
+	}
+	if len(hit) != 1 {
+		return graph.Node{}, false
+	}
+	return hit[0], true
+}
+
+func isKotlinPath(p string) bool {
+	switch strings.ToLower(filepath.Ext(p)) {
+	case ".kt", ".kts":
+		return true
+	}
+	return false
+}
