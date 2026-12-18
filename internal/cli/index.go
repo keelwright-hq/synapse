@@ -87,8 +87,9 @@ Workspace mode keeps the --data-dir / CWD default unchanged.
 		}
 		var httpStats bind.HTTPStats
 		if err := bind.Bind(bind.Options{
-			Members:   []bind.Member{{Name: repo, Root: path, Store: store}},
-			HTTPStats: &httpStats,
+			Members:           []bind.Member{{Name: repo, Root: path, Store: store}},
+			HTTPStats:         &httpStats,
+			IncludeTestRoutes: indexIncludeTestRoutes,
 		}); err != nil {
 			return fmt.Errorf("index bind: %w", err)
 		}
@@ -120,7 +121,7 @@ Workspace mode keeps the --data-dir / CWD default unchanged.
 
 func init() {
 	indexCmd.Flags().BoolVar(&indexReport, "report", false, "Write readable artifacts under --report-dir (single-repo only)")
-	indexCmd.Flags().BoolVar(&indexIncludeTestRoutes, "include-test-routes", false, "Workspace: let routes in test, mock and fixture code (MSW handlers, test servers) serve client calls")
+	indexCmd.Flags().BoolVar(&indexIncludeTestRoutes, "include-test-routes", false, "Let routes in test, mock and fixture code (MSW handlers, test servers) serve client calls")
 	indexCmd.Flags().StringVar(&indexReportDir, "report-dir", ".synapse-out", "Readable artifact directory relative to the target repo (or absolute)")
 }
 

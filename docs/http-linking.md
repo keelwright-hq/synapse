@@ -8,7 +8,7 @@ them across repos.
 
 ## What is extracted
 
-At parse time, JS/TS and Python files record routes, router mounts and client
+At parse time, JS/TS, Python and C# files record routes, router mounts and client
 calls as props on their module and function nodes. At index time Synapse
 resolves them into graph facts.
 
@@ -19,6 +19,7 @@ resolves them into graph facts.
 | Express, Hono, Koa | `x.get/post/put/patch/delete/all(path, …handlers)`, `router.route(path).get(h)`, `app.use(prefix, router)`, `app.route(prefix, sub)`; routers from `express()`, `express.Router()`, `new Hono()` |
 | FastAPI, Flask | `@router.get(path)`, `@app.route(path, methods=[…])`, `APIRouter(prefix=…)`, `include_router(r, prefix=…)`, `Blueprint(url_prefix=…)`, `register_blueprint` |
 | Next.js | `app/**/route.ts` exporting `GET`/`POST`/…, and `pages/api/**` |
+| ASP.NET Core (C#) | Controller attribute routes: `[Route]` on the class and action, `[HttpGet]`/`[HttpPost]`/`[HttpPut]`/`[HttpDelete]`/`[HttpPatch]` with or without a template, `[controller]`/`[action]`/`[area]` tokens, action templates starting with `/` or `~/`, `[NonAction]` skipped. Minimal APIs: `MapGet`/`MapPost`/`MapPut`/`MapDelete`/`MapPatch`/`MapMethods`, under `MapGroup` prefixes built in the same file (a group variable or a chain) |
 
 - Mount prefixes are composed across files: a mount names an imported router
   (`require('./routes/users')`, `from app.routes import users_router`), which
@@ -29,6 +30,22 @@ resolves them into graph facts.
   expanded at its call sites.
 - The handler is the named function passed to the route, or the route file's
   module for an inline callback. It `implements` the route.
+
+**Test and mock routes** are kept as nodes but marked `test=1`, with
+`test_reason=path` or `test_reason=msw`, and the binder does not use them to
+serve calls:
+
+- Routes in test, mock or fixture code: a directory named `test`, `tests`,
+  `__tests__`, `spec`, `specs`, `mock`, `mocks`, `__mocks__`, `fixture(s)`,
+  `__fixtures__`, `testdata`, `e2e` or `cypress`; a .NET test project
+  (`Orders.Api.Tests/`, `*.IntegrationTests/`); or a test-named file
+  (`*.test.ts`, `*.spec.js`, `*.mock.ts`, `*_test.go`, `test_*.py`,
+  `*Tests.cs`, `*Test.java`).
+- Mock Service Worker handlers: `http.get(...)` (or `rest.get(...)` in msw v1)
+  on an object imported from `msw`, in any file.
+
+`synapse index --include-test-routes` lets them serve calls again. A real
+service that lives under a test-named path is skipped without that flag.
 
 **Client calls** are recorded on the function (or module) that makes them:
 
@@ -139,6 +156,16 @@ These are not linked:
 - Pub/Sub push subscriptions and scheduler jobs that call routes.
 - gRPC and GraphQL clients without spec files ([openapi.md](openapi.md),
   [graphql.md](graphql.md), [protobuf.md](protobuf.md) cover specs).
+
+ASP.NET Core routes have their own limits:
+
+- Conventional routes (`MapControllerRoute("{controller}/{action}")`) are not
+  read, nor templates built from constants or interpolated strings.
+- C# client calls (`HttpClient.GetAsync`, Refit) are not recorded, so a C#
+  service is linked as a provider only.
+- Route matching is case-sensitive, while ASP.NET is not. `[controller]`,
+  `[action]` and `[area]` values are lower-cased (`OrdersController` gives
+  `orders`); other route text keeps its case.
 
 Two other limits apply:
 

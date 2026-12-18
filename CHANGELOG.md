@@ -50,7 +50,8 @@
   `test=1` and left out of HTTP binding. Before, `fetch('/api/orders')` in a web
   app bound to its own MSW handler, and a mobile client's call could bind to
   another client's mock instead of the real service. The route nodes are kept
-  and stay queryable; `index --include-test-routes` restores the old binding.
+  and stay queryable; `index --include-test-routes` restores the old binding
+  (single-repo and workspace).
   The `http bind` log line reports `test_routes_skipped`. A real service that
   lives under a test-named path is now ignored unless that flag is set.
 
