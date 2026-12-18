@@ -38,6 +38,30 @@
   through. Collection and promise methods (`rows.map(fn)`,
   `fetch(url).then(fn)`) produce values and are not indexed as functions, and
   neither is anything inside a function.
+- **C# type references and inheritance** (C#). The C# extractor now records the
+  types a declaration uses, so `references` and `inherits` edges exist for C#
+  and `affected`, `dependencies` and `path` follow them. Covered: parameter,
+  return, field, property and local types; generic arguments
+  (`services.AddScoped<IOrderService, OrderService>()`, `new Mock<IOrderService>()`);
+  `new T()`, `typeof(T)`, casts, `is`/`as`, `catch (T e)`; a PascalCase
+  receiver (`Order.Create()`), which is a guess since properties are
+  PascalCase too (same-file properties and fields are skipped; an inherited
+  property named like a repo type gives a false edge); and the base list of classes, interfaces, structs and
+  records. Example: `synapse query affected IOrderService` on a service with
+  an implementation, a controller that takes it by constructor, a DI
+  registration and a Moq test now lists all 4 files (it listed 0). Not yet:
+  attributes (`[Authorize]`), generic constraints (`where T : IFoo`),
+  `nameof(T)`, and two types with the same simple name in different
+  namespaces (no edge is made, as in the other languages).
+
+### Fixed
+
+- **A class name no longer resolves as ambiguous because of its constructor**
+  (C#, Java). `synapse query affected OrdersController` failed with
+  "ambiguous symbol (3 matches)" because the constructor is a method with the
+  same name in the same file. The type declaration now wins over its own
+  constructors. A same-named method on another type still makes the name
+  ambiguous.
 
 ## v0.5.2
 

@@ -665,7 +665,7 @@ func implicitSelfReceiver(caller graph.Node) string {
 }
 
 // languageFamily groups files whose type names resolve against each other:
-// Swift; JavaScript and TypeScript; Python. Other languages have no type edges.
+// Swift; JavaScript and TypeScript; Python; C#. Other languages have no type edges.
 func languageFamily(p string) string {
 	switch strings.ToLower(filepath.Ext(p)) {
 	case ".swift":
@@ -674,6 +674,8 @@ func languageFamily(p string) string {
 		return "js"
 	case ".py":
 		return "py"
+	case ".cs":
+		return "cs"
 	}
 	return ""
 }

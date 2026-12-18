@@ -15,6 +15,9 @@ type builder struct {
 	edges []graph.Edge
 	// lists dedups values added with addListProp, per node and prop key.
 	lists map[graph.NodeID]map[string]map[string]struct{}
+	// csMembers holds the property and field names a C# file declares, so
+	// `Configuration.GetSection()` on a declared property is not a type use.
+	csMembers map[string]bool
 }
 
 func newBuilder(path string, src []byte) *builder {
