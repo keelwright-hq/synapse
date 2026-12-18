@@ -14,7 +14,8 @@ import (
 // resolve_http.go). Each value is one record: fields joined by '|', with ','
 // and '|' escaped so records survive the comma-separated list encoding.
 const (
-	// PropHTTPRoutes (module): METHOD|path|router|handler|line.
+	// PropHTTPRoutes (module): METHOD|path|router|handler|line|tag. tag
+	// "msw" marks a mock handler (Mock Service Worker), not a served route.
 	PropHTTPRoutes = "http_routes"
 	// PropHTTPRouters (module): var|prefix|exported|kind. A router or app
 	// created in this file, with its own prefix (APIRouter(prefix=...)); kind
@@ -365,7 +366,19 @@ func (r *httpRecorder) recordOwner(scopeFn *tree_sitter.Node, line int) graph.No
 func lineOf(n *tree_sitter.Node) int { return int(n.StartPosition().Row) + 1 }
 
 func (r *httpRecorder) route(method, path, router, handler string, line int) {
-	r.b.addListProp(r.module, PropHTTPRoutes, EncodeRecord(method, path, router, handler, strconv.Itoa(line)))
+	r.taggedRoute(method, path, router, handler, line, "")
+}
+
+// RouteTagMSW marks a route record registered on Mock Service Worker's
+// http or rest object: a mock of another service's route.
+const RouteTagMSW = "msw"
+
+func (r *httpRecorder) taggedRoute(method, path, router, handler string, line int, tag string) {
+	fields := []string{method, path, router, handler, strconv.Itoa(line)}
+	if tag != "" {
+		fields = append(fields, tag)
+	}
+	r.b.addListProp(r.module, PropHTTPRoutes, EncodeRecord(fields...))
 }
 
 func (r *httpRecorder) router(name, prefix string, exported bool, kind string) {

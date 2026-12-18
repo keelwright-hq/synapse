@@ -20,8 +20,13 @@ const (
 	PropOpHandler   = "handler" // node ID of the function serving the route
 	PropOpRoute     = "route"   // METHOD and path as declared in the route's file
 	PropOpUnmounted = "unmounted"
-	maxMountDepth   = 4
-	maxWrapperDepth = 5
+	// PropOpTest marks a route in test, mock or fixture code ("1"), and
+	// PropOpTestReason says why: "path" (parse.IsTestPath) or "msw".
+	// The workspace binder does not use these routes as providers by default.
+	PropOpTest       = "test"
+	PropOpTestReason = "test_reason"
+	maxMountDepth    = 4
+	maxWrapperDepth  = 5
 )
 
 // resolveHTTP turns the parser's HTTP records into graph facts: one operation
@@ -85,13 +90,27 @@ func (idx *Indexer) resolveHTTP(repo string, log *slog.Logger) error {
 }
 
 type routeDef struct {
-	module  string
-	method  string
-	path    string
+	module    string
+	method    string
+	path      string
 	local     string // the path as declared, before mount prefixes
 	handler   string
 	line      int
 	unmounted bool
+	// testReason is non-empty for a route in test or mock code ("path", "msw").
+	testReason string
+}
+
+// routeTestReason says why a route in module p is test or mock code: a
+// mock-library tag on its record, else a test, mock or fixture path.
+func routeTestReason(p, tag string) string {
+	if tag == parse.RouteTagMSW {
+		return "msw"
+	}
+	if parse.IsTestPath(p) {
+		return "path"
+	}
+	return ""
 }
 
 type mountRef struct {
@@ -214,8 +233,13 @@ func composeRoutes(modules map[string]graph.Node, files map[string]bool) []route
 			// A router nothing mounts (or whose mount was not resolved) has an
 			// unknown prefix: its routes are kept but never matched.
 			unmounted := len(into[k]) == 0 && (kinds[k] == "router" || kinds[k] == "" && strings.Contains(strings.ToLower(rec[2]), "router"))
+			tag := ""
+			if len(rec) > 5 {
+				tag = rec[5]
+			}
+			testReason := routeTestReason(p, tag)
 			for _, pre := range prefixes(k, 0, map[routerKey]bool{}) {
-				add(routeDef{module: p, method: rec[0], path: parse.NormalizeHTTPPath(pre + "/" + rec[1]), local: parse.NormalizeHTTPPath(rec[1]), handler: rec[3], line: line, unmounted: unmounted})
+				add(routeDef{module: p, method: rec[0], path: parse.NormalizeHTTPPath(pre + "/" + rec[1]), local: parse.NormalizeHTTPPath(rec[1]), handler: rec[3], line: line, unmounted: unmounted, testReason: testReason})
 			}
 		}
 		if methods := modules[p].Props[parse.PropNextRoute]; methods != "" {
@@ -227,7 +251,7 @@ func composeRoutes(modules map[string]graph.Node, files map[string]bool) []route
 						}
 						m = parse.AnyMethod
 					}
-					add(routeDef{module: p, method: m, path: rp, local: rp, handler: m})
+					add(routeDef{module: p, method: m, path: rp, local: rp, handler: m, testReason: routeTestReason(p, "")})
 				}
 			}
 		}
@@ -280,6 +304,10 @@ func (idx *Indexer) putRoute(repo string, r routeDef, modules map[string]graph.N
 	}
 	if r.unmounted {
 		props[PropOpUnmounted] = "1"
+	}
+	if r.testReason != "" {
+		props[PropOpTest] = "1"
+		props[PropOpTestReason] = r.testReason
 	}
 	if r.line > 0 {
 		props["start_line"] = strconv.Itoa(r.line)

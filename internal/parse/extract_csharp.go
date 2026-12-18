@@ -19,6 +19,7 @@ func extractCSharp(path string, src []byte, root *tree_sitter.Node) Result {
 	b.edge(fid, mid, EdgeContains)
 
 	walkCSharp(b, root, mid, "")
+	extractHTTPCSharp(b, root, mid)
 	return b.result("csharp")
 }
 

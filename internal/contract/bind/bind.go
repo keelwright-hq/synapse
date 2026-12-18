@@ -33,6 +33,10 @@ type Options struct {
 	Overlay graph.Store
 	// HTTPStats, when set, receives the HTTP route/client binding counts.
 	HTTPStats *HTTPStats
+	// IncludeTestRoutes lets code routes in test, mock or fixture code
+	// (props test=1: MSW handlers, test servers) serve client calls. Off by
+	// default: a mock is not the service it mocks.
+	IncludeTestRoutes bool
 }
 
 // edgeWriter writes a contract edge: into the member store when both ends are

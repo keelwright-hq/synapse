@@ -40,6 +40,8 @@ func ServiceNodeID(member string) graph.NodeID {
 // HTTPStats counts the HTTP binding outcome.
 type HTTPStats struct {
 	Routes, Clients, Declared, Inferred, SameOrigin, Ambiguous, Unmatched, ServiceEdges int
+	// TestRoutes are routes in test or mock code left out as providers.
+	TestRoutes int
 	// EnvClashes are base_env names declared by more than one member; calls
 	// reading them are not treated as declared.
 	EnvClashes []string
@@ -103,6 +105,10 @@ func bindHTTP(opts Options, routes map[string][]graph.Node, write edgeWriter) (H
 		for _, op := range routes[m.Name] {
 			if op.Props["unmounted"] == "1" {
 				continue // prefix unknown: its path would match by accident
+			}
+			if op.Props["test"] == "1" && !opts.IncludeTestRoutes {
+				st.TestRoutes++
+				continue // a mock or test server is not the service it mocks
 			}
 			hm.routes = append(hm.routes, httpRoute{
 				node: op, repo: m.Name, store: m.Store,

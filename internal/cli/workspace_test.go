@@ -39,6 +39,7 @@ func resetPersistentFlags(t *testing.T, cmd *cobra.Command) {
 	if indexCmd, _, err := cmd.Find([]string{"index"}); err == nil {
 		_ = indexCmd.Flags().Set("report", "false")
 		_ = indexCmd.Flags().Set("report-dir", ".synapse-out")
+		_ = indexCmd.Flags().Set("include-test-routes", "false")
 	}
 	// Local graph flags persist across Execute; clear between invocations.
 	if f := cmd.Flags().Lookup("output"); f != nil {

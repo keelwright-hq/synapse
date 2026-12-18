@@ -18,8 +18,9 @@ import (
 )
 
 var (
-	indexReport    bool
-	indexReportDir string
+	indexReport            bool
+	indexReportDir         string
+	indexIncludeTestRoutes bool
 )
 
 var indexCmd = &cobra.Command{
@@ -119,6 +120,7 @@ Workspace mode keeps the --data-dir / CWD default unchanged.
 
 func init() {
 	indexCmd.Flags().BoolVar(&indexReport, "report", false, "Write readable artifacts under --report-dir (single-repo only)")
+	indexCmd.Flags().BoolVar(&indexIncludeTestRoutes, "include-test-routes", false, "Workspace: let routes in test, mock and fixture code (MSW handlers, test servers) serve client calls")
 	indexCmd.Flags().StringVar(&indexReportDir, "report-dir", ".synapse-out", "Readable artifact directory relative to the target repo (or absolute)")
 }
 
@@ -234,7 +236,7 @@ func runWorkspaceIndex(cmd *cobra.Command) error {
 	defer overlay.Close()
 
 	var httpStats bind.HTTPStats
-	if err := bind.Bind(bind.Options{Members: members, Overlay: overlay, HTTPStats: &httpStats}); err != nil {
+	if err := bind.Bind(bind.Options{Members: members, Overlay: overlay, HTTPStats: &httpStats, IncludeTestRoutes: indexIncludeTestRoutes}); err != nil {
 		return fmt.Errorf("index workspace bind: %w", err)
 	}
 	logHTTPStats(logger, httpStats)
@@ -267,7 +269,7 @@ func logHTTPStats(logger *slog.Logger, st bind.HTTPStats) {
 		"routes", st.Routes, "client_calls", st.Clients,
 		"declared", st.Declared, "inferred", st.Inferred, "same_origin", st.SameOrigin,
 		"ambiguous", st.Ambiguous, "unmatched", st.Unmatched,
-		"service_edges", st.ServiceEdges)
+		"service_edges", st.ServiceEdges, "test_routes_skipped", st.TestRoutes)
 	if len(st.EnvClashes) > 0 {
 		logger.Warn("http bind: base_env declared by more than one member; calls reading it are matched by path only",
 			"count", len(st.EnvClashes), "names", strings.Join(st.EnvClashes, ","))

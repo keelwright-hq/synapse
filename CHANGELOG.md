@@ -4,6 +4,20 @@
 
 ### Added
 
+- **ASP.NET Core routes are extracted** (C#). Attribute routes on controllers
+  (`[Route]` on the class and action, `[HttpGet]`/`[HttpPost]`/... with or
+  without a template, `[controller]`, `[action]` and `[area]` tokens, and
+  `~/` or `/` action templates that replace the controller prefix) and
+  minimal APIs (`MapGet`/`MapPost`/`MapPut`/`MapDelete`/`MapPatch`/`MapMethods`,
+  under `MapGroup` prefixes built in the same file) become route nodes, so a
+  workspace links TS or Python clients to a C# service. Example:
+  `[Route("api/[controller]")] class OrdersController` with `[HttpGet("summary")]`
+  now serves `GET /api/orders/summary`. Not yet: conventional routes
+  (`MapControllerRoute("{controller}/{action}")`), templates built from
+  constants or interpolated strings, and C# HTTP clients (`HttpClient.GetAsync`).
+  Token values are lower-cased; other route text keeps its case and matching
+  is case-sensitive.
+
 - **Inngest events link senders to the functions they trigger** (JavaScript,
   TypeScript). A new `triggers` edge goes from code that sends an event
   (`inngest.send(...)`, `step.sendEvent(...)`, or an outbox insert such as
@@ -24,6 +38,21 @@
   through. Collection and promise methods (`rows.map(fn)`,
   `fetch(url).then(fn)`) produce values and are not indexed as functions, and
   neither is anything inside a function.
+
+
+### Changed
+
+- **Mocks and test servers no longer serve client calls** in a workspace
+  (all languages). Routes in test, mock or fixture code (directories such as
+  `test/`, `__mocks__/`, `mocks/`, `fixtures/`, .NET `*.Tests/` projects, and
+  files such as `*.test.ts`, `*_test.go`, `*Tests.cs`) and Mock Service Worker
+  handlers (`http.get(...)` or `rest.get(...)` imported from `msw`) are marked
+  `test=1` and left out of HTTP binding. Before, `fetch('/api/orders')` in a web
+  app bound to its own MSW handler, and a mobile client's call could bind to
+  another client's mock instead of the real service. The route nodes are kept
+  and stay queryable; `index --include-test-routes` restores the old binding.
+  The `http bind` log line reports `test_routes_skipped`. A real service that
+  lives under a test-named path is now ignored unless that flag is set.
 
 ## v0.5.2
 
