@@ -32,19 +32,19 @@
       {
        "command": "{syn} query affected IOrderService",
        "exit": 0,
-       "output_bytes": 394,
+       "output_bytes": 378,
        "output_lines": 6
       }
      ],
      "tool_calls": 1,
-     "chars_read": 429,
-     "est_tokens": 108,
+     "chars_read": 413,
+     "est_tokens": 104,
      "found": 4,
      "expected": 4,
      "missing": [],
      "complete": true,
      "fallback_to_grep": false,
-     "est_tokens_to_answer": 108,
+     "est_tokens_to_answer": 104,
      "tool_calls_to_answer": 1
     }
    }
@@ -78,19 +78,19 @@
       {
        "command": "{syn} query affected IOrderRepository",
        "exit": 0,
-       "output_bytes": 374,
+       "output_bytes": 362,
        "output_lines": 6
       }
      ],
      "tool_calls": 1,
-     "chars_read": 412,
-     "est_tokens": 103,
+     "chars_read": 400,
+     "est_tokens": 100,
      "found": 4,
      "expected": 4,
      "missing": [],
      "complete": true,
      "fallback_to_grep": false,
-     "est_tokens_to_answer": 103,
+     "est_tokens_to_answer": 100,
      "tool_calls_to_answer": 1
     }
    }
@@ -124,19 +124,19 @@
       {
        "command": "{syn} query affected Order",
        "exit": 0,
-       "output_bytes": 657,
+       "output_bytes": 530,
        "output_lines": 7
       }
      ],
      "tool_calls": 1,
-     "chars_read": 684,
-     "est_tokens": 171,
+     "chars_read": 557,
+     "est_tokens": 140,
      "found": 5,
      "expected": 5,
      "missing": [],
      "complete": true,
      "fallback_to_grep": false,
-     "est_tokens_to_answer": 171,
+     "est_tokens_to_answer": 140,
      "tool_calls_to_answer": 1
     }
    }
@@ -170,19 +170,19 @@
       {
        "command": "{syn} query affected DiscountPolicy",
        "exit": 0,
-       "output_bytes": 347,
+       "output_bytes": 335,
        "output_lines": 6
       }
      ],
      "tool_calls": 1,
-     "chars_read": 383,
-     "est_tokens": 96,
+     "chars_read": 371,
+     "est_tokens": 93,
      "found": 2,
      "expected": 2,
      "missing": [],
      "complete": true,
      "fallback_to_grep": false,
-     "est_tokens_to_answer": 96,
+     "est_tokens_to_answer": 93,
      "tool_calls_to_answer": 1
     }
    }
@@ -268,7 +268,7 @@
       {
        "command": "{syn} query affected PlaceOrder",
        "exit": 0,
-       "output_bytes": 417,
+       "output_bytes": 340,
        "output_lines": 3
       },
       {
@@ -285,14 +285,14 @@
       }
      ],
      "tool_calls": 3,
-     "chars_read": 1184,
-     "est_tokens": 296,
+     "chars_read": 1107,
+     "est_tokens": 277,
      "found": 2,
      "expected": 2,
      "missing": [],
      "complete": true,
      "fallback_to_grep": false,
-     "est_tokens_to_answer": 296,
+     "est_tokens_to_answer": 277,
      "tool_calls_to_answer": 3
     }
    }
@@ -332,19 +332,19 @@
       {
        "command": "{syn} query dependencies OrdersController.cs",
        "exit": 0,
-       "output_bytes": 542,
+       "output_bytes": 492,
        "output_lines": 7
       }
      ],
      "tool_calls": 1,
-     "chars_read": 587,
-     "est_tokens": 147,
+     "chars_read": 537,
+     "est_tokens": 135,
      "found": 4,
      "expected": 4,
      "missing": [],
      "complete": true,
      "fallback_to_grep": false,
-     "est_tokens_to_answer": 147,
+     "est_tokens_to_answer": 135,
      "tool_calls_to_answer": 1
     }
    }
@@ -384,7 +384,7 @@
       {
        "command": "{syn} query services --calls-from web --sites 5",
        "exit": 0,
-       "output_bytes": 383,
+       "output_bytes": 325,
        "output_lines": 5
       },
       {
@@ -395,14 +395,14 @@
       }
      ],
      "tool_calls": 2,
-     "chars_read": 727,
-     "est_tokens": 182,
+     "chars_read": 669,
+     "est_tokens": 168,
      "found": 1,
      "expected": 1,
      "missing": [],
      "complete": true,
      "fallback_to_grep": false,
-     "est_tokens_to_answer": 182,
+     "est_tokens_to_answer": 168,
      "tool_calls_to_answer": 2
     }
    }
@@ -442,7 +442,7 @@
       {
        "command": "{syn} query services --calls-from mobile --sites 5",
        "exit": 0,
-       "output_bytes": 307,
+       "output_bytes": 249,
        "output_lines": 4
       },
       {
@@ -453,14 +453,14 @@
       }
      ],
      "tool_calls": 2,
-     "chars_read": 633,
-     "est_tokens": 159,
+     "chars_read": 575,
+     "est_tokens": 144,
      "found": 1,
      "expected": 1,
      "missing": [],
      "complete": true,
      "fallback_to_grep": false,
-     "est_tokens_to_answer": 159,
+     "est_tokens_to_answer": 144,
      "tool_calls_to_answer": 2
     }
    }
@@ -494,25 +494,25 @@
       {
        "command": "{syn} query services --consumers-of orders-api --sites 10",
        "exit": 0,
-       "output_bytes": 639,
+       "output_bytes": 549,
        "output_lines": 8
       },
       {
        "command": "{syn} query neighborhood 'GET /api/orders/summary'",
        "exit": 0,
-       "output_bytes": 1474,
-       "output_lines": 22
+       "output_bytes": 915,
+       "output_lines": 12
       }
      ],
      "tool_calls": 2,
-     "chars_read": 2208,
-     "est_tokens": 552,
+     "chars_read": 1571,
+     "est_tokens": 393,
      "found": 2,
      "expected": 2,
      "missing": [],
      "complete": true,
      "fallback_to_grep": false,
-     "est_tokens_to_answer": 552,
+     "est_tokens_to_answer": 393,
      "tool_calls_to_answer": 2
     }
    }
@@ -546,25 +546,25 @@
       {
        "command": "{syn} query neighborhood '/api/orders'",
        "exit": 0,
-       "output_bytes": 1034,
-       "output_lines": 14
+       "output_bytes": 692,
+       "output_lines": 8
       },
       {
        "command": "{syn} query neighborhood 'POST /api/orders'",
        "exit": 0,
-       "output_bytes": 1034,
-       "output_lines": 14
+       "output_bytes": 692,
+       "output_lines": 8
       }
      ],
      "tool_calls": 2,
-     "chars_read": 2131,
-     "est_tokens": 533,
+     "chars_read": 1463,
+     "est_tokens": 366,
      "found": 1,
      "expected": 1,
      "missing": [],
      "complete": true,
      "fallback_to_grep": false,
-     "est_tokens_to_answer": 533,
+     "est_tokens_to_answer": 366,
      "tool_calls_to_answer": 2
     }
    }
@@ -580,8 +580,8 @@
    "items_expected": 28
   },
   "synapse": {
-   "est_tokens": 2483,
-   "est_tokens_to_answer": 2483,
+   "est_tokens": 2056,
+   "est_tokens_to_answer": 2056,
    "tool_calls_to_answer": 18,
    "tasks_complete": 11,
    "items_found": 28,
