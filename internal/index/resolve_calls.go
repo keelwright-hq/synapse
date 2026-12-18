@@ -78,6 +78,10 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 	typesByFamily := map[string]map[string][]graph.Node{}
 	constsByFamily := map[string]map[string][]graph.Node{}
 	importsByFile := make(map[string][]string)
+	// goPkgs holds the package names declared in each Go directory, so
+	// pkg.Name resolves when the package is not named after its directory
+	// (go-client/ declaring package client, x/v2 declaring package x).
+	goPkgs := goPackageNames{}
 	var callers, typeUsers []graph.Node
 	existingSymbols := make(map[graph.NodeID]bool)
 
@@ -119,6 +123,10 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 					constsByFamily[fam] = map[string][]graph.Node{}
 				}
 				constsByFamily[fam][n.Name] = append(constsByFamily[fam][n.Name], n)
+			}
+		case parse.KindPackage:
+			if strings.EqualFold(filepath.Ext(n.Path), ".go") && n.Name != "" {
+				goPkgs.add(filepath.ToSlash(filepath.Dir(n.Path)), n.Name)
 			}
 		case parse.KindImport:
 			if n.Path != "" && n.Name != "" {
@@ -203,7 +211,7 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 					}
 				}
 			}
-			targetID, prov, ok := pickCalleeTarget(caller, calleeName, implsByName[memberName], fileImports)
+			targetID, prov, ok := pickCalleeTarget(caller, calleeName, implsByName[memberName], fileImports, goPkgs)
 			if !ok && isSwiftPath(caller.Path) {
 				targetID, prov, ok = pickSwiftModuleTarget(caller, calleeName, implsByName[memberName], swiftTypesByName)
 			}
@@ -267,7 +275,7 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 	sort.Slice(typeUsers, func(i, j int) bool { return typeUsers[i].ID < typeUsers[j].ID })
 	for _, user := range typeUsers {
 		fam := languageFamily(user.Path)
-		if err := idx.resolveTypeEdges(user, typesByFamily[fam], constsByFamily[fam]); err != nil {
+		if err := idx.resolveTypeEdges(user, typesByFamily[fam], constsByFamily[fam], constScope{imports: importsByFile[user.Path], goPkgs: goPkgs}); err != nil {
 			return err
 		}
 	}
@@ -307,9 +315,10 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 // produce no edge and no placeholder node).
 //
 // const_refs also become references edges, to the one constant of that name:
-// in the same directory for a bare Go name, in a directory named after the
-// qualifier for pkg.Name, and anywhere in the language family otherwise.
-func (idx *Indexer) resolveTypeEdges(user graph.Node, typesByName, constsByName map[string][]graph.Node) error {
+// in the same directory for a bare Go name, in the directory of package
+// pkg for pkg.Name, through pickMemberConstant for C#, Java and Kotlin, and
+// anywhere in the language family otherwise.
+func (idx *Indexer) resolveTypeEdges(user graph.Node, typesByName, constsByName map[string][]graph.Node, scope constScope) error {
 	for _, spec := range []struct {
 		prop string
 		typ  graph.EdgeType
@@ -339,8 +348,13 @@ func (idx *Indexer) resolveTypeEdges(user graph.Node, typesByName, constsByName 
 		}
 		if spec.typ == parse.EdgeReferences {
 			for _, ref := range strings.Split(user.Props[parse.PropConstRefs], ",") {
-				c, ok := pickConstant(user, strings.TrimSpace(ref), constsByName)
+				c, ok := pickConstant(user, strings.TrimSpace(ref), constsByName, scope)
 				if !ok || ((user.Kind == parse.KindModule || user.Kind == parse.KindPackage) && c.Path == user.Path) {
+					continue
+				}
+				// A type using its own constant (a field initializer) says
+				// nothing about impact either.
+				if user.Kind == parse.KindType && c.Path == user.Path && c.Props[parse.PropConstContainer] == user.Name {
 					continue
 				}
 				prov := parse.ProvenanceInferred
@@ -381,7 +395,7 @@ func (idx *Indexer) resolveTypeEdges(user graph.Node, typesByName, constsByName 
 }
 
 // pickConstant resolves one const_refs entry to a constant node.
-func pickConstant(user graph.Node, ref string, constsByName map[string][]graph.Node) (graph.Node, bool) {
+func pickConstant(user graph.Node, ref string, constsByName map[string][]graph.Node, scope constScope) (graph.Node, bool) {
 	if ref == "" || len(constsByName) == 0 {
 		return graph.Node{}, false
 	}
@@ -393,12 +407,16 @@ func pickConstant(user graph.Node, ref string, constsByName map[string][]graph.N
 	if len(cands) == 0 {
 		return graph.Node{}, false
 	}
+	switch languageFamily(user.Path) {
+	case "cs", "jvm":
+		return pickMemberConstant(user, qualifier, cands, scope.imports)
+	}
 	if strings.EqualFold(filepath.Ext(user.Path), ".go") {
 		userDir := filepath.ToSlash(filepath.Dir(user.Path))
 		var hit []graph.Node
 		for _, c := range cands {
 			dir := filepath.ToSlash(filepath.Dir(c.Path))
-			if qualifier == "" && dir == userDir || qualifier != "" && filepath.Base(dir) == qualifier && dir != userDir {
+			if qualifier == "" && dir == userDir || qualifier != "" && scope.goPkgs.named(dir, qualifier) && dir != userDir {
 				hit = append(hit, c)
 			}
 		}
@@ -420,7 +438,7 @@ func splitCalleeQualifier(calleeName string) (qualifier, member string) {
 	return "", calleeName
 }
 
-func pickCalleeTarget(caller graph.Node, calleeName string, candidates []graph.Node, fileImports []string) (graph.NodeID, string, bool) {
+func pickCalleeTarget(caller graph.Node, calleeName string, candidates []graph.Node, fileImports []string, goPkgs goPackageNames) (graph.NodeID, string, bool) {
 	if len(candidates) == 0 {
 		return "", "", false
 	}
@@ -485,7 +503,7 @@ func pickCalleeTarget(caller graph.Node, calleeName string, candidates []graph.N
 	if len(fileImports) > 0 {
 		var imported []graph.Node
 		for _, c := range candidates {
-			if matchesImport(caller.Path, c.Path, qualifier, fileImports) {
+			if matchesImport(caller.Path, c.Path, qualifier, fileImports, goPkgs) {
 				imported = append(imported, c)
 			}
 		}
@@ -960,6 +978,10 @@ func languageFamily(p string) string {
 		return "cs"
 	case ".go":
 		return "go"
+	case ".java", ".kt", ".kts":
+		// Java and Kotlin share one family: Kotlin code reads Java constants
+		// and the other way round.
+		return "jvm"
 	}
 	return ""
 }
@@ -992,7 +1014,7 @@ func disambiguateCandidates(caller graph.Node, candidates []graph.Node) (graph.N
 	return "", false
 }
 
-func matchesImport(callerPath, defPath, qualifier string, fileImports []string) bool {
+func matchesImport(callerPath, defPath, qualifier string, fileImports []string, goPkgs goPackageNames) bool {
 	callerDir := filepath.ToSlash(filepath.Dir(callerPath))
 	defDir := filepath.ToSlash(filepath.Dir(defPath))
 	defNoExt := strings.TrimSuffix(filepath.ToSlash(defPath), filepath.Ext(defPath))
@@ -1015,6 +1037,11 @@ func matchesImport(callerPath, defPath, qualifier string, fileImports []string) 
 		slashImp := strings.ReplaceAll(imp, ".", "/")
 		if defDir != "." && (imp == defDir || strings.HasSuffix(imp, "/"+defDir) || slashImp == defDir || strings.HasSuffix(slashImp, "/"+defDir)) {
 			if slashQual == "" || defDir == slashQual || strings.HasSuffix(defDir, "/"+slashQual) {
+				return true
+			}
+			// Go: the qualifier is the package name, which need not be the
+			// directory's name.
+			if goPkgs.has(defDir, qualifier) {
 				return true
 			}
 		}
