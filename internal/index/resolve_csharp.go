@@ -234,20 +234,13 @@ func overloadFits(m graph.Node, argTypes []string, hier *typeHierarchy) (int, bo
 		var p string
 		switch {
 		case variadic && i >= len(params)-1:
-			// The params array: an element or the array itself.
+			// The params array, expanded: each argument is an element. An
+			// array passed whole has its element type as its recorded type
+			// (var_types drop `[]`), so it is matched the same way.
 			if len(params) == 0 {
 				return 0, false
 			}
 			p = strings.TrimSuffix(params[len(params)-1], "[]")
-			if len(argTypes) == len(params) && strings.HasSuffix(params[len(params)-1], "[]") && at != "?" && !isCSPredefined(at) && at != "null" {
-				// A single argument may be the array itself.
-				if e, ok := argFits(at, params[len(params)-1], hier); ok {
-					if e {
-						exact++
-					}
-					continue
-				}
-			}
 		case i < len(params):
 			p = params[i]
 		default:
@@ -453,16 +446,21 @@ func dispatchTargets(caller, target graph.Node, recv string, candidates []graph.
 		blocked        // hidden on this path
 	)
 	var out []graph.NodeID
-	seen := map[string]bool{recv: true}
+	added := map[graph.NodeID]bool{}
+	// best holds the least blocked state each type was reached in. A type
+	// reached again in a less blocked state (an interface diamond where one
+	// path hides the member and another does not) is walked again, so the
+	// result does not depend on which path is visited first.
+	best := map[string]int{recv: -1}
 	var walk func(t string, st int)
 	walk = func(t string, st int) {
 		subs := append([]string(nil), hier.subs[t]...)
 		sort.Strings(subs)
 		for _, c := range subs {
-			if seen[c] {
+			if b, ok := best[c]; ok && b <= st {
 				continue
 			}
-			seen[c] = true
+			best[c] = st
 			cst := st
 			if recvIface && containsString(hier.supers[c], recv) {
 				cst = open
@@ -489,7 +487,10 @@ func dispatchTargets(caller, target graph.Node, recv string, candidates []graph.
 				}
 				if add {
 					for _, m := range ms {
-						out = append(out, m.ID)
+						if !added[m.ID] {
+							added[m.ID] = true
+							out = append(out, m.ID)
+						}
 					}
 					if sealed {
 						cst = blocked

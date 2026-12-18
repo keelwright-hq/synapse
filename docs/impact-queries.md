@@ -179,7 +179,9 @@ seed=func:shop/pricing.py#round_money files=4 symbols=4
 - `--json` gives the same data with node IDs and depths.
 - `calls_impl`: a C# call through an interface or base type reaches this
   override or implementation. Not linked when the type has more than 16
-  implementations, or from production code to test doubles.
+  implementations, or from production code to test doubles. Not linked to a
+  member declared with `new`, to members below it, or below a method that is
+  not `virtual`, `abstract` or `override`.
 
 `path` prints one step per line with the edge type. Hops count every edge on
 the chain, including `contains` steps from a type into a method or from a

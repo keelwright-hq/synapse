@@ -42,6 +42,8 @@ public class HiddenJob : Job { public new void Exec() {} }
 public class ReJob : Job, IJob { public new void Exec() {} }
 public class VJob : IJob { public virtual void Exec() {} }
 public class SubVJob : VJob { public override void Exec() {} }
+public interface ZJob : IJob {}
+public class DiamondJob : Job, ZJob { public new void Exec() {} }
 
 public class HidingUser {
     public void ViaBase(Base b) { b.Run(); }
@@ -149,7 +151,9 @@ public class SelfOverloads {
 		{h + "HidingUser.ViaPlain(Base)", j(h + "Base.Plain()")},
 		// Job implements; HiddenJob hides; ReJob lists IJob again and
 		// re-implements; SubVJob overrides VJob's virtual implementation.
-		{h + "HidingUser.ViaJob(IJob)", j(h+"IJob.Exec()", h+"Job.Exec() (impl)", h+"ReJob.Exec() (impl)", h+"SubVJob.Exec() (impl)", h+"VJob.Exec() (impl)")},
+		// DiamondJob hides Job.Exec but re-implements through ZJob : IJob (walked after Job),
+		// whichever path the walk reaches it by first.
+		{h + "HidingUser.ViaJob(IJob)", j(h+"IJob.Exec()", h+"DiamondJob.Exec() (impl)", h+"Job.Exec() (impl)", h+"ReJob.Exec() (impl)", h+"SubVJob.Exec() (impl)", h+"VJob.Exec() (impl)")},
 		// Static factory, own-type factory, a factory-typed local's factory,
 		// an awaited Task<T>; an un-awaited Task is not an Order.
 		{f + "FactoryUser.Use()", j(f+"OrderFactory.Create()", f+"Order.Ship()", f+"FactoryUser.Build()", f+"Order.Next()", f+"Line.Price()", f+"OrderFactory.LoadAsync(int)", "symbol:t.Wait")},
