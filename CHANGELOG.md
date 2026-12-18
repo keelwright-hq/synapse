@@ -197,7 +197,7 @@
 
 - **Shorter `neighborhood`, `affected`, `services` and ambiguity text, second
   pass** (all languages). On the mesh bench (`bench/harness/tasks.mesh.json`,
-  tasks unchanged) Synapse's estimated tokens fall from 2,483 to MESH_NEW with
+  tasks unchanged) Synapse's estimated tokens fall from 2,483 to 2,056 with
   the same 28 of 28 items found; grep still uses fewer, 1,903. What changed:
   - `neighborhood` drops the score column (`  d1 func:src/api/orders.ts#submitOrder L13 (in:consumes)`);
     hits stay best first, and `--explain` prints the scores again.
