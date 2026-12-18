@@ -127,6 +127,9 @@ func writeServiceLink(out io.Writer, member string, l rank.ServiceLink, sites in
 			target += "via " + s.Env
 		}
 		target = strings.TrimSpace(target)
+		if target == "" {
+			target = s.Target // no route or env to show: keep the member name
+		}
 		where := s.Path
 		if s.Repo != l.Repo {
 			where = s.Repo + ":" + s.Path
