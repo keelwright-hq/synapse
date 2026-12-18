@@ -15,7 +15,7 @@ your own repos, or on the small synthetic fixture here.
 | `fixture-mesh/` | A small service mesh: a C# ASP.NET Core `orders-api`, and `web` and `mobile` TypeScript clients with MSW and Express mocks |
 | `make_mesh_fixture.sh` | Copies `fixture-mesh/` to a new folder and commits it once |
 | `tasks.mesh.json` | 11 tasks against the mesh: C# type and interface questions, and which code serves or calls an HTTP route |
-| `tasks.mesh-endpoint.json` | 3 more mesh tasks that ask the same HTTP questions with `query services --endpoint` (added after `tasks.mesh.json`, kept separate so its totals stay comparable across runs) |
+| `tasks.mesh-endpoint.json` | 3 more mesh tasks that ask HTTP questions with `query services --endpoint`: two repeat `http-route-by-path` and `http-consumers`, and one asks for both the handler and the client of `GET /api/orders/{id}` (added after `tasks.mesh.json`, kept separate so its totals stay comparable across runs) |
 | `results/` | Recorded runs, named by fixture and Synapse commit |
 
 ## Run it on the fixture
