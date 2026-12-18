@@ -575,8 +575,13 @@ func (x *jsHTTP) routeOrMount(recv, prop string, args []*tree_sitter.Node, line 
 }
 
 // routeTag is RouteTagMSW for a route on an object imported from msw
-// (`import { http } from 'msw'`; `rest` in msw v1), else "".
+// (`import { http } from 'msw'`; `rest` in msw v1; a namespace import's
+// `msw.http`), else "".
 func (x *jsHTTP) routeTag(recv string) string {
+	// msw.http.get(...) after `import * as msw from 'msw'`.
+	if i := strings.Index(recv, "."); i > 0 {
+		recv = recv[:i]
+	}
 	if spec := x.bindings[recv]; spec == "msw" || strings.HasPrefix(spec, "msw/") {
 		return RouteTagMSW
 	}

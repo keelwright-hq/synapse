@@ -29,7 +29,7 @@ func extractHTTPCSharp(b *builder, root *tree_sitter.Node, module graph.NodeID) 
 type csHTTP struct {
 	rec *httpRecorder
 	b   *builder
-	// groups are MapGroup variables and their full prefixes.
+	// groups are MapGroup variables in scope and their full prefixes.
 	groups map[string]string
 }
 
@@ -47,6 +47,18 @@ func (x *csHTTP) walk(n *tree_sitter.Node) {
 		return
 	}
 	switch n.Kind() {
+	case "method_declaration", "constructor_declaration", "local_function_statement", "lambda_expression":
+		// MapGroup variables are local: a `g` in one method is not another's.
+		saved := x.groups
+		x.groups = make(map[string]string, len(saved))
+		for k, v := range saved {
+			x.groups[k] = v
+		}
+		for i := uint(0); i < n.NamedChildCount(); i++ {
+			x.walk(n.NamedChild(i))
+		}
+		x.groups = saved
+		return
 	case "class_declaration", "record_declaration":
 		x.controller(n)
 	case "variable_declarator":

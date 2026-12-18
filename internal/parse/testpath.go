@@ -28,14 +28,18 @@ func IsTestPath(p string) bool {
 	p = strings.ReplaceAll(p, "\\", "/")
 	dir, file := path.Split(p)
 	for _, seg := range strings.Split(strings.Trim(dir, "/"), "/") {
-		l := strings.ToLower(seg)
-		if testDirs[l] {
+		if testDirs[strings.ToLower(seg)] {
 			return true
 		}
-		// .NET test projects: Orders.Tests, Orders.IntegrationTests, Orders.Specs
-		if i := strings.LastIndex(l, "."); i > 0 {
-			last := l[i+1:]
-			if strings.HasSuffix(last, "tests") || last == "test" || last == "specs" {
+		// .NET test projects: Orders.Tests, Orders.IntegrationTests,
+		// Orders.Specs (a PascalCase ...Tests part, not foo.contests).
+		if i := strings.LastIndex(seg, "."); i > 0 {
+			last := seg[i+1:]
+			switch strings.ToLower(last) {
+			case "tests", "test", "specs":
+				return true
+			}
+			if strings.HasSuffix(last, "Tests") {
 				return true
 			}
 		}
@@ -54,10 +58,12 @@ func IsTestPath(p string) bool {
 	switch {
 	case strings.HasSuffix(lb, "_test"), strings.HasPrefix(lb, "test_"), strings.HasSuffix(lb, "_spec"):
 		return true
-	case strings.HasSuffix(base, "Tests"), strings.HasSuffix(base, "Test") && len(base) > 4:
+	case strings.HasSuffix(base, "Tests"), strings.HasSuffix(base, "Test") && len(base) > 4 && isLowerASCII(base[len(base)-5]):
 		// OrdersControllerTests.cs, OrderServiceTest.java (PascalCase only:
-		// "latest" or "contest" are not tests).
+		// "latest" or "contest" are not tests, nor an acronym like ABTest).
 		return true
 	}
 	return false
 }
+
+func isLowerASCII(c byte) bool { return c >= 'a' && c <= 'z' }

@@ -19,7 +19,7 @@ resolves them into graph facts.
 | Express, Hono, Koa | `x.get/post/put/patch/delete/all(path, …handlers)`, `router.route(path).get(h)`, `app.use(prefix, router)`, `app.route(prefix, sub)`; routers from `express()`, `express.Router()`, `new Hono()` |
 | FastAPI, Flask | `@router.get(path)`, `@app.route(path, methods=[…])`, `APIRouter(prefix=…)`, `include_router(r, prefix=…)`, `Blueprint(url_prefix=…)`, `register_blueprint` |
 | Next.js | `app/**/route.ts` exporting `GET`/`POST`/…, and `pages/api/**` |
-| ASP.NET Core (C#) | Controller attribute routes: `[Route]` on the class and action, `[HttpGet]`/`[HttpPost]`/`[HttpPut]`/`[HttpDelete]`/`[HttpPatch]` with or without a template, `[controller]`/`[action]`/`[area]` tokens, action templates starting with `/` or `~/`, `[NonAction]` skipped. Minimal APIs: `MapGet`/`MapPost`/`MapPut`/`MapDelete`/`MapPatch`/`MapMethods`, under `MapGroup` prefixes built in the same file (a group variable or a chain) |
+| ASP.NET Core (C#) | Controller attribute routes: `[Route]` on the class and action, `[HttpGet]`/`[HttpPost]`/`[HttpPut]`/`[HttpDelete]`/`[HttpPatch]`/`[HttpHead]`/`[HttpOptions]` with or without a template, `[controller]`/`[action]`/`[area]` tokens, action templates starting with `/` or `~/`, `[NonAction]` skipped. Minimal APIs: `MapGet`/`MapPost`/`MapPut`/`MapDelete`/`MapPatch`/`MapMethods`, under `MapGroup` prefixes built in the same file (a group variable or a chain) |
 
 - Mount prefixes are composed across files: a mount names an imported router
   (`require('./routes/users')`, `from app.routes import users_router`), which

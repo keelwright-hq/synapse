@@ -54,11 +54,17 @@ inner.MapPost("/{orderId}", CreateLabel);
 app.MapGroup("/api").MapGet("/health/deep", () => Results.Ok());
 app.MapMethods("/api/ping", new[] { "GET", "HEAD" }, () => Results.Ok());
 app.MapGet($"/api/{prefix}/x", () => 1);
+
+static class Endpoints {
+    static void A(WebApplication app) { var h = app.MapGroup("/a"); h.MapGet("/one", One); }
+    static void B(WebApplication app) { h.MapGet("/two", Two); }
+}
 `
 	want := []string{
 		"* /api/orders/export ExportAsync",
 		"* /api/v2/orders/export ExportAsync",
 		"DELETE /admin/orders/{} Purge", // one route under both prefixes
+		"GET /a/one One",
 		"GET /api/health/deep ",
 		"GET /api/orders List",
 		"GET /api/orders/{} Get",
@@ -67,6 +73,7 @@ app.MapGet($"/api/{prefix}/x", () => 1);
 		"GET /api/v2/orders List",
 		"GET /api/v2/orders/{} Get",
 		"GET /billing/invoices/{}/pdf Pdf",
+		"GET /two Two", // A's local h does not leak into B
 		"HEAD /api/ping ",
 		"POST /api/orders Create",
 		"POST /api/shipping/labels/{} CreateLabel",
@@ -82,11 +89,13 @@ func TestHTTPRoutesMSWTagged(t *testing.T) {
 	src := `
 import { http, HttpResponse } from 'msw';
 import { rest } from 'msw';
+import * as msw from 'msw';
 import express from 'express';
 const app = express();
 export const handlers = [
   http.get('/api/orders', () => HttpResponse.json([])),
   rest.post('/api/orders', (req, res, ctx) => res(ctx.json({}))),
+  msw.http.put('/api/orders', () => HttpResponse.json({})),
 ];
 app.get('/api/real', listReal);
 `
@@ -94,6 +103,7 @@ app.get('/api/real', listReal);
 		"GET /api/orders  [msw]",
 		"GET /api/real listReal",
 		"POST /api/orders  [msw]",
+		"PUT /api/orders  [msw]",
 	}
 	got := routeRecords(t, "src/handlers.ts", src)
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
@@ -123,6 +133,9 @@ func TestIsTestPath(t *testing.T) {
 		"src/testing-utils/server.ts":        false,
 		"Orders.Api/Program.cs":              false,
 		"src/api/attestations.ts":            false,
+		"src/foo.contests/routes.ts":         false,
+		"src/ABTest.ts":                      false,
+		"Orders.Api.UnitTests/Api.cs":        true,
 	} {
 		if got := IsTestPath(p); got != want {
 			t.Errorf("IsTestPath(%q) = %v, want %v", p, got, want)

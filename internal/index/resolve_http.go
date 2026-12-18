@@ -214,13 +214,17 @@ func composeRoutes(modules map[string]graph.Node, files map[string]bool) []route
 	}
 
 	var out []routeDef
-	seen := map[string]bool{}
+	seen := map[string]int{} // key -> index in out
 	add := func(r routeDef) {
 		key := r.module + "\x00" + r.method + "\x00" + r.path
-		if seen[key] {
+		if i, ok := seen[key]; ok {
+			// A real route and a mock of it in one file: the real one wins.
+			if out[i].testReason != "" && r.testReason == "" {
+				out[i] = r
+			}
 			return
 		}
-		seen[key] = true
+		seen[key] = len(out)
 		out = append(out, r)
 	}
 	for _, p := range paths {
