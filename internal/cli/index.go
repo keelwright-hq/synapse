@@ -292,7 +292,7 @@ func logHTTPStats(logger *slog.Logger, st bind.HTTPStats) {
 func logGitReport(logger *slog.Logger, repo string, r synapsegit.Report) {
 	attrs := []any{"status", r.Status, "edges", r.Edges, "scanned", r.Scanned,
 		"multi_file", r.MultiFile, "single_file", r.Solo, "bulk", r.Bulk,
-		"merges", r.Merges, "shallow_boundary", r.Boundary, "truncated", r.Truncated}
+		"merges", r.Merges, "shallow_boundary", r.Boundary, "unreadable", r.Unreadable, "truncated", r.Truncated}
 	if repo != "" {
 		attrs = append([]any{"repo", repo}, attrs...)
 	}

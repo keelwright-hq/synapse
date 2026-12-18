@@ -33,10 +33,11 @@ const (
 	PropScanned    = "git_scanned"     // commits inspected
 	PropWindow     = "git_window"      // "complete" or "truncated"
 	PropMinSupport = "git_min_support" // MinSupport used
+	PropMaxFiles   = "git_max_files"   // MaxFilesPerCommit used (bulk threshold)
 )
 
 var gitProps = []string{PropCommits, PropSolo, PropBulk, PropLowSupport, PropUnindexed,
-	PropHistory, PropScanned, PropWindow, PropMinSupport}
+	PropHistory, PropScanned, PropWindow, PropMinSupport, PropMaxFiles}
 
 // FileStats counts the commits in the scanned window that touched one path.
 type FileStats struct {
@@ -69,9 +70,11 @@ type Report struct {
 	Bulk       int    `json:"bulk"`
 	Merges     int    `json:"merges"`
 	Boundary   int    `json:"boundary"`
+	Unreadable int    `json:"unreadable"`
 	Truncated  bool   `json:"truncated"`
 	Edges      int    `json:"edges"`
 	MinSupport int    `json:"min_support"`
+	MaxFiles   int    `json:"max_files_per_commit"`
 }
 
 // Degraded returns a one-line description when co-change is partial or was
@@ -120,11 +123,15 @@ func writeFileStats(store graph.Store, rep Report, ws WalkStats, low, unindexed 
 		props[PropScanned] = strconv.Itoa(rep.Scanned)
 		props[PropWindow] = window
 		props[PropMinSupport] = strconv.Itoa(rep.MinSupport)
+		props[PropMaxFiles] = strconv.Itoa(rep.MaxFiles)
 		props[PropCommits] = strconv.Itoa(fs.Commits)
 		props[PropSolo] = strconv.Itoa(fs.Solo)
 		props[PropBulk] = strconv.Itoa(fs.Bulk)
 		props[PropLowSupport] = strconv.Itoa(low[n.Path])
 		props[PropUnindexed] = strconv.Itoa(unindexed[n.Path])
+		if sameGitProps(n.Props, props) {
+			continue // unchanged since the last index: skip the write
+		}
 		n.Props = props
 		if err := store.PutNode(n); err != nil {
 			return err
@@ -145,6 +152,7 @@ type Explanation struct {
 	LowSupport int      `json:"partners_below_min_support"`
 	Unindexed  int      `json:"partners_not_indexed"`
 	MinSupport int      `json:"min_support"`
+	MaxFiles   int      `json:"max_files_per_commit"`
 	Reasons    []string `json:"reasons"`
 }
 
@@ -168,9 +176,13 @@ func Explain(file graph.Node, found int) Explanation {
 		LowSupport: atoi(PropLowSupport),
 		Unindexed:  atoi(PropUnindexed),
 		MinSupport: atoi(PropMinSupport),
+		MaxFiles:   atoi(PropMaxFiles),
 	}
 	if e.MinSupport <= 0 {
 		e.MinSupport = DefaultMinSupport
+	}
+	if e.MaxFiles <= 0 {
+		e.MaxFiles = DefaultMaxFilesPerCommit
 	}
 	switch e.History {
 	case StatusNotGit:
@@ -194,7 +206,7 @@ func Explain(file graph.Node, found int) Explanation {
 		e.Reasons = append(e.Reasons, fmt.Sprintf("%s of %d changed only this file (single-file commits are not counted)", plural(e.Solo, "commit"), e.Commits))
 	}
 	if e.Bulk > 0 {
-		e.Reasons = append(e.Reasons, fmt.Sprintf("%s of %d touched more than %d files and were skipped as bulk changes", plural(e.Bulk, "commit"), e.Commits, DefaultMaxFilesPerCommit))
+		e.Reasons = append(e.Reasons, fmt.Sprintf("%s of %d touched more than %d files and were skipped as bulk changes", plural(e.Bulk, "commit"), e.Commits, e.MaxFiles))
 	}
 	if e.LowSupport > 0 {
 		e.Reasons = append(e.Reasons, fmt.Sprintf("%s changed with it fewer than %d times (below minimum support)", plural(e.LowSupport, "file"), e.MinSupport))
@@ -220,4 +232,16 @@ func isAre(n int) string {
 		return "is"
 	}
 	return "are"
+}
+
+func sameGitProps(old, next map[string]string) bool {
+	if old == nil {
+		return false
+	}
+	for _, k := range gitProps {
+		if old[k] != next[k] {
+			return false
+		}
+	}
+	return true
 }

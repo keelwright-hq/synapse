@@ -168,3 +168,35 @@ func TestAnalyzeReportNotGitAndUnrecorded(t *testing.T) {
 		t.Fatalf("unrecorded explain = %+v", e)
 	}
 }
+
+type countingStore struct {
+	graph.Store
+	puts int
+}
+
+func (c *countingStore) PutNode(n graph.Node) error {
+	c.puts++
+	return c.Store.PutNode(n)
+}
+
+func TestAnalyzeReportRecordsBulkThresholdAndSkipsUnchangedWrites(t *testing.T) {
+	root, _ := cliRepo(t)
+	s := &countingStore{Store: storeWithFiles(t, "a.py", "b.py", "c.py")}
+	opts := synapsegit.Options{MaxFilesPerCommit: 2}
+	rep := synapsegit.AnalyzeReport(s, root, opts)
+	if rep.Err != nil || rep.MaxFiles != 2 || rep.Bulk != 4 {
+		t.Fatalf("report = %+v", rep)
+	}
+	b := synapsegit.Explain(fileNode(t, s, "b.py"), 0)
+	if b.MaxFiles != 2 || !strings.Contains(strings.Join(b.Reasons, "\n"), "4 commits of 4 touched more than 2 files") {
+		t.Fatalf("b.py explain = %+v", b)
+	}
+	if s.puts != 3 {
+		t.Fatalf("first run wrote %d file nodes, want 3", s.puts)
+	}
+	s.puts = 0
+	synapsegit.AnalyzeReport(s, root, opts)
+	if s.puts != 0 {
+		t.Fatalf("unchanged re-run wrote %d file nodes, want 0", s.puts)
+	}
+}

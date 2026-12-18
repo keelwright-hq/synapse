@@ -212,8 +212,8 @@ func writeCoChangeExplain(w io.Writer, found int, e *synapsegit.Explanation, ver
 		fmt.Fprintf(w, "  - %s\n", r)
 	}
 	if verbose && e.Recorded {
-		fmt.Fprintf(w, "history=%s window=%s scanned=%d touching=%d single_file=%d bulk=%d below_support=%d not_indexed=%d min_support=%d\n",
-			e.History, e.Window, e.Scanned, e.Commits, e.Solo, e.Bulk, e.LowSupport, e.Unindexed, e.MinSupport)
+		fmt.Fprintf(w, "history=%s window=%s scanned=%d touching=%d single_file=%d bulk=%d below_support=%d not_indexed=%d min_support=%d max_files=%d\n",
+			e.History, e.Window, e.Scanned, e.Commits, e.Solo, e.Bulk, e.LowSupport, e.Unindexed, e.MinSupport, e.MaxFiles)
 	}
 }
 

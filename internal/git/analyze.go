@@ -326,7 +326,10 @@ func AnalyzeReport(store graph.Store, repoRoot string, opts Options) Report {
 	if opts.MinSupport <= 0 {
 		opts.MinSupport = DefaultMinSupport
 	}
-	rep := Report{Status: StatusOK, MinSupport: opts.MinSupport}
+	if opts.MaxFilesPerCommit <= 0 {
+		opts.MaxFilesPerCommit = DefaultMaxFilesPerCommit
+	}
+	rep := Report{Status: StatusOK, MinSupport: opts.MinSupport, MaxFiles: opts.MaxFilesPerCommit}
 	r, err := openRepo(repoRoot)
 	if err != nil {
 		rep.Status = StatusNotGit
@@ -350,6 +353,7 @@ func AnalyzeReport(store graph.Store, repoRoot string, opts Options) Report {
 	}
 	rep.Scanned, rep.MultiFile, rep.Solo, rep.Bulk = ws.Scanned, ws.MultiFile, ws.Solo, ws.Bulk
 	rep.Merges, rep.Boundary, rep.Truncated = ws.Merges, ws.Boundary, ws.Truncated
+	rep.Unreadable = ws.Unreadable
 	if ws.Shallow {
 		rep.Status = StatusShallow
 	}
