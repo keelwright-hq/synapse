@@ -3,6 +3,7 @@ package rank
 import (
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/keelwright-hq/synapse/internal/graph"
 	"github.com/keelwright-hq/synapse/internal/parse"
@@ -55,7 +56,7 @@ func EndpointServices(store graph.Store, endpoint string) (EndpointResult, error
 			if parse.NormalizeHTTPPath(n.Props["path"]) != path {
 				return true
 			}
-			if method != "" && method != "*" && method != "ANY" && n.Props["method"] != method {
+			if method != "" && method != "*" && method != "ANY" && !strings.EqualFold(n.Props["method"], method) {
 				return true
 			}
 			ops = append(ops, n)

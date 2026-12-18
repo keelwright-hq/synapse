@@ -47,7 +47,7 @@ func TestIndexerStringConstants(t *testing.T) {
 	for _, id := range []string{
 		"const:pyapp/topics.py#RETRY_LIMIT", "const:pyapp/topics.py#greeting",
 		"const:pyapp/topics.py#INNER", "const:web/src/events.ts#dynamic",
-		"const:goapp/topics/topics.go#Count",
+		"const:goapp/topics/topics.go#Count", "const:web/src/events.ts#BLOCKED",
 	} {
 		if _, ok := consts[id]; ok {
 			t.Errorf("unexpected constant %s", id)
@@ -83,9 +83,22 @@ func TestIndexerStringConstants(t *testing.T) {
 			t.Errorf("affected %s = %q, want %q", q, got, want)
 		}
 	}
-	// An unexported constant is used in its own package only.
-	if got := affected("internal"); got != "goapp/topics/topics.go" {
+	// An unexported constant is used in its own package only. A parameter
+	// or struct key with its name is not a use; a map key is.
+	if got := affected("internal"); got != "goapp/topics/shadow.go,goapp/topics/topics.go" {
 		t.Errorf("affected internal = %q", got)
+	}
+	refs, err := store.InEdges("const:goapp/topics/topics.go#internal", parse.EdgeReferences)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var from []string
+	for _, e := range refs {
+		from = append(from, string(e.From))
+	}
+	sort.Strings(from)
+	if got := strings.Join(from, ","); got != "func:goapp/topics/shadow.go#MapKey,func:goapp/topics/topics.go#Internal" {
+		t.Errorf("references to internal from %s", got)
 	}
 	// A bare literal in a call (unrelated.py) is not a constant; the value
 	// resolves to the Go constant that holds it.

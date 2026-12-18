@@ -64,7 +64,7 @@ func stringLiteral(b *builder, n *tree_sitter.Node) (string, bool) {
 		v, err := strconv.Unquote(text)
 		return v, err == nil
 	case "raw_string_literal":
-		return strings.Trim(text, "`"), len(text) >= 2
+		return trimPair(text, "`")
 	case "string":
 		for i := uint(0); i < n.NamedChildCount(); i++ {
 			if k := n.NamedChild(i).Kind(); k == "interpolation" || k == "escape_interpolation" {
@@ -88,15 +88,32 @@ func stringLiteral(b *builder, n *tree_sitter.Node) (string, bool) {
 				return "", false
 			}
 		}
-		return strings.Trim(text, "`"), len(text) >= 2
+		return trimPair(text, "`")
 	}
 	return "", false
+}
+
+// trimPair strips one delimiter from each end.
+func trimPair(text, q string) (string, bool) {
+	if len(text) < 2*len(q) || !strings.HasPrefix(text, q) || !strings.HasSuffix(text, q) {
+		return "", false
+	}
+	return text[len(q) : len(text)-len(q)], true
 }
 
 // jsTopLevelConsts records `const NAME = "..."` (or a template without
 // substitutions) declared at module level in JS/TS.
 func jsTopLevelConsts(b *builder, n *tree_sitter.Node, module graph.NodeID) {
 	if n.Kind() != "lexical_declaration" || n.ChildCount() == 0 || b.text(n.Child(0)) != "const" {
+		return
+	}
+	// Directly in the program, or `export const` there; not in a top-level
+	// if/for/try block, where current is also empty.
+	parent := n.Parent()
+	if parent != nil && parent.Kind() == "export_statement" {
+		parent = parent.Parent()
+	}
+	if parent == nil || parent.Kind() != "program" {
 		return
 	}
 	for i := uint(0); i < n.NamedChildCount(); i++ {

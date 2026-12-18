@@ -39,30 +39,6 @@
   in the package named by `pkg.Name`); string literals that are not bound to a
   constant cannot be looked up.
 
-### Fixed
-
-- **A class name no longer resolves as ambiguous because of its constructor**
-  (C#, Java). `synapse query affected OrdersController` failed with
-  "ambiguous symbol (3 matches)" because the constructor is a method with the
-  same name in the same file. The type declaration now wins over its own
-  constructors. A same-named method on another type still makes the name
-  ambiguous.
-
-
-### Changed
-
-- **An ambiguous name returns a ranked list instead of an error.** When a
-  symbol matches more than one node, Synapse first prefers production code
-  over test and mock code (so `POST /api/orders` picks the controller over an
-  MSW handler). If it still cannot pick one, the CLI prints up to 10
-  candidates, best first (definitions before files and modules, test and mock
-  code last and flagged), each with the `repo://` URI to pass back, and exits
-  0; `--json` prints `{"ambiguous": true, "candidates": [...]}`. MCP tools
-  return the same list in the error text. Example: `query affected
-  OrderSummary` in the mesh fixture lists the C# record, the TypeScript
-  interface and the C# file module. The choice is still yours: two production
-  definitions of one name are never picked silently.
-
 - **ASP.NET Core routes are extracted** (C#). Attribute routes on controllers
   (`[Route]` on the class and action, `[HttpGet]`/`[HttpPost]`/... with or
   without a template, `[controller]`, `[action]` and `[area]` tokens, and
@@ -126,6 +102,30 @@
   attributes (`[Authorize]`), generic constraints (`where T : IFoo`),
   `nameof(T)`, and two types with the same simple name in different
   namespaces (no edge is made, as in the other languages).
+
+### Fixed
+
+- **A class name no longer resolves as ambiguous because of its constructor**
+  (C#, Java). `synapse query affected OrdersController` failed with
+  "ambiguous symbol (3 matches)" because the constructor is a method with the
+  same name in the same file. The type declaration now wins over its own
+  constructors. A same-named method on another type still makes the name
+  ambiguous.
+
+
+### Changed
+
+- **An ambiguous name returns a ranked list instead of an error.** When a
+  symbol matches more than one node, Synapse first prefers production code
+  over test and mock code (so `POST /api/orders` picks the controller over an
+  MSW handler). If it still cannot pick one, the CLI prints up to 10
+  candidates, best first (definitions before files and modules, test and mock
+  code last and flagged), each with the `repo://` URI to pass back, and exits
+  0; `--json` prints `{"ambiguous": true, "candidates": [...]}`. MCP tools
+  return the same list in the error text. Example: `query affected
+  OrderSummary` in the mesh fixture lists the C# record, the TypeScript
+  interface and the C# file module. The choice is still yours: two production
+  definitions of one name are never picked silently.
 
 - **Mocks and test servers no longer serve client calls** in a workspace
   (all languages). Routes in test, mock or fixture code (directories such as

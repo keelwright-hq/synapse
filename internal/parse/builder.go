@@ -69,6 +69,33 @@ func (b *builder) addListProp(id graph.NodeID, key, value string) {
 	b.nodes[id] = node
 }
 
+// dropListValues removes values from a comma-separated list prop added with
+// addListProp.
+func (b *builder) dropListValues(id graph.NodeID, key string, drop map[string]bool) {
+	node, ok := b.nodes[id]
+	if !ok || len(drop) == 0 || node.Props[key] == "" {
+		return
+	}
+	var keep []string
+	for _, v := range strings.Split(node.Props[key], ",") {
+		// pkg.Name is dropped too when pkg is a declared local (t.name).
+		qual, _, _ := strings.Cut(v, ".")
+		if drop[v] || drop[qual] {
+			if seen := b.lists[id][key]; seen != nil {
+				delete(seen, v)
+			}
+			continue
+		}
+		keep = append(keep, v)
+	}
+	if len(keep) == 0 {
+		delete(node.Props, key)
+	} else {
+		node.Props[key] = strings.Join(keep, ",")
+	}
+	b.nodes[id] = node
+}
+
 // looksLikeTypeName reports a capitalized identifier with a lowercase letter
 // (Athlete, URLSession), the shape of a class or type name. All-caps constants
 // and lowercase names are skipped; the index keeps only names that resolve to

@@ -97,38 +97,34 @@ mocks, not providers. --sites prints up to that many call sites per member.`,
 }
 
 func writeServiceLink(out io.Writer, l rank.ServiceLink, sites int) {
-	{
-		{
-			var parts []string
-			parts = append(parts, fmt.Sprintf("calls=%d", l.Calls))
-			if len(l.EnvReads) > 0 {
-				parts = append(parts, "env="+strings.Join(l.EnvReads, ","))
-			}
-			if l.Via != "" {
-				parts = append(parts, "via="+l.Via)
-			}
-			fmt.Fprintf(out, "  %s (depth %d) %s\n", l.Repo, l.Depth, strings.Join(parts, " "))
-			for i, s := range l.Sites {
-				if sites == 0 {
-					break
-				}
-				if i == sites {
-					fmt.Fprintf(out, "      +%d more\n", len(l.Sites)-sites)
-					break
-				}
-				target := s.Target
-				if s.Route != "" {
-					target = fmt.Sprintf("%s %s (%s)", s.Target, s.Route, s.RouteFile)
-				} else if s.Env != "" {
-					target = fmt.Sprintf("%s via %s", s.Target, s.Env)
-				}
-				where := fmt.Sprintf("%s:%s", s.Repo, s.Path)
-				if s.Line > 0 {
-					where += fmt.Sprintf(":%d", s.Line)
-				}
-				fmt.Fprintf(out, "      %s %s -> %s [%s]\n", where, s.Symbol, target, s.Match)
-			}
+	var parts []string
+	parts = append(parts, fmt.Sprintf("calls=%d", l.Calls))
+	if len(l.EnvReads) > 0 {
+		parts = append(parts, "env="+strings.Join(l.EnvReads, ","))
+	}
+	if l.Via != "" {
+		parts = append(parts, "via="+l.Via)
+	}
+	fmt.Fprintf(out, "  %s (depth %d) %s\n", l.Repo, l.Depth, strings.Join(parts, " "))
+	for i, s := range l.Sites {
+		if sites == 0 {
+			break
 		}
+		if i == sites {
+			fmt.Fprintf(out, "      +%d more\n", len(l.Sites)-sites)
+			break
+		}
+		target := s.Target
+		if s.Route != "" {
+			target = fmt.Sprintf("%s %s (%s)", s.Target, s.Route, s.RouteFile)
+		} else if s.Env != "" {
+			target = fmt.Sprintf("%s via %s", s.Target, s.Env)
+		}
+		where := fmt.Sprintf("%s:%s", s.Repo, s.Path)
+		if s.Line > 0 {
+			where += fmt.Sprintf(":%d", s.Line)
+		}
+		fmt.Fprintf(out, "      %s %s -> %s [%s]\n", where, s.Symbol, target, s.Match)
 	}
 }
 
