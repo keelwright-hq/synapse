@@ -121,6 +121,20 @@ func walkCSharp(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 			return
 		}
 
+	case "variable_declaration":
+		// Fields (owner: the type) and locals (owner: the method) give their
+		// names a type, so `_orders.PlaceOrder()` resolves through it.
+		for i := uint(0); i < n.NamedChildCount(); i++ {
+			d := n.NamedChild(i)
+			if d == nil || d.Kind() != "variable_declarator" {
+				continue
+			}
+			recordCSharpVarType(b, ownerOr(current, module), field(d, "name"), field(n, "type"), csharpDeclaratorValue(d))
+		}
+
+	case "parameter", "property_declaration":
+		recordCSharpVarType(b, ownerOr(current, module), field(n, "name"), field(n, "type"), nil)
+
 	case "generic_name":
 		// `AddScoped<IOrderService, OrderService>()`, `Mock<IOrderService>`:
 		// the type arguments are uses. The generic's own name is recorded only
@@ -343,4 +357,48 @@ func csharpParamSig(b *builder, decl *tree_sitter.Node) string {
 		}
 	}
 	return strings.Join(parts, ",")
+}
+
+// recordCSharpVarType notes on owner that the variable, field, property or
+// parameter nameNode has the type typ. For `var` it takes the type from the
+// value when that names it: `new T(...)` or `(T)x`. Built-in types and
+// unknown `var` values record nothing.
+func recordCSharpVarType(b *builder, owner graph.NodeID, nameNode, typ, value *tree_sitter.Node) {
+	if nameNode == nil || typ == nil || owner == "" {
+		return
+	}
+	name := b.text(nameNode)
+	if name == "" || name == "_" {
+		return
+	}
+	if typ.Kind() == "implicit_type" {
+		typ = nil
+		if value != nil {
+			switch value.Kind() {
+			case "object_creation_expression", "cast_expression":
+				typ = field(value, "type")
+			}
+		}
+	}
+	names := csharpTypeNames(b, typ)
+	if len(names) != 1 {
+		return
+	}
+	b.addListProp(owner, PropVarTypes, name+":"+names[0])
+}
+
+// csharpDeclaratorValue returns the initializer of `x = value`, or nil.
+func csharpDeclaratorValue(d *tree_sitter.Node) *tree_sitter.Node {
+	name := field(d, "name")
+	for i := uint(0); i < d.NamedChildCount(); i++ {
+		c := d.NamedChild(i)
+		if c == nil || sameNode(c, name) {
+			continue
+		}
+		if c.Kind() == "equals_value_clause" && c.NamedChildCount() > 0 {
+			return c.NamedChild(0)
+		}
+		return c
+	}
+	return nil
 }

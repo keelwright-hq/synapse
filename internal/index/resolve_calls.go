@@ -69,7 +69,9 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 	// implsByName leaves out protocol requirements, so the name-based tiers
 	// see the same candidates they always did.
 	implsByName := make(map[string][]graph.Node)
-	swiftPropTypes := map[string]map[string][]string{}
+	// propTypesByFamily holds, per language family with typed receivers,
+	// the stored property and field types of each type, by type name.
+	propTypesByFamily := map[string]map[string]map[string][]string{}
 	typesByFamily := map[string]map[string][]graph.Node{}
 	importsByFile := make(map[string][]string)
 	var callers, typeUsers []graph.Node
@@ -85,12 +87,18 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 				}
 			}
 		case parse.KindType:
-			// Stored properties of a Swift type and its extensions, by type name.
-			if isSwiftPath(n.Path) && n.Name != "" && n.Props[parse.PropVarTypes] != "" {
-				if swiftPropTypes[n.Name] == nil {
-					swiftPropTypes[n.Name] = map[string][]string{}
+			// Stored properties of a Swift type and its extensions, and C#
+			// fields and properties (partial types merge), by type name.
+			if fam := typedReceiverFamily(n.Path); fam != "" && n.Name != "" && n.Props[parse.PropVarTypes] != "" {
+				byType := propTypesByFamily[fam]
+				if byType == nil {
+					byType = map[string]map[string][]string{}
+					propTypesByFamily[fam] = byType
 				}
-				addVarTypes(swiftPropTypes[n.Name], n.Props[parse.PropVarTypes])
+				if byType[n.Name] == nil {
+					byType[n.Name] = map[string][]string{}
+				}
+				addVarTypes(byType[n.Name], n.Props[parse.PropVarTypes])
 			}
 			if fam := languageFamily(n.Path); n.Name != "" && fam != "" && n.Props[parse.PropExtension] == "" {
 				if typesByFamily[fam] == nil {
@@ -145,12 +153,13 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 				continue
 			}
 			_, memberName := splitCalleeQualifier(calleeName)
-			// A Swift call through a value with a declared type goes to that
-			// type's method. A concrete type settles it; a protocol requirement
-			// is recorded next to whatever the name-based tiers find.
+			// A Swift or C# call through a value with a declared type goes to
+			// that type's method. A concrete type (or a C# interface) settles
+			// it; a Swift protocol requirement is recorded next to whatever the
+			// name-based tiers find.
 			typedOK := false
-			if isSwiftPath(caller.Path) {
-				if id, ok := pickSwiftTypedReceiver(caller, calleeName, defsByName[memberName], swiftPropTypes); ok {
+			if fam := typedReceiverFamily(caller.Path); fam != "" {
+				if id, ok := pickTypedReceiver(caller, calleeName, defsByName[memberName], propTypesByFamily[fam]); ok {
 					typedOK = true
 					if id != caller.ID {
 						desired[id] = parse.ProvenanceInferred
@@ -568,18 +577,29 @@ func addVarTypes(byName map[string][]string, raw string) {
 	}
 }
 
-// pickSwiftTypedReceiver resolves `x.method()` and `self.x.method()` through
-// the declared type of x: a parameter or local of the caller, or a stored
-// property of the caller's type. It links only when x has exactly one known
-// type and that type declares exactly one method of the name. A protocol type
-// gives its requirement.
-func pickSwiftTypedReceiver(caller graph.Node, calleeName string, candidates []graph.Node, propTypes map[string]map[string][]string) (graph.NodeID, bool) {
+// typedReceiverFamily returns the language family whose extractor records
+// var_types (Swift, C#), or "".
+func typedReceiverFamily(p string) string {
+	switch fam := languageFamily(p); fam {
+	case "swift", "cs":
+		return fam
+	}
+	return ""
+}
+
+// pickTypedReceiver resolves `x.method()` and `self.x.method()` (C#
+// `this.x.method()`) through the declared type of x: a parameter or local of
+// the caller, or a stored property or field of the caller's type. It links
+// only when x has exactly one known type and that type declares exactly one
+// method of the name in the caller's language family. A Swift protocol type
+// gives its requirement; a C# interface gives its method.
+func pickTypedReceiver(caller graph.Node, calleeName string, candidates []graph.Node, propTypes map[string]map[string][]string) (graph.NodeID, bool) {
 	qualifier, _ := splitCalleeQualifier(calleeName)
 	if qualifier == "" {
 		return "", false
 	}
 	segs := strings.Split(qualifier, ".")
-	viaSelf := segs[0] == "self"
+	viaSelf := segs[0] == "self" || segs[0] == "this"
 	if viaSelf {
 		segs = segs[1:]
 	}
@@ -606,7 +626,7 @@ func pickSwiftTypedReceiver(caller graph.Node, calleeName string, candidates []g
 	}
 	var match []graph.Node
 	for _, c := range candidates {
-		if c.Kind == parse.KindMethod && isSwiftPath(c.Path) && methodReceiver(c) == types[0] {
+		if c.Kind == parse.KindMethod && languageFamily(c.Path) == languageFamily(caller.Path) && methodReceiver(c) == types[0] {
 			match = append(match, c)
 		}
 	}

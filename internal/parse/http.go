@@ -57,6 +57,13 @@ const AnyMethod = "*"
 // a call is same-origin only when this is its only token.
 const SameOriginToken = "/"
 
+// AbsoluteURLToken is the token of a client call whose URL is an absolute
+// literal ('https://orders.example.com/api/orders/{}', with same-file
+// constants inlined): the tail is the whole path, with no part left for a
+// base URL to supply. Like SameOriginToken, a call has it only when it is the
+// call's only token.
+const AbsoluteURLToken = "//"
+
 var recordEscaper = strings.NewReplacer("%", "%25", ",", "%2C", "|", "%7C")
 var recordUnescaper = strings.NewReplacer("%2C", ",", "%7C", "|", "%25", "%")
 
@@ -209,9 +216,10 @@ func splitURL(v strVal) (tokens []string, tail string, param int) {
 	return tokens, tail, param
 }
 
-// splitURLOrigin is splitURL that also reports a root-relative URL: a
-// literal starting with a single '/', with no base before it.
-func splitURLOrigin(v strVal) (tokens []string, tail string, param int, sameOrigin bool) {
+// splitURLOrigin is splitURL that also reports where a URL with no base
+// before it starts: SameOriginToken for a literal starting with a single
+// '/', AbsoluteURLToken for an 'http(s)://host/...' literal, else "".
+func splitURLOrigin(v strVal) (tokens []string, tail string, param int, origin string) {
 	param = -1
 	i := 0
 	for i < len(v) && v[i].dyn && v[i].param < 0 {
@@ -222,10 +230,10 @@ func splitURLOrigin(v strVal) (tokens []string, tail string, param int, sameOrig
 		for _, p := range v[i+1:] {
 			if !p.dyn && strings.TrimSpace(p.lit) != "" && !strings.HasPrefix(p.lit, "?") {
 				// `${base}${path}/x`: more path after the parameter.
-				return tokens, "", -1, false
+				return tokens, "", -1, ""
 			}
 		}
-		return tokens, "", v[i].param, false
+		return tokens, "", v[i].param, ""
 	}
 	rest := strVal(v[i:]).render()
 	if i == 0 {
@@ -234,31 +242,32 @@ func splitURLOrigin(v strVal) (tokens []string, tail string, param int, sameOrig
 			rest = strings.SplitN(rest, "://", 2)[1]
 			slash := strings.Index(rest, "/")
 			if slash < 0 {
-				return tokens, "", -1, false
+				return tokens, "", -1, ""
 			}
 			rest = rest[slash:]
+			origin = AbsoluteURLToken
 		case strings.HasPrefix(rest, "//"):
-			return tokens, "", -1, false // protocol-relative: another host
+			return tokens, "", -1, "" // protocol-relative: another host
 		case !strings.HasPrefix(rest, "/"):
-			return tokens, "", -1, false
+			return tokens, "", -1, ""
 		default:
-			sameOrigin = true
+			origin = SameOriginToken
 		}
 	} else if rest != "" && !strings.HasPrefix(rest, "/") && !strings.HasPrefix(rest, "?") {
 		rest = "/" + rest
 	}
 	tail = NormalizeHTTPPath(rest)
 	if !hasLiteralSegment(tail) {
-		return tokens, "", -1, false // `${a}/${b}` is a key, not a route path
+		return tokens, "", -1, "" // `${a}/${b}` is a key, not a route path
 	}
-	return tokens, tail, -1, sameOrigin
+	return tokens, tail, -1, origin
 }
 
-// originTokens adds SameOriginToken to a root-relative call with no other
-// base tokens.
-func originTokens(tokens []string, sameOrigin bool) []string {
-	if sameOrigin && len(tokens) == 0 {
-		return []string{SameOriginToken}
+// originTokens adds SameOriginToken or AbsoluteURLToken (origin) to a call
+// with no other base tokens.
+func originTokens(tokens []string, origin string) []string {
+	if origin != "" && len(tokens) == 0 {
+		return []string{origin}
 	}
 	return tokens
 }
@@ -266,6 +275,11 @@ func originTokens(tokens []string, sameOrigin bool) []string {
 // IsSameOrigin reports a resolved call whose only token is SameOriginToken.
 func IsSameOrigin(tokens []string) bool {
 	return len(tokens) == 1 && tokens[0] == SameOriginToken
+}
+
+// IsAbsoluteURL reports a resolved call whose only token is AbsoluteURLToken.
+func IsAbsoluteURL(tokens []string) bool {
+	return len(tokens) == 1 && tokens[0] == AbsoluteURLToken
 }
 
 // cleanTokens upper-cases identifier tokens (env names compare that way;
@@ -412,7 +426,7 @@ func (r *httpRecorder) envRead(name string, scopeFn *tree_sitter.Node, line int)
 // direct records a call to an HTTP client; a URL taken from the enclosing
 // function's parameter makes that function a wrapper instead.
 func (r *httpRecorder) direct(method string, url strVal, extraTokens []string, line int, scopeFn *tree_sitter.Node) {
-	tokens, tail, param, sameOrigin := splitURLOrigin(url)
+	tokens, tail, param, origin := splitURLOrigin(url)
 	tokens = cleanTokens(append(tokens, extraTokens...))
 	if param >= 0 {
 		if owner := r.ownerOfSpan(scopeFn); owner != "" {
@@ -424,13 +438,13 @@ func (r *httpRecorder) direct(method string, url strVal, extraTokens []string, l
 		return
 	}
 	r.b.addListProp(r.recordOwner(scopeFn, line), PropHTTPCalls,
-		EncodeRecord("direct", "", "", method, JoinTokens(originTokens(tokens, sameOrigin)), tail, "", strconv.Itoa(line)))
+		EncodeRecord("direct", "", "", method, JoinTokens(originTokens(tokens, origin)), tail, "", strconv.Itoa(line)))
 }
 
 // wrapperCall records a call that passes a path (or the caller's own path
 // parameter) to a function that may be an HTTP wrapper.
 func (r *httpRecorder) wrapperCall(callee string, arg int, method string, url strVal, line int, scopeFn *tree_sitter.Node) {
-	tokens, tail, param, sameOrigin := splitURLOrigin(url)
+	tokens, tail, param, origin := splitURLOrigin(url)
 	p := ""
 	if param >= 0 {
 		if !requestLikeName(callee) {
@@ -444,7 +458,7 @@ func (r *httpRecorder) wrapperCall(callee string, arg int, method string, url st
 		return
 	}
 	r.b.addListProp(r.recordOwner(scopeFn, line), PropHTTPCalls,
-		EncodeRecord("wrapper", callee, strconv.Itoa(arg), method, JoinTokens(originTokens(cleanTokens(tokens), sameOrigin)), tail, p, strconv.Itoa(line)))
+		EncodeRecord("wrapper", callee, strconv.Itoa(arg), method, JoinTokens(originTokens(cleanTokens(tokens), origin)), tail, p, strconv.Itoa(line)))
 }
 
 // requestLikeName reports a callee that may send a request: an HTTP verb
