@@ -1,0 +1,12 @@
+# Workspace for the mesh fixture: one C# API and two TypeScript clients.
+# orders-api declares the env var its clients read to reach it.
+version: 1
+repos:
+  - name: orders-api
+    path: orders-api
+    http:
+      base_env: [ORDERS_API_URL]
+  - name: web
+    path: web
+  - name: mobile
+    path: mobile

@@ -4,6 +4,20 @@
 
 ### Added
 
+- **Benchmark harness: a C# and multi-service fixture** (C#, TypeScript).
+  `bench/harness/fixture-mesh` is a synthetic workspace: an ASP.NET Core
+  `orders-api` with an interface, DI registrations, a class hierarchy and Moq
+  tests, plus `web` and `mobile` TypeScript clients with MSW and Express mocks.
+  `tasks.mesh.json` asks 11 questions about it (interface impact, type usages,
+  inheritance, an ambiguous class name, callers, file dependencies, and which
+  code serves or calls an HTTP route). Build it with
+  `./make_mesh_fixture.sh /tmp/bench/mesh` and run it with
+  `run.py --workspace … --approaches grep,synapse`. The `--approaches` flag is
+  new: it skips Graphify, so `--graph` is no longer required. The baseline at
+  `74c707b` is in `bench/harness/results/mesh-baseline-74c707b.json`. Limits:
+  one author wrote the questions and keys, the members share one git repo, and
+  no co-change questions are asked.
+
 - **Inngest events link senders to the functions they trigger** (JavaScript,
   TypeScript). A new `triggers` edge goes from code that sends an event
   (`inngest.send(...)`, `step.sendEvent(...)`, or an outbox insert such as

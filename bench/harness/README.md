@@ -12,6 +12,10 @@ your own repos, or on the small synthetic fixture here.
 | `fixture/` | A tiny Python shop: products, a cart, discount rules, tax, receipts, a test and a doc |
 | `make_fixture.sh` | Copies `fixture/` to a new folder and replays a fixed git history, so co-change questions work |
 | `synapse.example.yaml` | Example workspace file for the cross-service round, with placeholder names |
+| `fixture-mesh/` | A small service mesh: a C# ASP.NET Core `orders-api`, and `web` and `mobile` TypeScript clients with MSW and Express mocks |
+| `make_mesh_fixture.sh` | Copies `fixture-mesh/` to a new folder and commits it once |
+| `tasks.mesh.json` | 11 tasks against the mesh: C# type and interface questions, and which code serves or calls an HTTP route |
+| `results/` | Recorded runs, named by fixture and Synapse commit |
 
 ## Run it on the fixture
 
@@ -71,8 +75,39 @@ python3 run.py --repo /path/to/one-member --workspace synapse.yaml \
 
 With `--workspace`, `{syn}` runs Synapse over the whole workspace instead of one
 repo. The `http` block tells Synapse which env vars reach each member; see
-[docs/http-linking.md](../../docs/http-linking.md). No cross-service tasks ship here,
-because the fixture is a single repo.
+[docs/http-linking.md](../../docs/http-linking.md). The mesh fixture below ships
+cross-service tasks.
+
+## Run it on the mesh fixture (C# and multi-service)
+
+The mesh has no Graphify round; `--approaches grep,synapse` skips it, and
+`--graph` is then not needed.
+
+```bash
+cd bench/harness
+./make_mesh_fixture.sh /tmp/bench/mesh        # HEAD is fe904c8 on every machine
+(cd /tmp/bench/mesh && synapse index --workspace synapse.yaml --data-dir /tmp/bench/ws)
+
+python3 run.py --repo /tmp/bench/mesh --workspace /tmp/bench/mesh/synapse.yaml \
+  --synapse "$(command -v synapse)" --data-dir /tmp/bench/ws \
+  --tasks tasks.mesh.json --approaches grep,synapse --out /tmp/bench/mesh.json
+```
+
+The questions follow the shapes an outside tester reported on a C# and
+TypeScript workspace: who uses an interface (implementations, DI
+registration, constructor injection, Moq mocks), which classes extend a base
+class, a class name shared with its constructor and file, and which code
+serves or calls a route when client repos also hold mock servers.
+
+- The three members live in one git repo, so a single commit pins the keys.
+  Real meshes are separate repos.
+- `orders-api` declares `base_env: [ORDERS_API_URL]`; `web` reads it, and
+  `mobile` calls an absolute URL with no declared env var.
+- Mocks are not penalized: a task is complete when the real code is named,
+  even if a mock is named too. A wrong provider shows up as a missing item.
+- Where Synapse answers "ambiguous symbol", the next command uses the URI it
+  suggested, as the protocol says. After a fix that resolves the name, that
+  retry still runs and is still counted.
 
 ## Protocol
 
