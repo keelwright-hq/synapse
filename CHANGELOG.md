@@ -197,7 +197,7 @@
 
 - **Smaller `neighborhood`, `affected`, `dependencies` and `services` output**
   (all languages). On the mesh bench (`bench/harness/tasks.mesh.json`, tasks
-  unchanged) Synapse's estimated tokens fall from 3,424 to 2,302 with the same
+  unchanged) Synapse's estimated tokens fall from 3,648 to 2,483 with the same
   28 of 28 items found; grep uses 1,903 on the same tasks. What changed:
   - `neighborhood` no longer walks through unresolved calls. A call to `len`,
     `append` or `fetch` is one `symbol:` node shared by every caller in the
