@@ -142,6 +142,19 @@
 
 ### Fixed
 
+- **Go calls through an aliased import and inside package-level func
+  literals** (Go). A call written `synapsegit.AnalyzeReport()` after
+  `import synapsegit ".../internal/git"` now resolves to `AnalyzeReport`, the
+  same as `git.AnalyzeReport()`; constants read through an alias link too. A
+  package-level var whose value holds a func literal, such as a cobra command
+  with a `RunE`, is now a function node named after the var, and the calls in
+  it belong to it. Example: `synapse query affected runWorkspaceIndex` on this
+  repo used to list nothing; it now lists `indexCmd`. Calls in func literals
+  inside named functions already belonged to the enclosing function and still
+  do. Not yet: package-level vars whose initializer calls code without a func
+  literal (`var re = regexp.MustCompile(...)`), and a local variable that
+  shadows an import alias is read as the alias.
+
 - **Shallow clones get co-change from the history they have** (all
   languages). `index` used to log `WARN git co-change analyze err="object not
   found"` and skip co-change entirely in any `git clone --depth N` checkout,
