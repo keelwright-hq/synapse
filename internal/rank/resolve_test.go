@@ -35,10 +35,10 @@ func TestResolveSeedByRoute(t *testing.T) {
 	for q, want := range map[string]graph.NodeID{
 		// The exact name matches the controller and the MSW mock; the
 		// production route wins.
-		"POST /api/orders":                       "operation:Orders.cs#POST /api/orders",
-		"post /api/orders/":                      "operation:Orders.cs#POST /api/orders",
-		"/api/orders/{id}":                       "operation:Orders.cs#GET /api/orders/{}",
-		"GET /api/orders/:orderId":               "operation:Orders.cs#GET /api/orders/{}",
+		"POST /api/orders":                        "operation:Orders.cs#POST /api/orders",
+		"post /api/orders/":                       "operation:Orders.cs#POST /api/orders",
+		"/api/orders/{id}":                        "operation:Orders.cs#GET /api/orders/{}",
+		"GET /api/orders/:orderId":                "operation:Orders.cs#GET /api/orders/{}",
 		"https://orders.internal/api/orders/42x?": "",
 		"https://orders.internal/api/orders/{id}": "operation:Orders.cs#GET /api/orders/{}",
 		// Only a mock serves it: still found, it is all there is.
