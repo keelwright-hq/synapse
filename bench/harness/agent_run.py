@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real-agent token check: Claude Code answering the mesh tasks with and without Synapse MCP.
+"""Real-agent quality check: Claude Code answering the bench tasks with and without Synapse MCP.
 
 run.py replays fixed command sequences and estimates tokens at 4 characters per
 token. This script asks a live agent instead. For every task it runs
@@ -18,12 +18,21 @@ the task's answer key appears in the final answer. Matching is the same as
 run.py: an item is found when any of its aliases appears in the text; any
 "unexpected" item makes the answer incomplete.
 
+Quality comes first: the main result is correct runs (every expected item and
+no unexpected one), with recall and wrong-item counts beside it. The second
+result is the Synapse-sufficient rate: the share of on-runs that call Synapse
+and then no Read or Grep. Tokens are a guardrail: on should cost no more than
+off. tasks.eshop.json asks questions about dotnet/eShop at a pinned commit
+where plain search is easy to get wrong (names declared in several services,
+cross-service HTTP and gRPC, MediatR and event dispatch, test doubles); its
+fixture is a git clone, so building it needs network access.
+
 It needs a signed-in Claude Code (`claude`), a `synapse` binary, git and bash.
 It does not need or read an API key. Runs spend your Claude usage.
 
 Usage:
   agent_run.py --model sonnet [--runs 3] [--dry-run]
-               [--tasks tasks.mesh.json,tasks.mesh-endpoint.json,tasks.mesh-retest.json]
+               [--tasks tasks.mesh.json,tasks.mesh-endpoint.json,tasks.mesh-retest.json,tasks.eshop.json]
                [--work-dir /tmp/synapse-agent-bench] [--out results/agent-<commit>-<date>.json]
 
 --dry-run builds nothing and calls nothing: it prints the commands it would run.
@@ -43,15 +52,19 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from run import check_commit, score, wrong_items  # noqa: E402  same matching as run.py
 
-DEFAULT_TASKS = ("tasks.mesh.json", "tasks.mesh-endpoint.json", "tasks.mesh-retest.json")
+DEFAULT_TASKS = ("tasks.mesh.json", "tasks.mesh-endpoint.json", "tasks.mesh-retest.json", "tasks.eshop.json")
 MODES = ("off", "on")
 BUILTIN_TOOLS = "Read,Grep,Glob"
 MCP_NAME = "synapse"
+# Tools that go back to the files. A Synapse-on run is "Synapse-sufficient" when
+# it calls none of these after its first Synapse call.
+FILE_TOOLS = ("Read", "Grep")
 
 # Fixture builder and workspace file for each task file's "repo".
 FIXTURES = {
     "mesh": "make_mesh_fixture.sh",
     "mesh-retest": "make_mesh_retest_fixture.sh",
+    "eshop": "make_eshop_fixture.sh",  # clones dotnet/eShop (needs network)
 }
 
 PROMPT = (
@@ -59,8 +72,9 @@ PROMPT = (
     "Question: {question}\n"
     "Answer from the code only. Do not edit files.\n"
     "End your reply with a line that says exactly ANSWER: and below it one item per line: "
-    "every file path (relative to the current directory) and every function, method or class "
-    "that is part of the answer. List nothing there that is not part of the answer."
+    "every file path (relative to the current directory), every function, method or class, "
+    "and every service (workspace member) that is part of the answer. "
+    "List nothing there that is not part of the answer."
 )
 ANSWER_MARK = "ANSWER:"
 
@@ -120,7 +134,7 @@ def parse_stream(text):
     included); 'usage' is kept as a cross-check. Raises ValueError when there is
     no result event or it carries no token counts.
     """
-    result, tools, init = None, {}, None
+    result, tools, init, sequence = None, {}, None, []
     for line in text.splitlines():
         line = line.strip()
         if not line.startswith("{"):
@@ -137,6 +151,7 @@ def parse_stream(text):
                 if isinstance(block, dict) and block.get("type") == "tool_use":
                     name = block.get("name", "?")
                     tools[name] = tools.get(name, 0) + 1
+                    sequence.append(name)
         elif t == "result":
             result = ev
     if result is None:
@@ -170,10 +185,30 @@ def parse_stream(text):
         "models": sorted(model_usage),
         "tool_calls": sum(tools.values()),
         "tools": dict(sorted(tools.items())),
-        "synapse_calls": sum(n for name, n in tools.items() if name.startswith("mcp__" + MCP_NAME + "__")),
+        "synapse_calls": sum(n for name, n in tools.items() if is_synapse(name)),
+        **sufficiency(sequence),
         "permission_denials": len(result.get("permission_denials") or []),
         "mcp_servers": mcp_servers,
     }
+
+
+def is_synapse(tool):
+    return tool.startswith("mcp__" + MCP_NAME + "__")
+
+
+def sufficiency(sequence):
+    """Whether the run went back to the files after its first Synapse call.
+
+    synapse_sufficient is True when the run called Synapse and then no Read or
+    Grep; False when it called Read or Grep after Synapse; None when it never
+    called Synapse. file_calls_after_synapse counts those Read and Grep calls.
+    """
+    first = next((i for i, name in enumerate(sequence) if is_synapse(name)), None)
+    if first is None:
+        return {"synapse_sufficient": None, "file_calls_after_synapse": 0, "file_calls_before_synapse": 0}
+    after = sum(1 for name in sequence[first + 1:] if name in FILE_TOOLS)
+    before = sum(1 for name in sequence[:first] if name in FILE_TOOLS)
+    return {"synapse_sufficient": after == 0, "file_calls_after_synapse": after, "file_calls_before_synapse": before}
 
 
 def answer_block(answer):
@@ -237,7 +272,50 @@ def summarize(results, modes):
             "complete_runs": sum(1 for r in runs if r["complete"]),
             "runs_without_answer_block": sum(1 for r in runs if not r.get("answer_block")),
         }
+        totals[mode].update(precision(runs))
+        totals[mode].update(sufficient_totals(runs))
+        totals[mode]["by_kind"] = by_kind(results, mode)
     return totals
+
+
+def precision(runs):
+    """Recall and wrong-item counts. Only tasks with "unexpected" keys can show a
+    wrong item, so the wrong-free rate is over those runs (keyed_runs)."""
+    keyed = [r for r in runs if "wrong" in r]
+    exp = sum(r["expected"] for r in runs)
+    return {
+        "recall": round(sum(r["found"] for r in runs) / exp, 4) if exp else None,
+        "keyed_runs": len(keyed),
+        "wrong_runs": sum(1 for r in keyed if r["wrong"]),
+        "wrong_free_rate": round(sum(1 for r in keyed if not r["wrong"]) / len(keyed), 4) if keyed else None,
+    }
+
+
+def sufficient_totals(runs):
+    """Synapse-sufficient runs: called Synapse, then no Read or Grep. The rate is
+    over all runs of the mode, so a run that never calls Synapse counts against it."""
+    used = [r for r in runs if r.get("synapse_sufficient") is not None]
+    ok = [r for r in used if r["synapse_sufficient"]]
+    return {
+        "synapse_runs": len(used),
+        "synapse_sufficient_runs": len(ok),
+        "synapse_sufficient_correct_runs": sum(1 for r in ok if r["complete"]),
+        "synapse_sufficient_rate": round(len(ok) / len(runs), 4) if runs else None,
+        "file_calls_after_synapse": sum(r.get("file_calls_after_synapse", 0) for r in used),
+    }
+
+
+def by_kind(results, mode):
+    """Complete runs per task kind (tasks without a kind are grouped by task file)."""
+    out = {}
+    for t in results:
+        k = t.get("kind") or t["task_file"]
+        runs = t["modes"].get(mode, [])
+        a = out.setdefault(k, {"runs": 0, "complete_runs": 0, "wrong_runs": 0})
+        a["runs"] += len(runs)
+        a["complete_runs"] += sum(1 for r in runs if r["complete"])
+        a["wrong_runs"] += sum(1 for r in runs if r.get("wrong"))
+    return dict(sorted(out.items()))
 
 
 def table(results, totals, modes):
@@ -267,6 +345,17 @@ def table(results, totals, modes):
     lines.append(row)
     for m in modes:
         a = totals[m]
+        wf = "-" if a["wrong_free_rate"] is None else f"{a['wrong_free_rate']:.0%}"
+        lines.append(f"{m}: correct {a['complete_runs']}/{a['runs']} runs; recall {a['items_found']}/{a['items_expected']}; "
+                     f"named a wrong item in {a['wrong_runs']}/{a['keyed_runs']} keyed runs (wrong-free {wf})")
+        if m == "on":
+            lines.append(f"on: Synapse-sufficient {a['synapse_sufficient_runs']}/{a['runs']} runs "
+                         f"(called Synapse in {a['synapse_runs']}; sufficient and correct {a['synapse_sufficient_correct_runs']}; "
+                         f"Read/Grep calls after the first Synapse call {a['file_calls_after_synapse']})")
+        kinds = ", ".join(f"{k} {v['complete_runs']}/{v['runs']}" for k, v in a["by_kind"].items())
+        lines.append(f"{m} by kind (correct/runs): {kinds}")
+    for m in modes:
+        a = totals[m]
         lines.append(f"{m}: input {a['input_tokens']:,}, cache write {a['cache_creation_input_tokens']:,}, "
                      f"cache read {a['cache_read_input_tokens']:,}, output {a['output_tokens']:,}; "
                      f"est. cost ${a['cost_usd']:.4f}; turns {a['turns']}; tool calls {a['tool_calls']}; "
@@ -274,6 +363,8 @@ def table(results, totals, modes):
     lines.append("tok: median total tokens per run (input + cache write + cache read + output), from Claude Code's modelUsage")
     lines.append("found: items found over all runs; total row counts complete runs. * incomplete, ! names a wrong item, e a run failed")
     lines.append("syn: calls to Synapse MCP tools")
+    lines.append("correct: every expected item and no unexpected (wrong) item. "
+                 "Synapse-sufficient: called Synapse, then no Read or Grep; rate over all on-runs")
     return "\n".join(lines)
 
 
@@ -352,7 +443,8 @@ def main(argv=None):
                 json.dump(mcp_config(synapse, ws, data, root), f, indent=1)
             members = members_of(ws)
         else:
-            members = members_of(os.path.join(HERE, "fixture-" + repo, "synapse.yaml"))
+            local = os.path.join(HERE, "fixture-" + repo, "synapse.yaml")
+            members = members_of(local) if os.path.exists(local) else ["<members from the built synapse.yaml>"]
         fixtures[repo] = {"root": root, "cfg": cfg, "members": members}
 
     if args.raw_dir and not args.dry_run:
@@ -365,7 +457,7 @@ def main(argv=None):
             if only and task["id"] not in only:
                 continue
             prompt = PROMPT.format(members=", ".join(fx["members"]), question=task["question"])
-            row = {"id": task["id"], "task_file": fname, "repo": spec["repo"], "repo_commit": spec["repo_commit"],
+            row = {"id": task["id"], "task_file": fname, "kind": task.get("kind"), "repo": spec["repo"], "repo_commit": spec["repo_commit"],
                    "question": task["question"], "modes": {}}
             for mode in modes:
                 cmd = claude_cmd(claude, args.model, prompt, mode, fx["cfg"], args.max_budget_usd)
@@ -428,7 +520,9 @@ def main(argv=None):
                   "on": f"built-in tools {BUILTIN_TOOLS} + Synapse MCP (synapse mcp --workspace)"},
         "prompt_template": PROMPT,
         "token_source": "result.modelUsage summed over models; cost is Claude Code's client-side estimate",
-        "scoring": "run.py alias matching on the final answer's ANSWER: block (whole answer when the block is missing); tool output is not scored",
+        "scoring": "run.py alias matching on the final answer's ANSWER: block (whole answer when the block is missing); tool output is not scored. "
+                   "A run is complete (correct) when it has every expected item and no unexpected item",
+        "synapse_sufficient": f"on-runs that call Synapse and then none of {', '.join(FILE_TOOLS)}",
         "tasks": results,
         "totals": totals,
     }
