@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/keelwright-hq/synapse/internal/graph"
 	"github.com/keelwright-hq/synapse/internal/parse"
@@ -53,6 +54,35 @@ type ImpactResult struct {
 	Symbols    int          `json:"symbols"`     // symbols in the returned files
 	TotalFiles int          `json:"total_files"` // files before --limit
 	Truncated  bool         `json:"truncated,omitempty"`
+	// Note explains an empty answer whose cause is in the index, not the
+	// code (see SeedNote).
+	Note string `json:"note,omitempty"`
+}
+
+// SeedNote explains an empty impact result for a name that resolved to a
+// file's module (ITenantStore -> module ITenantStore.cs) because no type of
+// that name was parsed in the file: the usual cause is a parse error in that
+// file during indexing. It returns "" in every other case.
+func SeedNote(store graph.Store, query string, res ImpactResult) string {
+	if len(res.Files) > 0 || query == "" || strings.Contains(query, "://") || string(res.Seed) == query {
+		return ""
+	}
+	seed, err := store.GetNode(res.Seed)
+	if err != nil || (seed.Kind != parse.KindModule && seed.Kind != parse.KindFile) || seed.Path == "" {
+		return ""
+	}
+	declared := false
+	_ = store.ForEachNode(func(n graph.Node) bool {
+		if n.Path == seed.Path && n.Name == query && n.Kind != parse.KindModule && n.Kind != parse.KindFile {
+			declared = true
+			return false
+		}
+		return true
+	})
+	if declared {
+		return ""
+	}
+	return fmt.Sprintf("%q matched the file %s, not a declaration: no type or function named %s was parsed in that file. If the index run logged \"index parse failed\" for it, the file did not parse; fix or report that and re-index.", query, seed.Path, query)
 }
 
 // Edge labels for hops across an API contract (code route or spec

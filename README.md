@@ -45,7 +45,7 @@ Supported source languages: **Go**, **JavaScript/JSX**, **TypeScript/TSX**, **Py
 | Swift | Yes; calls through typed values resolve by type | Yes | No |
 | JavaScript, TypeScript | Yes; relative imports resolve to files | Yes | Express, Hono, Next.js routes; `fetch`, axios, got, ky clients |
 | Python | Yes; local imports resolve to files | Yes | FastAPI, Flask routes; httpx, requests clients |
-| C# | See [docs/tree-sitter.md](docs/tree-sitter.md) | Yes, from type positions and base lists; `Foo.Bar()` receivers are a guess; not attributes, generic constraints or `nameof` | ASP.NET Core attribute and minimal-API routes; no C# clients yet |
+| C# | See [docs/tree-sitter.md](docs/tree-sitter.md) | Yes, from type positions and base lists, also to a type in another workspace member whose namespace the file imports; a type no file declares (a NuGet interface) gets one external node; `Foo.Bar()` receivers are a guess; not attributes, generic constraints or `nameof` | ASP.NET Core attribute and minimal-API routes; no C# clients yet |
 | Ruby | See [docs/tree-sitter.md](docs/tree-sitter.md) | Not yet | Sinatra, Padrino, Grape routes under `config.ru`, `Padrino.mount` and `mount` prefixes; no Rails `routes.rb` verbs; no Ruby clients yet |
 | Go, Java, Kotlin, PHP, C, C++ | See [docs/tree-sitter.md](docs/tree-sitter.md) | Not yet | Not yet |
 | Clojure | Yes; `alias/name`, `:refer` and `:refer :all` calls resolve by namespace, and requires resolve to files. Read by a built-in reader, not tree-sitter. Macros other than the `def` forms are not expanded | Record and protocol names only | Not yet |
@@ -192,7 +192,7 @@ Beyond static AST edges (`calls`, `imports`, `implements`, `contains`), Synapse 
 | Signal family | How it is populated | CLI command | MCP tool |
 |---|---|---|---|
 | **Git co-change** (`co_committed`) | Automatically computed from git history during `synapse index` | `synapse query co-changes <path> --json` | `co_changes` |
-| **Documentation** (`props.doc` + `documents`) | Extracted inline doc comments (Go, TS/JS, Python, Swift, Java, Kotlin, Ruby, PHP, C/C++, C#) + Markdown/ADR links during `synapse index` | `synapse query docs <symbol> --json` | `docs_for_symbol` |
+| **Documentation** (`props.doc` + `documents`) | Extracted inline doc comments (Go, TS/JS, Python, Swift, Java, Kotlin, Ruby, PHP, C/C++, C#) + Markdown/ADR links during `synapse index`, including Markdown that quotes a string constant's value or a route path (value 5+ characters, no spaces, with one of `/ . : @ -`; whole-token match) | `synapse query docs <symbol\|path\|value> --json` | `docs_for_symbol` |
 | **Runtime traces** (`observed_calls`) | Ingested from OTLP/JSON traces via `synapse otel ingest <traces.json>` | `synapse query hot-paths <symbol> --json` | `hot_paths` |
 
 Inspect per-family score contributions on any neighborhood query with `--explain`:

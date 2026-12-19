@@ -1,0 +1,486 @@
+package index
+
+import (
+	"sort"
+	"strings"
+
+	"github.com/keelwright-hq/synapse/internal/graph"
+	"github.com/keelwright-hq/synapse/internal/parse"
+	"github.com/keelwright-hq/synapse/internal/uri"
+)
+
+// WorkspaceMember is one indexed workspace member for LinkWorkspaceTypes.
+type WorkspaceMember struct {
+	Name  string
+	Store graph.Store
+}
+
+// WorkspaceTypeStats counts what LinkWorkspaceTypes linked.
+type WorkspaceTypeStats struct {
+	// TypeEdges are references and inherits edges from a C# declaration in
+	// one member to a type declared in another.
+	TypeEdges int
+	// CallEdges are calls through a value typed with another member's type
+	// (`_store.Find()` with `ITenantStore _store`), including dispatch to
+	// that member's implementations.
+	CallEdges int
+	// SharedExternal counts external types used by more than one member,
+	// kept as one node in the first member that uses them.
+	SharedExternal int
+}
+
+// csWorkspaceMember holds what the workspace pass reads from one member.
+type csWorkspaceMember struct {
+	WorkspaceMember
+	types        map[string][]graph.Node // C# type declarations by name
+	namespaces   map[string][]string     // file path -> namespaces it declares
+	usings       map[string][]string     // file path -> using directives
+	globalUsings []string
+	users        []graph.Node // C# declarations with type_refs or supertypes
+	callers      []graph.Node // C# declarations with callees
+	externals    map[string]bool
+	methods      map[string][]graph.Node // receiver type name -> methods
+	propTypes    map[string]map[string][]string
+	hier         *typeHierarchy
+}
+
+func loadCSWorkspaceMember(m WorkspaceMember) (*csWorkspaceMember, error) {
+	cm := &csWorkspaceMember{
+		WorkspaceMember: m,
+		types:           map[string][]graph.Node{},
+		namespaces:      map[string][]string{},
+		usings:          map[string][]string{},
+		externals:       map[string]bool{},
+		methods:         map[string][]graph.Node{},
+		propTypes:       map[string]map[string][]string{},
+		hier:            newTypeHierarchy(),
+	}
+	err := m.Store.ForEachNode(func(n graph.Node) bool {
+		if IsExternalType(n) {
+			cm.externals[n.Name] = true
+			return true
+		}
+		if languageFamily(n.Path) != "cs" {
+			return true
+		}
+		switch n.Kind {
+		case parse.KindType:
+			if n.Name == "" {
+				break
+			}
+			cm.types[n.Name] = append(cm.types[n.Name], n)
+			if n.Props[parse.PropSupertypes] != "" {
+				cm.hier.add(n.Name, n.Props[parse.PropSupertypes])
+			}
+			if n.Props[parse.PropTypeKind] == "interface" {
+				cm.hier.ifaces[n.Name] = true
+			}
+			cm.hier.types[n.Name] = true
+			if n.Props[parse.PropVarTypes] != "" {
+				if cm.propTypes[n.Name] == nil {
+					cm.propTypes[n.Name] = map[string][]string{}
+				}
+				addVarTypes(cm.propTypes[n.Name], n.Props[parse.PropVarTypes])
+			}
+		case parse.KindMethod:
+			if recv := methodReceiver(n); recv != "" {
+				cm.methods[recv] = append(cm.methods[recv], n)
+			}
+		case parse.KindPackage:
+			cm.namespaces[n.Path] = append(cm.namespaces[n.Path], n.Name)
+		case parse.KindImport:
+			cm.usings[n.Path] = append(cm.usings[n.Path], n.Name)
+			if n.Props[parse.PropGlobal] == "1" {
+				cm.globalUsings = append(cm.globalUsings, n.Name)
+			}
+		}
+		if n.Props[parse.PropTypeRefs] != "" || n.Props[parse.PropSupertypes] != "" {
+			cm.users = append(cm.users, n)
+		}
+		if n.Props[propCallees] != "" {
+			cm.callers = append(cm.callers, n)
+		}
+		return true
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, byName := range []map[string][]graph.Node{cm.types, cm.methods} {
+		for k, v := range byName {
+			sort.Slice(v, func(i, j int) bool { return v[i].ID < v[j].ID })
+			byName[k] = v
+		}
+	}
+	sort.Slice(cm.users, func(i, j int) bool { return cm.users[i].ID < cm.users[j].ID })
+	sort.Slice(cm.callers, func(i, j int) bool { return cm.callers[i].ID < cm.callers[j].ID })
+	return cm, nil
+}
+
+// sees reports whether code in file path of this member can name a type
+// declared in namespace ns without qualifying it: a using directive in the
+// file, a global using in the member, or the file's own namespace or one
+// enclosing it.
+func (cm *csWorkspaceMember) sees(path, ns string) bool {
+	if containsString(cm.usings[path], ns) || containsString(cm.globalUsings, ns) {
+		return true
+	}
+	for _, own := range cm.namespaces[path] {
+		if own == ns || strings.HasPrefix(own, ns+".") {
+			return true
+		}
+	}
+	return false
+}
+
+type remoteType struct {
+	member *csWorkspaceMember
+	node   graph.Node
+}
+
+// LinkWorkspaceTypes links C# code in one workspace member to types declared
+// in another, which the per-member index cannot see. It runs after
+// bind.Bind (which clears the overlay) and writes:
+//
+//   - references and inherits edges from a declaration to a type another
+//     member declares, when the name is not declared in the user's own member
+//     and exactly one other member declares it in a namespace the user's file
+//     imports (or is inside);
+//   - calls edges for `x.Method()` where x has that type, to the type's method
+//     and, for an interface or virtual method, to the implementations in that
+//     member;
+//   - one external type node per name for types no member declares
+//     (IPeopleClient from a NuGet package): the first member that uses the
+//     name keeps it, the others link to it.
+//
+// Cross-member edges go to the overlay; everything is computed from node
+// props, so a rerun with unchanged members gives the same result. The
+// member-local stubs and unresolved call placeholders that these edges
+// replace are removed from the member stores.
+func LinkWorkspaceTypes(members []WorkspaceMember, overlay graph.Store) (WorkspaceTypeStats, error) {
+	var stats WorkspaceTypeStats
+	if overlay == nil || len(members) < 2 {
+		return stats, nil
+	}
+	cms := make([]*csWorkspaceMember, 0, len(members))
+	for _, m := range members {
+		cm, err := loadCSWorkspaceMember(m)
+		if err != nil {
+			return stats, err
+		}
+		cms = append(cms, cm)
+	}
+
+	resolve := func(cm *csWorkspaceMember, path, name string) (remoteType, bool) {
+		if name == "" || len(cm.types[name]) > 0 {
+			return remoteType{}, false
+		}
+		var hits []remoteType
+		for _, other := range cms {
+			if other == cm {
+				continue
+			}
+			for _, t := range other.types[name] {
+				nss := other.namespaces[t.Path]
+				visible := len(nss) == 0
+				for _, ns := range nss {
+					if cm.sees(path, ns) {
+						visible = true
+					}
+				}
+				if visible {
+					hits = append(hits, remoteType{member: other, node: t})
+				}
+			}
+		}
+		if len(hits) != 1 {
+			return remoteType{}, false
+		}
+		return hits[0], true
+	}
+
+	w := overlayWriter{overlay: overlay}
+
+	// owner is the member that keeps the external node for a name.
+	owner := map[string]*csWorkspaceMember{}
+	// stale lists, per member, the local external stubs another node replaces.
+	stale := map[*csWorkspaceMember]map[string]bool{}
+	markStale := func(cm *csWorkspaceMember, name string) {
+		if !cm.externals[name] {
+			return
+		}
+		if stale[cm] == nil {
+			stale[cm] = map[string]bool{}
+		}
+		stale[cm][name] = true
+	}
+	shared := map[string]bool{}
+
+	for _, cm := range cms {
+		for _, user := range cm.users {
+			for _, spec := range []struct {
+				prop string
+				typ  graph.EdgeType
+			}{
+				{parse.PropTypeRefs, parse.EdgeReferences},
+				{parse.PropSupertypes, parse.EdgeInherits},
+			} {
+				for _, name := range strings.Split(user.Props[spec.prop], ",") {
+					name = strings.TrimSpace(name)
+					if name == "" || len(cm.types[name]) > 0 {
+						continue
+					}
+					if rt, ok := resolve(cm, user.Path, name); ok {
+						added, err := w.put(user, rt.node, spec.typ, map[string]string{
+							parse.PropProvenance: parse.ProvenanceInferred,
+							"match":              "cs_type",
+						})
+						if err != nil {
+							return stats, err
+						}
+						if added {
+							stats.TypeEdges++
+						}
+						markStale(cm, name)
+						continue
+					}
+					if !externalTypeCandidate(name) {
+						continue
+					}
+					first, ok := owner[name]
+					if !ok {
+						owner[name] = cm
+						first = cm
+					}
+					stub := externalTypeNode(first.Name, name)
+					if first == cm {
+						// Make sure the kept stub and its local edge exist
+						// even when this member's index did not rerun.
+						if err := cm.Store.PutNode(stub); err != nil {
+							return stats, err
+						}
+						cm.externals[name] = true
+						if err := cm.Store.PutEdge(graph.Edge{From: user.ID, To: stub.ID, Type: spec.typ,
+							Props: map[string]string{parse.PropProvenance: parse.ProvenanceInferred}}); err != nil {
+							return stats, err
+						}
+						continue
+					}
+					shared[name] = true
+					if _, err := w.put(user, stub, spec.typ, map[string]string{
+						parse.PropProvenance: parse.ProvenanceInferred,
+						"match":              "external_type",
+					}); err != nil {
+						return stats, err
+					}
+					markStale(cm, name)
+				}
+			}
+		}
+	}
+	stats.SharedExternal = len(shared)
+
+	for _, cm := range cms {
+		n, err := linkWorkspaceCalls(cm, resolve, &w)
+		if err != nil {
+			return stats, err
+		}
+		stats.CallEdges += n
+	}
+
+	for cm, names := range stale {
+		for name := range names {
+			if owner[name] == cm {
+				continue
+			}
+			if err := cm.Store.DeleteNode(ExternalTypeID(name)); err != nil && err != graph.ErrNotFound {
+				return stats, err
+			}
+		}
+	}
+	return stats, nil
+}
+
+// linkWorkspaceCalls links `x.Method()` calls in cm whose receiver x has a
+// type declared in another member.
+func linkWorkspaceCalls(cm *csWorkspaceMember, resolve func(*csWorkspaceMember, string, string) (remoteType, bool), w *overlayWriter) (int, error) {
+	added := 0
+	for _, caller := range cm.callers {
+		argLists := parseCallArgs(caller.Props[parse.PropCallArgs])
+		for _, callee := range strings.Split(caller.Props[propCallees], ",") {
+			callee = strings.TrimSpace(callee)
+			qualifier, method := splitCalleeQualifier(callee)
+			if qualifier == "" || method == "" {
+				continue
+			}
+			viaSelf := strings.HasPrefix(qualifier, "this.")
+			recv := strings.TrimPrefix(qualifier, "this.")
+			if strings.Contains(recv, ".") {
+				continue
+			}
+			types := varTypes(caller, recv, viaSelf, cm.propTypes, cm.hier)
+			if len(types) != 1 {
+				continue
+			}
+			typ := csBareTypeName(types[0])
+			rt, ok := resolve(cm, caller.Path, typ)
+			if !ok {
+				continue
+			}
+			targets := rt.member.methods[rt.node.Name]
+			var named []graph.Node
+			for _, m := range targets {
+				if m.Name == method {
+					named = append(named, m)
+				}
+			}
+			named = narrowByArgCount(named, argLists[callee])
+			if len(named) == 0 {
+				continue
+			}
+			props := map[string]string{parse.PropProvenance: parse.ProvenanceInferred, "match": "cs_typed_receiver"}
+			// linked turns true once the call has an overlay edge; only then
+			// may the local placeholder go, or a failed write would leave
+			// the call with no edge at all.
+			linked := false
+			for _, target := range named {
+				ok, err := w.put(caller, target, parse.EdgeCalls, props)
+				if err != nil {
+					return added, err
+				}
+				if ok {
+					added++
+				}
+				if ok || w.has(caller, target, parse.EdgeCalls) {
+					linked = true
+				}
+				// An interface method or a virtual one also reaches the
+				// implementations in that member.
+				if !rt.member.hier.ifaces[rt.node.Name] && !hasModifier(target, "abstract") && !hasModifier(target, "virtual") {
+					continue
+				}
+				subs := rt.member.hier.descendants(rt.node.Name)
+				sort.Strings(subs)
+				var impls []graph.Node
+				for _, sub := range subs {
+					for _, m := range rt.member.methods[sub] {
+						if m.Name == method && len(splitParams(methodSig(m))) == len(splitParams(methodSig(target))) {
+							impls = append(impls, m)
+						}
+					}
+				}
+				if len(impls) > maxDispatchTargets {
+					continue
+				}
+				for _, impl := range impls {
+					ok, err := w.put(caller, impl, parse.EdgeCalls, map[string]string{
+						parse.PropProvenance: parse.ProvenanceInferred,
+						"match":              "cs_typed_receiver",
+						parse.PropDispatch:   parse.DispatchImplementation,
+						parse.PropVia:        target.Props[uri.PropKey],
+					})
+					if err != nil {
+						return added, err
+					}
+					if ok {
+						added++
+					}
+				}
+			}
+			if !linked {
+				continue
+			}
+			// The local placeholder for the unresolved call is now answered.
+			symID := graph.NodeID("symbol:" + callee)
+			if err := cm.Store.DeleteEdge(caller.ID, symID, parse.EdgeCalls); err != nil && err != graph.ErrNotFound {
+				return added, err
+			}
+			if in, err := cm.Store.InEdges(symID, ""); err == nil && len(in) == 0 {
+				if err := cm.Store.DeleteNode(symID); err != nil && err != graph.ErrNotFound {
+					return added, err
+				}
+			}
+		}
+	}
+	return added, nil
+}
+
+// csBareTypeName strips nullable, array and generic parts and a namespace
+// qualifier: "Acme.ITenantStore?" -> "ITenantStore".
+func csBareTypeName(t string) string {
+	t = strings.TrimSuffix(strings.TrimSpace(t), "?")
+	if i := strings.IndexByte(t, '<'); i >= 0 {
+		t = t[:i]
+	}
+	t = strings.TrimSuffix(t, "[]")
+	if i := strings.LastIndexByte(t, '.'); i >= 0 {
+		t = t[i+1:]
+	}
+	return t
+}
+
+// narrowByArgCount keeps the overloads whose parameter count matches one of
+// the argument lists the caller passes; with no match (optional or params
+// parameters), it keeps them all.
+func narrowByArgCount(methods []graph.Node, argLists [][]string) []graph.Node {
+	if len(methods) <= 1 || len(argLists) == 0 {
+		return methods
+	}
+	var out []graph.Node
+	for _, m := range methods {
+		n := len(splitParams(methodSig(m)))
+		for _, args := range argLists {
+			if len(args) == n {
+				out = append(out, m)
+				break
+			}
+		}
+	}
+	if len(out) == 0 {
+		return methods
+	}
+	return out
+}
+
+// overlayWriter writes cross-member edges between repo:// URI nodes.
+type overlayWriter struct {
+	overlay graph.Store
+	seen    map[[3]string]bool
+}
+
+// has reports whether put already wrote from -> to in this pass.
+func (w *overlayWriter) has(from, to graph.Node, typ graph.EdgeType) bool {
+	return w.seen[[3]string{from.Props[uri.PropKey], to.Props[uri.PropKey], string(typ)}] && from.Props[uri.PropKey] != "" && to.Props[uri.PropKey] != ""
+}
+
+// put writes from -> to; it reports false when either end has no repo://
+// URI or the edge was already written in this pass.
+func (w *overlayWriter) put(from, to graph.Node, typ graph.EdgeType, props map[string]string) (bool, error) {
+	fromURI, toURI := from.Props[uri.PropKey], to.Props[uri.PropKey]
+	if fromURI == "" || toURI == "" {
+		return false, nil
+	}
+	key := [3]string{fromURI, toURI, string(typ)}
+	if w.seen == nil {
+		w.seen = map[[3]string]bool{}
+	}
+	if w.seen[key] {
+		return false, nil
+	}
+	w.seen[key] = true
+	for _, n := range []graph.Node{from, to} {
+		u := n.Props[uri.PropKey]
+		if err := w.overlay.PutNode(graph.Node{
+			ID:    graph.NodeID(u),
+			Kind:  n.Kind,
+			Name:  n.Name,
+			Path:  n.Path,
+			Props: map[string]string{uri.PropKey: u},
+		}); err != nil {
+			return false, err
+		}
+	}
+	if err := w.overlay.PutEdge(graph.Edge{From: graph.NodeID(fromURI), To: graph.NodeID(toURI), Type: typ, Props: props}); err != nil {
+		return false, err
+	}
+	return true, nil
+}

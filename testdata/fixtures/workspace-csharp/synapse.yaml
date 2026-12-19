@@ -1,0 +1,10 @@
+# C# members that use each other's types and one NuGet interface
+# (IPeopleClient) that no member declares. Synthetic code.
+version: 1
+repos:
+  - name: identity
+    path: identity
+  - name: edge
+    path: edge
+  - name: billing
+    path: billing
