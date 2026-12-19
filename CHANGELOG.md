@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.6.0
+
 ### Added
 
 - **String constants in C#, Java and Kotlin are nodes** (C#, Java, Kotlin).
