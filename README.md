@@ -21,7 +21,7 @@ Synapse indexes your repositories with tree-sitter, stores a code graph in an em
 - The author wrote the questions, the answer keys and the fixes, and wrote the fixes after seeing the results. An independent task set would be a better test.
 - The test repos are private, so the original runs cannot be reproduced. The harness in `bench/harness` ships with a small synthetic fixture.
 - Tokens are estimated as characters divided by 4. No live agent ran.
-- Type edges exist for Swift, JavaScript, TypeScript, Python and C#. Go, Java, Kotlin, Ruby, PHP, C, C++ and C# are not benchmarked.
+- Type edges exist for Swift, JavaScript, TypeScript, Python and C#. Go, Java, Kotlin, Ruby, PHP, C, C++, C# and Clojure are not benchmarked.
 - Numbers were measured on `main` before the v0.5.0 tag.
 
 It also indexes **OpenAPI 3.x**, **GraphQL SDL**, and **Protobuf / gRPC** specs into the
@@ -36,7 +36,7 @@ as providers.
 - Go 1.22+ (developed with Go 1.27)
 - A C toolchain (**CGO required** for tree-sitter grammars — see [docs/tree-sitter.md](docs/tree-sitter.md))
 
-Supported source languages: **Go**, **JavaScript/JSX**, **TypeScript/TSX**, **Python**, **Swift**, **Java**, **Kotlin**, **Ruby**, **PHP**, **C**, **C++**, and **C#**. Extension map, grammar packages, and extractor completeness: [docs/tree-sitter.md](docs/tree-sitter.md).
+Supported source languages: **Go**, **JavaScript/JSX**, **TypeScript/TSX**, **Python**, **Swift**, **Java**, **Kotlin**, **Ruby**, **PHP**, **C**, **C++**, **C#**, and **Clojure** (`.clj`, `.cljc`, `.cljs`). Extension map, grammar packages, and extractor completeness: [docs/tree-sitter.md](docs/tree-sitter.md).
 
 ## Language support
 
@@ -47,9 +47,10 @@ Supported source languages: **Go**, **JavaScript/JSX**, **TypeScript/TSX**, **Py
 | Python | Yes; local imports resolve to files | Yes | FastAPI, Flask routes; httpx, requests clients |
 | C# | See [docs/tree-sitter.md](docs/tree-sitter.md) | Yes, from type positions and base lists; `Foo.Bar()` receivers are a guess; not attributes, generic constraints or `nameof` | ASP.NET Core attribute and minimal-API routes; no C# clients yet |
 | Go, Java, Kotlin, Ruby, PHP, C, C++ | See [docs/tree-sitter.md](docs/tree-sitter.md) | Not yet | Not yet |
+| Clojure | Yes; `alias/name`, `:refer` and `:refer :all` calls resolve by namespace, and requires resolve to files. Read by a built-in reader, not tree-sitter. Macros other than the `def` forms are not expanded | Record and protocol names only | Not yet |
 
 Benchmarked so far: Swift, JavaScript, TypeScript, React, Python and Next.js. Not
-benchmarked yet: Go, Java, Kotlin, Ruby, PHP, C, C++ and C#.
+benchmarked yet: Go, Java, Kotlin, Ruby, PHP, C, C++, C# and Clojure.
 
 ## Install
 
