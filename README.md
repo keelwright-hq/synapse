@@ -21,7 +21,7 @@ Synapse indexes your repositories with tree-sitter, stores a code graph in an em
 - The author wrote the questions, the answer keys and the fixes, and wrote the fixes after seeing the results. An independent task set would be a better test.
 - The test repos are private, so the original runs cannot be reproduced. The harness in `bench/harness` ships with a small synthetic fixture.
 - Tokens are estimated as characters divided by 4. No live agent ran.
-- Type edges exist for Swift, JavaScript, TypeScript, Python and C#. Go, Java, Kotlin, Ruby, PHP, C, C++, C# and Clojure are not benchmarked.
+- Type edges exist for Swift, JavaScript, TypeScript, Python, C# and Go. Go, Java, Kotlin, Ruby, PHP, C, C++, C# and Clojure are not benchmarked.
 - Numbers were measured on `main` before the v0.5.0 tag.
 
 It also indexes **OpenAPI 3.x**, **GraphQL SDL**, and **Protobuf / gRPC** specs into the
@@ -47,7 +47,8 @@ Supported source languages: **Go**, **JavaScript/JSX**, **TypeScript/TSX**, **Py
 | Python | Yes; local imports resolve to files | Yes | FastAPI, Flask routes; httpx, requests clients |
 | C# | See [docs/tree-sitter.md](docs/tree-sitter.md) | Yes, from type positions and base lists, also to a type in another workspace member whose namespace the file imports; a type no file declares (a NuGet interface) gets one external node; `Foo.Bar()` receivers are a guess; not attributes, generic constraints or `nameof` | ASP.NET Core attribute and minimal-API routes; no C# clients yet |
 | Ruby | See [docs/tree-sitter.md](docs/tree-sitter.md) | Not yet | Sinatra, Padrino, Grape routes under `config.ru`, `Padrino.mount` and `mount` prefixes, and Rails `routes.rb` (verbs, `namespace`/`scope`, `resources`), with each Rails route linked to its controller method; Faraday, Net::HTTP, HTTParty clients (same-file connections only) |
-| Go, Java, Kotlin, PHP, C, C++ | See [docs/tree-sitter.md](docs/tree-sitter.md) | Not yet | Not yet |
+| Go | See [docs/tree-sitter.md](docs/tree-sitter.md) | `references` from field, embedded, parameter and result types, composite literals, type assertions, generic arguments and conversions, to a type in the same directory or in a repo directory the file imports by path; not the method's own receiver type, dot imports, type aliases, a package-level `var` using a type of its own package, or types outside the repo; no `inherits` | Not yet |
+| Java, Kotlin, PHP, C, C++ | See [docs/tree-sitter.md](docs/tree-sitter.md) | Not yet | Not yet |
 | Clojure | Yes; `alias/name`, `:refer` and `:refer :all` calls resolve by namespace, and requires resolve to files. Read by a built-in reader, not tree-sitter. Macros other than the `def` forms are not expanded | Record and protocol names only | Not yet |
 
 Benchmarked so far: Swift, JavaScript, TypeScript, React, Python and Next.js. Not

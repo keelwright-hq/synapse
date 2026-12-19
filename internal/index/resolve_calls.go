@@ -423,6 +423,16 @@ func (idx *Indexer) resolveTypeEdges(user graph.Node, typesByName, constsByName 
 			if name == "" {
 				continue
 			}
+			if strings.EqualFold(filepath.Ext(user.Path), ".go") {
+				if t, ok := pickGoType(user, name, typesByName, scope); ok {
+					prov := parse.ProvenanceInferred
+					if t.Path == user.Path {
+						prov = parse.ProvenanceExtracted
+					}
+					desired[t.ID] = prov
+				}
+				continue
+			}
 			types := typesByName[name]
 			if len(types) == 0 && external != nil {
 				id, ok, err := external(name)
@@ -1043,7 +1053,8 @@ func implicitSelfReceiver(caller graph.Node) string {
 }
 
 // languageFamily groups files whose type names resolve against each other:
-// Swift; JavaScript and TypeScript; Python; C#. Other languages have no type edges.
+// Swift; JavaScript and TypeScript; Python; C#; Go (resolved by directory
+// and import path, pickGoType); Java and Kotlin; Clojure.
 func languageFamily(p string) string {
 	switch strings.ToLower(filepath.Ext(p)) {
 	case ".swift":
