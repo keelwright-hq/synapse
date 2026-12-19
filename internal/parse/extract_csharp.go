@@ -445,11 +445,24 @@ func csharpNameofType(b *builder, e *tree_sitter.Node) string {
 		if recv == nil {
 			return ""
 		}
-		if recv.Kind() == "member_access_expression" {
-			// Shop.Order.Total: the type is the last part of the receiver.
-			return pick(field(recv, "name"))
+		if recv.Kind() != "member_access_expression" {
+			return pick(recv)
 		}
-		return pick(recv)
+		// Shop.Order.Total: the type is the last part of the receiver, when
+		// every part before it is capitalized too (a namespace).
+		// `request.Command.OrderNumber` names a property path, not a type.
+		for q := field(recv, "expression"); q != nil; q = field(q, "expression") {
+			if q.Kind() == "identifier" {
+				if !looksLikeTypeName(b.text(q)) {
+					return ""
+				}
+				break
+			}
+			if q.Kind() != "member_access_expression" || !looksLikeTypeName(b.text(field(q, "name"))) {
+				return ""
+			}
+		}
+		return pick(field(recv, "name"))
 	}
 	return ""
 }
