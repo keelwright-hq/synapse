@@ -4,6 +4,35 @@
 
 ### Added
 
+- **C# types from another workspace member or a package have users** (C#).
+  `affected` used to miss a type declared in another member (`edge` injecting
+  `ITenantStore` from `identity`) and answered `not found` for an interface
+  from a NuGet package. Now, in a workspace, a C# declaration that uses a type
+  its own member does not declare links to the one type of that name in
+  another member whose namespace the file imports (a `using`, a
+  `global using`, or its own enclosing namespace), and a call through a field
+  or parameter of that type (`_store.Find(id)`) links to that type's method and
+  its implementations in that member. A type no indexed file declares gets one
+  external node (`type:external#IPeopleClient`) shared by every member that
+  uses it. Example: `synapse query affected IPeopleClient --workspace ws`
+  lists `src/PeopleSync.cs` (constructor injection) and `src/Program.cs`
+  (`AddHttpClient<IPeopleClient, PeopleClient>()`). Limits: C# only; a fixed list of
+  common .NET and ASP.NET Core names (`Task`, `List`, `ILogger`,
+  `HttpClient`...) and type parameters get no external node; a fully
+  qualified use (`Identity.Tenants.ITenantStore`) and a `using` alias are not
+  resolved across members; a name declared in two other visible members, or in
+  two files (partial types), stays unlinked; methods of an external type
+  (`_people.ListAsync`) are not nodes; dispatch reaches implementations in the
+  interface's own member only. On the v0.6.0 retest mesh, Synapse now answers
+  7 of 7 tasks (was 4 of 7).
+
+- **`affected` explains an empty answer for a file name** (all languages).
+  When a name resolves to a file's module (`ITenantStore` to `ITenantStore.cs`)
+  because no declaration of that name was parsed in the file, and nothing is
+  affected, the answer adds a `note:` line (`note` in JSON and in the MCP
+  `affected`/`dependencies` tools) saying so and pointing at the
+  `index parse failed` log line as the usual cause.
+
 - **Ruby HTTP routes link to their callers** (Ruby). Sinatra, Padrino and
   Grape routes used to be invisible, so a call to a Ruby service had no
   provider, or bound to a mock. Now routes declared with `get '/x' do`,
