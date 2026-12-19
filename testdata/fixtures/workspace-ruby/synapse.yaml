@@ -4,3 +4,9 @@ repos:
     path: widgets
   - name: reports
     path: reports
+  - name: orders
+    path: orders
+    http:
+      base_env: [ORDERS_URL]
+  - name: storefront
+    path: storefront
