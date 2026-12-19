@@ -24,6 +24,7 @@ import (
 func extractHTTPCSharp(b *builder, root *tree_sitter.Node, module graph.NodeID) {
 	x := &csHTTP{rec: newHTTPRecorder(b, module), b: b, groups: map[string]string{}}
 	x.walk(root)
+	extractHTTPCSharpClients(b, x.rec, root)
 }
 
 type csHTTP struct {
