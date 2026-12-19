@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/keelwright-hq/synapse/internal/graph"
 	"github.com/keelwright-hq/synapse/internal/parse"
@@ -29,6 +30,9 @@ type ServiceSite struct {
 	RouteFile string `json:"route_file,omitempty"` // file declaring the route
 	Match     string `json:"match"`
 	Env       string `json:"env,omitempty"`
+	// Client names the client types or methods (match client_type) the
+	// file uses, comma-separated, from the target's http.clients.
+	Client string `json:"client,omitempty"`
 }
 
 // ServiceLink groups the sites between a member and one other member.
@@ -38,6 +42,7 @@ type ServiceLink struct {
 	Via      string        `json:"via,omitempty"` // for depth > 1: the member it reaches the target through
 	Calls    int           `json:"calls"`         // route-level call sites
 	EnvReads []string      `json:"env_reads,omitempty"`
+	Clients  []string      `json:"clients,omitempty"` // client names used (match client_type)
 	Sites    []ServiceSite `json:"sites"`
 }
 
@@ -79,7 +84,8 @@ func ServiceCalls(store graph.Store, member string) (ServiceResult, error) {
 	res := ServiceResult{Member: member, Direction: "calls"}
 	var callers []graph.Node
 	err = ri.ForEachNodeInRepo(member, func(n graph.Node) bool {
-		if n.Props[parse.PropHTTPClients] != "" || n.Kind == parse.KindModule && n.Props[parse.PropEnvReads] != "" {
+		// Modules hold env_read and client_type edges.
+		if n.Props[parse.PropHTTPClients] != "" || n.Kind == parse.KindModule {
 			callers = append(callers, n)
 		}
 		return true
@@ -183,7 +189,7 @@ func ServiceConsumers(store graph.Store, member string, depth int) (ServiceResul
 func site(repo string, caller graph.Node, target string, end graph.Node, e graph.Edge) ServiceSite {
 	s := ServiceSite{
 		Repo: repo, Path: caller.Path, Symbol: symbolLabel(caller), Target: target,
-		Match: e.Props["match"], Env: e.Props["env"],
+		Match: e.Props["match"], Env: e.Props["env"], Client: e.Props["client"],
 	}
 	s.Line = propInt(e.Props, "line")
 	if s.Line == 0 {
@@ -208,6 +214,12 @@ func addSite(links map[string]*ServiceLink, repo string, depth int, via string, 
 	case s.Env != "" && !containsString(l.EnvReads, s.Env):
 		l.EnvReads = append(l.EnvReads, s.Env)
 		sort.Strings(l.EnvReads)
+	}
+	for _, c := range strings.Split(s.Client, ",") {
+		if c != "" && !containsString(l.Clients, c) {
+			l.Clients = append(l.Clients, c)
+			sort.Strings(l.Clients)
+		}
 	}
 	l.Sites = append(l.Sites, s)
 }

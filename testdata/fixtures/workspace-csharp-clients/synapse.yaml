@@ -1,0 +1,21 @@
+# A generated people client from a NuGet package (IPeopleClient,
+# AddPeopleClient) that edge uses with no URL in its code. people lists the
+# client names, so edge's files link to people. billing declares its own
+# IPeopleClient, which is not the package's. Synthetic code.
+version: 1
+repos:
+  - name: people
+    path: people
+    http:
+      clients: [IPeopleClient, AddPeopleClient]
+  - name: edge
+    path: edge
+  - name: billing
+    path: billing
+  # orders ships its client in its own repo: IOrdersClient is declared here
+  # and orders serves routes, so edge links to it with no clients list.
+  - name: orders
+    path: orders
+  # contracts declares IAuditClient but serves no routes: not a service.
+  - name: contracts
+    path: contracts

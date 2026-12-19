@@ -178,13 +178,15 @@ func walkCSharp(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 		csharpQualifiedConstRef(b, n, ownerOr(current, module))
 
 	case "invocation_expression":
-		if current != "" {
+		// A call in top-level statements (Program.cs with minimal hosting:
+		// builder.Services.AddPeopleClient()) belongs to the module.
+		if caller := ownerOr(current, module); caller != "" {
 			if name := csharpInvocationName(b, n); name != "" {
 				sid := symbolID(name)
 				b.put(graph.Node{ID: sid, Kind: KindSymbol, Name: name})
-				b.edge(current, sid, EdgeCalls)
+				b.edge(caller, sid, EdgeCalls)
 				if !strings.ContainsAny(name, ",()") {
-					b.addListProp(current, PropCallArgs, name+"("+strings.Join(csharpArgKinds(b, field(n, "arguments")), ";")+")")
+					b.addListProp(caller, PropCallArgs, name+"("+strings.Join(csharpArgKinds(b, field(n, "arguments")), ";")+")")
 				}
 			}
 		}

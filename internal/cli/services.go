@@ -122,6 +122,9 @@ func writeServiceLink(out io.Writer, member string, l rank.ServiceLink, sites in
 	if len(l.EnvReads) > 0 {
 		parts = append(parts, "env="+strings.Join(l.EnvReads, ","))
 	}
+	if len(l.Clients) > 0 {
+		parts = append(parts, "clients="+strings.Join(l.Clients, ","))
+	}
 	if l.Via != "" {
 		parts = append(parts, "via="+l.Via)
 	}
@@ -154,6 +157,8 @@ func writeServiceLink(out io.Writer, member string, l rank.ServiceLink, sites in
 			target += fmt.Sprintf("%s (%s)", s.Route, s.RouteFile)
 		} else if s.Env != "" {
 			target += "via " + s.Env
+		} else if s.Client != "" {
+			target += "via " + s.Client
 		}
 		target = strings.TrimSpace(target)
 		if target == "" {
