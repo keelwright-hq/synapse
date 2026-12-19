@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.6.1
+
 ### Breaking
 
 - **`query co-changes --json` prints an object, not an array** (all
