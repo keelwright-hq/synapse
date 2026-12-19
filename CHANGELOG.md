@@ -2,6 +2,56 @@
 
 ## Unreleased
 
+### Added
+
+- **C# `HttpClient` calls link to the routes they call** (C#). A C# service
+  calling another member through `HttpClient` had no `consumes` edge, so
+  `query services --calls-from storefront` listed nothing. Now
+  `GetAsync`, `GetStringAsync`, `GetFromJsonAsync`, `PostAsync`,
+  `PostAsJsonAsync`, `PutAsync`, `PatchAsync`, `DeleteAsync` (and the other
+  `*Async`/`*AsJsonAsync` forms) and `SendAsync(new HttpRequestMessage(HttpMethod.Post, url))`
+  are client calls, with URLs from literals, `$"..."`, `+`, same-file
+  constants and locals. A `BaseAddress` set in the same file (constructor,
+  `new HttpClient { BaseAddress = ... }`, or `AddHttpClient("name" | <T>, c => ...)`)
+  is joined as HttpClient joins it; `config["Services:Orders"]` gives the
+  token `SERVICES__ORDERS`, the environment variable ASP.NET Core reads for
+  that key, so `base_env: [SERVICES__ORDERS]` declares the target:
+
+  ```csharp
+  _http.BaseAddress = new Uri(config["Services:Orders"]);
+  _http.GetStringAsync($"orders/details/{id}");   // -> orders * /orders/details/{}
+  ```
+
+  Limits: the receiver must be declared `HttpClient` (field, property,
+  parameter, primary constructor) or come from `new HttpClient()` /
+  `CreateClient()` in the file, so `IOrdersClient.GetAsync(id)` is never an
+  HTTP call. A `BaseAddress` set in another file (a typed client registered
+  in `Program.cs`) is not read: those calls link by path only. Refit,
+  RestSharp and Flurl are not read.
+
+- **ASP.NET Core conventional routes** (C#). Controllers routed by
+  `MapControllerRoute` had no routes. Now `MapControllerRoute`,
+  `MapAreaControllerRoute`, `MapDefaultControllerRoute` and `MapRoute`
+  patterns (with `{controller=Home}`, `{action=Index}`, `{id?}`, `{*slug}`,
+  constraints and `defaults: new { controller = ..., action = ... }`) are
+  joined with the public actions of every `*Controller` without an attribute
+  route, in any file of the repo, honouring `[Area]`, `[ActionName]`,
+  `[NonAction]`, the `Async` suffix and `[HttpPost]`-style verbs. Under the
+  default pattern, `HomeController.Index` serves `/`, `/home`, `/home/index`
+  and `/home/index/{}`; `query services --endpoint /orders/details/{id}`
+  names `OrdersController.Details`. Limits: a controller must be named
+  `*Controller`; a pattern built from non-literal strings is skipped.
+
+### Changed
+
+- **ASP.NET Core routes match paths case-insensitively** (C#). A route
+  declared as `[Route("api/Inventory")]` did not match a call to
+  `/api/inventory/{sku}`. Literal segments of routes in `.cs` files now
+  compare ignoring case, as ASP.NET Core does; routes of every other
+  framework still compare exactly. A C# controller with no `[Route]` whose
+  action has a verb without a template (`[HttpGet] Index()`) is now read as
+  conventionally routed instead of a route at `/`.
+
 ## v0.6.1
 
 ### Breaking

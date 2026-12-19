@@ -65,6 +65,15 @@ type httpRoute struct {
 	// test marks a route in test or mock code, kept only with
 	// IncludeTestRoutes. It never stops a call from being inferred.
 	test bool
+	// fold compares literal segments case-insensitively (ASP.NET Core).
+	fold bool
+}
+
+// RouteFoldsCase reports a route whose framework matches paths
+// case-insensitively: ASP.NET Core, so every route declared in a .cs file.
+// Other frameworks (Express, FastAPI, Flask, Rails, Go) match exactly.
+func RouteFoldsCase(routeFile string) bool {
+	return strings.HasSuffix(strings.ToLower(routeFile), ".cs")
 }
 
 type httpMember struct {
@@ -127,6 +136,7 @@ func bindHTTP(opts Options, routes map[string][]graph.Node, write edgeWriter) (H
 				handler: op.Props["handler"],
 				key:     op.Path + "#" + op.Props["route"],
 				test:    op.Props["test"] == "1",
+				fold:    RouteFoldsCase(op.Path),
 			})
 		}
 		hm.common = commonPrefixes(hm.routes)
@@ -402,7 +412,7 @@ func matchSameOrigin(routes []httpRoute, method string, tail []string) (hits []h
 		if r.test || len(r.segs) != len(tail) || !methodsAgree(method, r.method) {
 			continue
 		}
-		if _, _, ok := segmentsMatch(r.segs, tail); ok {
+		if _, _, ok := segmentsMatch(r.segs, tail, r.fold); ok {
 			full = append(full, r)
 		}
 	}
@@ -434,7 +444,7 @@ func matchRoutes(routes []httpRoute, common map[string]bool, method string, tail
 		if common != nil && off > 0 && !common[strings.Join(r.segs[:off], "/")] {
 			continue
 		}
-		lit, specific, ok := segmentsMatch(r.segs[off:], tail)
+		lit, specific, ok := segmentsMatch(r.segs[off:], tail, r.fold)
 		if !ok || specific < minLiteral {
 			continue
 		}
@@ -462,8 +472,9 @@ func matchRoutes(routes []httpRoute, common map[string]bool, method string, tail
 // parameter. A value known only at run time is not taken to be one specific
 // literal: '/widgets/{id}' is not '/widgets/suggest', and a generic helper
 // calling '/api/v1/{type}/{id}' links nowhere. lit counts literal pairs, and
-// specific those that are not generic segments (api, v1, health).
-func segmentsMatch(route, call []string) (lit, specific int, ok bool) {
+// specific those that are not generic segments (api, v1, health). With fold
+// (an ASP.NET Core route), literals compare case-insensitively.
+func segmentsMatch(route, call []string, fold bool) (lit, specific int, ok bool) {
 	if len(route) != len(call) {
 		return 0, 0, false
 	}
@@ -475,10 +486,13 @@ func segmentsMatch(route, call []string) (lit, specific int, ok bool) {
 				return 0, 0, false
 			}
 		case s == "{}":
-		case t != s:
+		case t != s && !(fold && strings.EqualFold(t, s)):
 			return 0, 0, false
 		default:
 			lit++
+			if fold {
+				t = strings.ToLower(t)
+			}
 			if !genericSegment(t) {
 				specific++
 			}
@@ -491,14 +505,15 @@ func segmentsMatch(route, call []string) (lit, specific int, ok bool) {
 // segment rules (see segmentsMatch): the call's path is the route's whole
 // path with at least one specific literal, or a suffix of it with at least
 // two (the base URL supplies the rest). Queries use it to find calls that
-// match an endpoint but were not linked to it.
-func CallMatchesRoute(routePath, callPath string) bool {
+// match an endpoint but were not linked to it. fold is RouteFoldsCase of
+// the route's file.
+func CallMatchesRoute(routePath, callPath string, fold bool) bool {
 	route, call := pathSegments(parse.NormalizeHTTPPath(routePath)), pathSegments(parse.NormalizeHTTPPath(callPath))
 	if len(call) == 0 || len(call) > len(route) {
 		return false
 	}
 	off := len(route) - len(call)
-	_, specific, ok := segmentsMatch(route[off:], call)
+	_, specific, ok := segmentsMatch(route[off:], call, fold)
 	if !ok {
 		return false
 	}
@@ -574,6 +589,9 @@ func commonPrefixes(routes []httpRoute) map[string]bool {
 			count[p]++
 			generic := true
 			for _, s := range r.segs[:k] {
+				if r.fold {
+					s = strings.ToLower(s)
+				}
 				generic = generic && genericSegment(s)
 			}
 			if generic {

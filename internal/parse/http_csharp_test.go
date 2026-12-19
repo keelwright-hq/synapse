@@ -167,3 +167,68 @@ func TestIsTestPath(t *testing.T) {
 		}
 	}
 }
+
+func TestHTTPCSharpConventionalRecords(t *testing.T) {
+	src := `
+app.MapControllerRoute(name: "default", pattern: "{controller=Home}/{action=Index}/{id?}");
+app.MapControllerRoute("blog", "blog/{*slug}", defaults: new { controller = "Blog", action = "Article" });
+app.MapAreaControllerRoute("billing", "Billing", "billing/{controller}/{action=Index}");
+app.MapDefaultControllerRoute();
+routes.MapRoute("legacy", template: "old/{action}", defaults: new { controller = "Legacy" });
+
+public class HomeController : Controller {
+    public IActionResult Index() => View();
+    [HttpPost] public IActionResult Save() => Ok();
+    [HttpGet][HttpHead] public IActionResult Peek() => Ok();
+    [ActionName("Feed")] public Task<IActionResult> RssAsync() => null;
+    [HttpGet("about")] public IActionResult About() => View(); // attribute route
+    [NonAction] public void Helper() {}
+    private IActionResult Hidden() => View();
+    public static IActionResult Make() => null;
+}
+[Area("Billing")] public class InvoicesController : Controller { public IActionResult List() => View(); }
+[ApiController] public class ApiOnlyController : ControllerBase { [HttpGet] public IActionResult Get() => Ok(); }
+public abstract class BaseController : Controller { public IActionResult Shared() => View(); }
+public class Widget { public void Index() {} }
+`
+	res, err := ParseSource(nil, "Program.cs", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pats, acts []string
+	for _, n := range res.Nodes {
+		for _, r := range DecodeRecords(n.Props[PropHTTPCSPatterns]) {
+			pats = append(pats, strings.Join(r, "|"))
+		}
+		for _, r := range DecodeRecords(n.Props[PropHTTPCSActions]) {
+			acts = append(acts, strings.Join(r[:5], "|"))
+		}
+	}
+	sort.Strings(acts)
+	wantPats := []string{
+		"{controller=Home}/{action=Index}/{id?}|||",
+		"blog/{*slug}||Blog|Article",
+		"billing/{controller}/{action=Index}|Billing||",
+		// MapDefaultControllerRoute's record is the first line's: kept once.
+		"old/{action}||Legacy|",
+	}
+	wantActs := []string{
+		"Home|Feed|*||RssAsync",
+		"Home|Index|*||Index",
+		"Home|Peek|GET||Peek",
+		"Home|Peek|HEAD||Peek",
+		"Home|Save|POST||Save",
+		"Invoices|List|*|billing|List",
+	}
+	if strings.Join(pats, "\n") != strings.Join(wantPats, "\n") {
+		t.Errorf("patterns:\n%s\nwant:\n%s", strings.Join(pats, "\n"), strings.Join(wantPats, "\n"))
+	}
+	if strings.Join(acts, "\n") != strings.Join(wantActs, "\n") {
+		t.Errorf("actions:\n%s\nwant:\n%s", strings.Join(acts, "\n"), strings.Join(wantActs, "\n"))
+	}
+	// [HttpGet("about")] on a conventional controller is an attribute route;
+	// [ApiController] with no [Route] keeps its old reading at /.
+	if got := routeRecords(t, "Program.cs", src); strings.Join(got, "\n") != "GET / Get\nGET /about About" {
+		t.Errorf("routes: %q", got)
+	}
+}

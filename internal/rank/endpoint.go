@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/keelwright-hq/synapse/internal/contract/bind"
 	"github.com/keelwright-hq/synapse/internal/graph"
 	"github.com/keelwright-hq/synapse/internal/parse"
 )
@@ -52,19 +53,21 @@ func EndpointServices(store graph.Store, endpoint string) (EndpointResult, error
 	if !ok {
 		return res, fmt.Errorf("rank: endpoint %q is not METHOD /path, /path or a URL", endpoint)
 	}
+	fold := false // an ASP.NET Core route serves it: unlinked calls match case-insensitively
 	for _, member := range ri.MemberNames() {
 		var ops []graph.Node
 		err := ri.ForEachNodeInRepo(member, func(n graph.Node) bool {
 			if n.Kind != parse.KindOperation || n.Props["source"] != "code" {
 				return true
 			}
-			if parse.NormalizeHTTPPath(n.Props["path"]) != path {
+			if p := parse.NormalizeHTTPPath(n.Props["path"]); p != path && !(bind.RouteFoldsCase(n.Path) && strings.EqualFold(p, path)) {
 				return true
 			}
 			if method != "" && method != "*" && method != "ANY" && !strings.EqualFold(n.Props["method"], method) {
 				return true
 			}
 			ops = append(ops, n)
+			fold = fold || bind.RouteFoldsCase(n.Path)
 			return true
 		})
 		if err != nil {
@@ -93,7 +96,7 @@ func EndpointServices(store graph.Store, endpoint string) (EndpointResult, error
 			return list[i].Path < list[j].Path
 		})
 	}
-	res.Unlinked, err = unlinkedEndpointCallers(ri, method, path)
+	res.Unlinked, err = unlinkedEndpointCallers(ri, method, path, fold)
 	if err != nil {
 		return res, err
 	}
