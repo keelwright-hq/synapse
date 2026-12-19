@@ -34,10 +34,11 @@ const (
 	PropWindow     = "git_window"      // "complete" or "truncated"
 	PropMinSupport = "git_min_support" // MinSupport used
 	PropMaxFiles   = "git_max_files"   // MaxFilesPerCommit used (bulk threshold)
+	PropMaxCommits = "git_max_commits" // MaxCommits used (window size in multi-file commits)
 )
 
 var gitProps = []string{PropCommits, PropSolo, PropBulk, PropLowSupport, PropUnindexed,
-	PropHistory, PropScanned, PropWindow, PropMinSupport, PropMaxFiles}
+	PropHistory, PropScanned, PropWindow, PropMinSupport, PropMaxFiles, PropMaxCommits}
 
 // FileStats counts the commits in the scanned window that touched one path.
 type FileStats struct {
@@ -81,6 +82,7 @@ type Report struct {
 	Edges      int    `json:"edges"`
 	MinSupport int    `json:"min_support"`
 	MaxFiles   int    `json:"max_files_per_commit"`
+	MaxCommits int    `json:"max_commits"`
 }
 
 // Degraded returns a one-line description when co-change is partial or was
@@ -130,6 +132,7 @@ func writeFileStats(store graph.Store, rep Report, ws WalkStats, low, unindexed 
 		props[PropWindow] = window
 		props[PropMinSupport] = strconv.Itoa(rep.MinSupport)
 		props[PropMaxFiles] = strconv.Itoa(rep.MaxFiles)
+		props[PropMaxCommits] = strconv.Itoa(rep.MaxCommits)
 		props[PropCommits] = strconv.Itoa(fs.Commits)
 		props[PropSolo] = strconv.Itoa(fs.Solo)
 		props[PropBulk] = strconv.Itoa(fs.Bulk)
@@ -159,6 +162,7 @@ type Explanation struct {
 	Unindexed  int      `json:"partners_not_indexed"`
 	MinSupport int      `json:"min_support"`
 	MaxFiles   int      `json:"max_files_per_commit"`
+	MaxCommits int      `json:"max_commits"`
 	Reasons    []string `json:"reasons"`
 }
 
@@ -183,12 +187,16 @@ func Explain(file graph.Node, found int) Explanation {
 		Unindexed:  atoi(PropUnindexed),
 		MinSupport: atoi(PropMinSupport),
 		MaxFiles:   atoi(PropMaxFiles),
+		MaxCommits: atoi(PropMaxCommits),
 	}
 	if e.MinSupport <= 0 {
 		e.MinSupport = DefaultMinSupport
 	}
 	if e.MaxFiles <= 0 {
 		e.MaxFiles = DefaultMaxFilesPerCommit
+	}
+	if e.MaxCommits <= 0 {
+		e.MaxCommits = DefaultMaxCommits // indexes written before the window was recorded used the default
 	}
 	switch e.History {
 	case StatusNotGit:
@@ -202,7 +210,7 @@ func Explain(file graph.Node, found int) Explanation {
 	}
 	if e.Commits == 0 {
 		if e.Window == "truncated" {
-			e.Reasons = append(e.Reasons, fmt.Sprintf("no commit in the newest %s scanned touched this file", plural(e.Scanned, "commit")))
+			e.Reasons = append(e.Reasons, fmt.Sprintf("no commit in the newest %s scanned touched this file; %s", plural(e.Scanned, "commit"), e.widenHint()))
 		} else if e.History != StatusShallow {
 			e.Reasons = append(e.Reasons, fmt.Sprintf("no commit in history touched this file (%s scanned); it may be uncommitted", plural(e.Scanned, "commit")))
 		}
@@ -221,9 +229,15 @@ func Explain(file graph.Node, found int) Explanation {
 		e.Reasons = append(e.Reasons, fmt.Sprintf("%s changed with it often enough but %s not in the graph (docs, config, or deleted files)", plural(e.Unindexed, "file"), isAre(e.Unindexed)))
 	}
 	if e.Window == "truncated" {
-		e.Reasons = append(e.Reasons, fmt.Sprintf("only the newest %s were scanned", plural(e.Scanned, "commit")))
+		e.Reasons = append(e.Reasons, fmt.Sprintf("only the newest %s were scanned; %s", plural(e.Scanned, "commit"), e.widenHint()))
 	}
 	return e
+}
+
+// widenHint says how large the window was and how to change it.
+func (e Explanation) widenHint() string {
+	return fmt.Sprintf("the window is the newest %s (widen it with `synapse index --cochange-commits N` or cochange.max_commits in synapse.yaml)",
+		plural(e.MaxCommits, "multi-file commit"))
 }
 
 func plural(n int, word string) string {

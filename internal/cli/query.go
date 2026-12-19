@@ -96,17 +96,19 @@ var queryCoChangesCmd = &cobra.Command{
 			return err
 		}
 		var explain *synapsegit.Explanation
-		if queryCoChangeExplain || len(hits) == 0 {
+		if queryJSON || queryCoChangeExplain || len(hits) == 0 {
 			if fileNode, err := rank.CoChangeFileNode(store, args[0]); err == nil {
 				e := synapsegit.Explain(fileNode, len(hits))
 				explain = &e
 			}
 		}
 		if queryJSON {
-			if queryCoChangeExplain {
-				return writeJSON(cmd, map[string]any{"co_changes": hits, "explain": explain})
+			// Always the object form, so scripts see why results are missing
+			// (window, support, single-file commits) without --explain.
+			if hits == nil {
+				hits = []rank.CoChangeHit{}
 			}
-			return writeJSON(cmd, hits)
+			return writeJSON(cmd, map[string]any{"co_changes": hits, "explain": explain})
 		}
 		w := cmd.OutOrStdout()
 		for _, h := range hits {
@@ -645,7 +647,7 @@ func init() {
 	queryNeighborhoodCmd.Flags().BoolVar(&querySnippets, "snippets", false, "Print a snippet line for every hit, not only the seed and its direct neighbors")
 	queryNeighborhoodCmd.Flags().BoolVar(&queryExternal, "external", false, "List unresolved calls (builtins, library calls) as hits instead of one external: line")
 
-	queryCoChangesCmd.Flags().BoolVar(&queryCoChangeExplain, "explain", false, "Show the commit counts behind the result (printed anyway when the result is empty)")
+	queryCoChangesCmd.Flags().BoolVar(&queryCoChangeExplain, "explain", false, "Show the commit counts behind the result (printed anyway when the result is empty; always in --json output)")
 	for _, c := range []*cobra.Command{queryCoChangesCmd, queryHotPathsCmd, queryDocsCmd} {
 		c.Flags().StringVar(&queryRoot, "root", ".", "Repo root")
 		c.Flags().BoolVar(&queryJSON, "json", false, "Emit JSON")

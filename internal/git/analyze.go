@@ -23,6 +23,10 @@ import (
 // bulk formatting or initial-import commits.
 const DefaultMaxFilesPerCommit = 100
 
+// DefaultMaxCommits is the default co-change window: the newest this many
+// multi-file commits are aggregated.
+const DefaultMaxCommits = 500
+
 // DefaultMaxScanCommits caps the total number of commits inspected (including
 // single-file and bulk commits) so Walk remains bounded when recent history
 // contains few multi-file commits.
@@ -98,7 +102,7 @@ func realPath(p string) (string, error) {
 
 // Options configure history walking and co-change aggregation.
 type Options struct {
-	// MaxCommits caps the number of qualifying multi-file commits returned (default: 500).
+	// MaxCommits caps the number of qualifying multi-file commits returned (default: DefaultMaxCommits).
 	MaxCommits int
 	// MaxScanCommits caps total commits inspected before stopping (default: max(4*MaxCommits, 2000)).
 	MaxScanCommits int
@@ -145,7 +149,7 @@ func Walk(repoRoot string, opts Options) ([]CommitFiles, error) {
 func walk(sc scope, opts Options) ([]CommitFiles, WalkStats, error) {
 	st := WalkStats{PerFile: map[string]*FileStats{}}
 	if opts.MaxCommits <= 0 {
-		opts.MaxCommits = 500
+		opts.MaxCommits = DefaultMaxCommits
 	}
 	maxScan := opts.MaxScanCommits
 	if maxScan <= 0 {
@@ -400,7 +404,10 @@ func AnalyzeReport(store graph.Store, repoRoot string, opts Options) Report {
 	if opts.MaxFilesPerCommit <= 0 {
 		opts.MaxFilesPerCommit = DefaultMaxFilesPerCommit
 	}
-	rep := Report{Status: StatusOK, MinSupport: opts.MinSupport, MaxFiles: opts.MaxFilesPerCommit}
+	if opts.MaxCommits <= 0 {
+		opts.MaxCommits = DefaultMaxCommits
+	}
+	rep := Report{Status: StatusOK, MinSupport: opts.MinSupport, MaxFiles: opts.MaxFilesPerCommit, MaxCommits: opts.MaxCommits}
 	sc, err := openScope(repoRoot)
 	if err != nil {
 		rep.Status = StatusNotGit
