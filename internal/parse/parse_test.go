@@ -276,6 +276,7 @@ func TestGoldenFixtures(t *testing.T) {
 		{filepath.Join(root, "kotlin", "sample", "Greeter.kt"), filepath.Join(root, "kotlin", "sample", "Greeter.golden.json")},
 		{filepath.Join(root, "java", "sample", "Overloads.java"), filepath.Join(root, "java", "sample", "Overloads.golden.json")},
 		{filepath.Join(root, "kotlin", "sample", "Overloads.kt"), filepath.Join(root, "kotlin", "sample", "Overloads.golden.json")},
+		{filepath.Join(root, "kotlin", "sample", "FunInterface.kt"), filepath.Join(root, "kotlin", "sample", "FunInterface.golden.json")},
 		{filepath.Join(root, "ruby", "sample", "greet.rb"), filepath.Join(root, "ruby", "sample", "greet.golden.json")},
 		{filepath.Join(root, "php", "sample", "greet.php"), filepath.Join(root, "php", "sample", "greet.golden.json")},
 		{filepath.Join(root, "c", "sample", "greet.c"), filepath.Join(root, "c", "sample", "greet.golden.json")},

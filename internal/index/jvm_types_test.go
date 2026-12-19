@@ -89,3 +89,36 @@ func TestIndexerJVMTypeRefs(t *testing.T) {
 		}
 	}
 }
+
+// SYN-167: a Kotlin `fun interface` is a type: an implementing class
+// inherits it, and parameter, return and SAM-constructor uses reference it.
+func TestIndexerKotlinFunInterface(t *testing.T) {
+	root := filepath.Join("..", "..", "testdata", "fixtures", "kotlin", "sample")
+	store := memory.New()
+	if _, err := index.New(store).Run(root, index.Options{Workers: 2}); err != nil {
+		t.Fatal(err)
+	}
+	const pricer = graph.NodeID("type:FunInterface.kt#Pricer")
+	if n, err := store.GetNode(pricer); err != nil || n.Name != "Pricer" {
+		t.Fatalf("fun interface Pricer not indexed: %v", err)
+	}
+	from := func(typ graph.EdgeType) string {
+		t.Helper()
+		edges, err := store.InEdges(pricer, typ)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, e := range edges {
+			ids = append(ids, string(e.From))
+		}
+		sort.Strings(ids)
+		return strings.Join(ids, " ")
+	}
+	if got, want := from(parse.EdgeInherits), "type:FunInterface.kt#FlatPricer"; got != want {
+		t.Errorf("inherits into Pricer:\n got  %s\n want %s", got, want)
+	}
+	if got, want := from(parse.EdgeReferences), "func:FunInterface.kt#charge(Pricer,Long) func:FunInterface.kt#halfPrice()"; got != want {
+		t.Errorf("references into Pricer:\n got  %s\n want %s", got, want)
+	}
+}

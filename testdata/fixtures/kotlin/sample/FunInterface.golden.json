@@ -1,0 +1,153 @@
+{
+  "path": "kotlin/sample/FunInterface.kt",
+  "lang": "kotlin",
+  "nodes": [
+    {
+      "id": "file:kotlin/sample/FunInterface.kt",
+      "kind": "file",
+      "name": "kotlin/sample/FunInterface.kt",
+      "path": "kotlin/sample/FunInterface.kt"
+    },
+    {
+      "id": "func:kotlin/sample/FunInterface.kt#charge(Pricer,Long)",
+      "kind": "function",
+      "name": "charge",
+      "path": "kotlin/sample/FunInterface.kt",
+      "props": {
+        "end_line": "13",
+        "start_line": "13",
+        "type_refs": "Pricer,Long"
+      }
+    },
+    {
+      "id": "func:kotlin/sample/FunInterface.kt#halfPrice()",
+      "kind": "function",
+      "name": "halfPrice",
+      "path": "kotlin/sample/FunInterface.kt",
+      "props": {
+        "end_line": "15",
+        "start_line": "15",
+        "type_refs": "Pricer"
+      }
+    },
+    {
+      "id": "method:kotlin/sample/FunInterface.kt#FlatPricer.price(Long)",
+      "kind": "method",
+      "name": "price",
+      "path": "kotlin/sample/FunInterface.kt",
+      "props": {
+        "end_line": "10",
+        "start_line": "10",
+        "type_refs": "Long"
+      }
+    },
+    {
+      "id": "method:kotlin/sample/FunInterface.kt#Pricer.price(Long)",
+      "kind": "method",
+      "name": "price",
+      "path": "kotlin/sample/FunInterface.kt",
+      "props": {
+        "end_line": "6",
+        "start_line": "6",
+        "type_refs": "Long"
+      }
+    },
+    {
+      "id": "module:kotlin/sample/FunInterface.kt",
+      "kind": "module",
+      "name": "FunInterface",
+      "path": "kotlin/sample/FunInterface.kt"
+    },
+    {
+      "id": "package:kotlin/sample/FunInterface.kt#demo",
+      "kind": "package",
+      "name": "demo",
+      "path": "kotlin/sample/FunInterface.kt"
+    },
+    {
+      "id": "symbol:Pricer",
+      "kind": "symbol",
+      "name": "Pricer",
+      "path": "kotlin/sample/FunInterface.kt"
+    },
+    {
+      "id": "symbol:pricer.price",
+      "kind": "symbol",
+      "name": "pricer.price",
+      "path": "kotlin/sample/FunInterface.kt"
+    },
+    {
+      "id": "type:kotlin/sample/FunInterface.kt#FlatPricer",
+      "kind": "type",
+      "name": "FlatPricer",
+      "path": "kotlin/sample/FunInterface.kt",
+      "props": {
+        "end_line": "11",
+        "start_line": "9",
+        "supertypes": "Pricer"
+      }
+    },
+    {
+      "id": "type:kotlin/sample/FunInterface.kt#Pricer",
+      "kind": "type",
+      "name": "Pricer",
+      "path": "kotlin/sample/FunInterface.kt",
+      "props": {
+        "end_line": "7",
+        "start_line": "5"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "file:kotlin/sample/FunInterface.kt",
+      "to": "module:kotlin/sample/FunInterface.kt",
+      "type": "contains"
+    },
+    {
+      "from": "func:kotlin/sample/FunInterface.kt#charge(Pricer,Long)",
+      "to": "symbol:pricer.price",
+      "type": "calls"
+    },
+    {
+      "from": "func:kotlin/sample/FunInterface.kt#halfPrice()",
+      "to": "symbol:Pricer",
+      "type": "calls"
+    },
+    {
+      "from": "module:kotlin/sample/FunInterface.kt",
+      "to": "func:kotlin/sample/FunInterface.kt#charge(Pricer,Long)",
+      "type": "contains"
+    },
+    {
+      "from": "module:kotlin/sample/FunInterface.kt",
+      "to": "func:kotlin/sample/FunInterface.kt#halfPrice()",
+      "type": "contains"
+    },
+    {
+      "from": "module:kotlin/sample/FunInterface.kt",
+      "to": "method:kotlin/sample/FunInterface.kt#FlatPricer.price(Long)",
+      "type": "contains"
+    },
+    {
+      "from": "module:kotlin/sample/FunInterface.kt",
+      "to": "method:kotlin/sample/FunInterface.kt#Pricer.price(Long)",
+      "type": "contains"
+    },
+    {
+      "from": "module:kotlin/sample/FunInterface.kt",
+      "to": "package:kotlin/sample/FunInterface.kt#demo",
+      "type": "contains"
+    },
+    {
+      "from": "module:kotlin/sample/FunInterface.kt",
+      "to": "type:kotlin/sample/FunInterface.kt#FlatPricer",
+      "type": "contains"
+    },
+    {
+      "from": "module:kotlin/sample/FunInterface.kt",
+      "to": "type:kotlin/sample/FunInterface.kt#Pricer",
+      "type": "contains"
+    }
+  ]
+}

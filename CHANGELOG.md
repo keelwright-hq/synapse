@@ -88,6 +88,26 @@
 
 ### Fixed
 
+- **Kotlin `fun interface` declarations are indexed** (Kotlin). The vendored
+  Kotlin grammar did not parse the `fun` modifier, so a `fun interface`
+  produced no type, its methods were filed as top-level functions, and
+  `query affected` on it found nothing. The grammar now carries the upstream
+  fix (fwcd/tree-sitter-kotlin#169) on top of v0.3.2. On android/nowinandroid:
+
+  ```
+  $ synapse query affected DemoAssetManager
+  seed=type:core/network/.../demo/DemoAssetManager.kt#DemoAssetManager files=3 symbols=3
+    core/network/src/main/kotlin/JvmUnitTestDemoAssetManager.kt: [inherits] JvmUnitTestDemoAssetManager L28
+    core/network/.../demo/DemoNiaNetworkDataSource.kt: [references] DemoNiaNetworkDataSource L39
+    core/network/.../di/NetworkModule.kt: [references] NetworkModule.providesDemoAssetManager L47
+  ```
+
+  Before, the same query matched only the file and returned `files=0`. No
+  other Kotlin output changes on that repo. Re-index Kotlin repos to pick it
+  up. The grammar is otherwise still v0.3.2: syntax upstream added later,
+  such as context parameters, is not in it, and files that use it rely on
+  tree-sitter's error recovery.
+
 - **`affected` on a Go type lists the code that uses it** (Go). Go struct and
   other type usages produced no `references` edges, so
   `synapse query affected ServiceSite` on this repo returned `files=0`. Now
