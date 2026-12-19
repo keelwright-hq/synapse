@@ -218,7 +218,7 @@ repos:
 
 func TestCoChangeMaxCommits(t *testing.T) {
 	root := t.TempDir()
-	for _, d := range []string{"api", "worker"} {
+	for _, d := range []string{"api", "worker", "zero"} {
 		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -234,6 +234,10 @@ repos:
       max_commits: 50
   - name: worker
     path: worker
+  - name: zero
+    path: zero
+    cochange:
+      max_commits: 0
 `)
 	ws, err := config.Load(root)
 	if err != nil {
@@ -244,6 +248,9 @@ repos:
 	}
 	if got := ws.CoChangeMaxCommits("worker"); got != 2000 {
 		t.Fatalf("worker max_commits = %d, want 2000 (workspace setting)", got)
+	}
+	if got := ws.CoChangeMaxCommits("zero"); got != 0 {
+		t.Fatalf("member max_commits: 0 = %d, want 0 (built-in default, not the workspace value)", got)
 	}
 
 	writeWorkspace(t, root, `

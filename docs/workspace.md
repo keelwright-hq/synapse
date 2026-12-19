@@ -49,7 +49,7 @@ A larger window reads more history, so indexing takes longer.
 Rules:
 
 - `version` must be `1`
-- `cochange.max_commits` must be 0 or more (0 or unset uses the default, 500)
+- `cochange.max_commits` must be 0 or more. 0 uses the default, 500, even on a member when the workspace sets a value; a member with no `cochange` block uses the workspace value
 - Every repo needs a non-empty `name` and `path`
 - Names must be unique and URL-safe (`[A-Za-z0-9._-]+`)
 - Paths must exist and be directories (resolved relative to the yaml file)

@@ -48,9 +48,11 @@ type CoChange struct {
 }
 
 // CoChangeMaxCommits returns the co-change window for a member: the member's
-// own setting, else the workspace setting, else 0 (use the default).
+// own setting, else the workspace setting, else 0 (use the default). A member
+// that sets max_commits: 0 gets the default even when the workspace sets a
+// value; an unset member (no cochange block) inherits the workspace value.
 func (ws *Workspace) CoChangeMaxCommits(member string) int {
-	if r, err := ws.Lookup(member); err == nil && r.CoChange != nil && r.CoChange.MaxCommits > 0 {
+	if r, err := ws.Lookup(member); err == nil && r.CoChange != nil {
 		return r.CoChange.MaxCommits
 	}
 	if ws.CoChange != nil {
