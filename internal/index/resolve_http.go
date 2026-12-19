@@ -403,7 +403,11 @@ func (idx *Indexer) putRoute(repo string, r routeDef, modules map[string]graph.N
 // a file the route's file imports, else the route file's module (an inline
 // callback, or a handler that cannot be placed).
 func routeHandler(r routeDef, modules map[string]graph.Node, byName map[string][]graph.Node, imported map[string]bool) graph.NodeID {
-	if r.handler != "" {
+	if strings.HasSuffix(r.module, ".rb") && strings.Contains(r.handler, "#") {
+		if id := railsAction(r.handler, byName); id != "" {
+			return id
+		}
+	} else if r.handler != "" {
 		var local, viaImport []graph.Node
 		for _, n := range byName[r.handler] {
 			switch {
@@ -424,6 +428,69 @@ func routeHandler(r routeDef, modules map[string]graph.Node, byName map[string][
 		return m.ID
 	}
 	return ""
+}
+
+// railsAction resolves a Rails route target ("admin/photos#index") to the
+// controller method `index` of Admin::PhotosController, as Rails would:
+//   - a class declared with its full name (`class Admin::PhotosController`,
+//     or `class PhotosController` for "photos#index") outside a
+//     controllers/ tree, or
+//   - a class of the full or the short name (`module Admin; class
+//     PhotosController`, where the receiver is only PhotosController) in the
+//     autoload file controllers/admin/photos_controller.rb.
+//
+// A class with only the short name in another file, or under another module,
+// is not the target: "orders#index" is not Api::V1::OrdersController, and
+// "admin/photos#index" is not a root PhotosController. When the rules leave
+// more than one method, the one in the autoload file wins, else nothing.
+func railsAction(handler string, byName map[string][]graph.Node) graph.NodeID {
+	ctrl, action, _ := strings.Cut(handler, "#")
+	if ctrl == "" || action == "" {
+		return ""
+	}
+	parts := strings.Split(ctrl, "/")
+	var cls []string
+	for _, p := range parts {
+		cls = append(cls, rubyCamelize(p))
+	}
+	short := cls[len(cls)-1] + "Controller"
+	full := strings.Join(append(cls[:len(cls)-1], short), "::")
+	file := "controllers/" + ctrl + "_controller.rb"
+	var inFile, elsewhere []graph.Node
+	for _, n := range byName[action] {
+		if n.Kind != parse.KindMethod || !strings.HasSuffix(n.Path, ".rb") {
+			continue
+		}
+		recv := strings.TrimSuffix(strings.TrimPrefix(string(n.ID), "method:"+n.Path+"#"), "."+action)
+		if recv != full && recv != short {
+			continue
+		}
+		switch {
+		case n.Path == file || strings.HasSuffix(n.Path, "/"+file):
+			inFile = append(inFile, n)
+		case recv == full && !strings.HasPrefix(n.Path, "controllers/") && !strings.Contains(n.Path, "/controllers/"):
+			elsewhere = append(elsewhere, n)
+		}
+	}
+	switch {
+	case len(inFile) == 1:
+		return inFile[0].ID
+	case len(inFile) == 0 && len(elsewhere) == 1:
+		return elsewhere[0].ID
+	}
+	return ""
+}
+
+// rubyCamelize is Rails' camelize for one path segment: admin_users ->
+// AdminUsers.
+func rubyCamelize(s string) string {
+	var sb strings.Builder
+	for _, part := range strings.Split(s, "_") {
+		if part != "" {
+			sb.WriteString(strings.ToUpper(part[:1]) + part[1:])
+		}
+	}
+	return sb.String()
 }
 
 type httpWrapper struct {

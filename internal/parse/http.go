@@ -441,6 +441,15 @@ func (r *httpRecorder) direct(method string, url strVal, extraTokens []string, l
 		EncodeRecord("direct", "", "", method, JoinTokens(originTokens(tokens, origin)), tail, "", strconv.Itoa(line)))
 }
 
+// wrapperDef marks the function at scopeFn as a wrapper that sends a request
+// to the path in its parameter param, with a base named by tokens (written
+// as given: AbsoluteURLToken survives).
+func (r *httpRecorder) wrapperDef(scopeFn *tree_sitter.Node, param int, method string, tokens []string) {
+	if owner := r.ownerOfSpan(scopeFn); owner != "" {
+		r.b.addListProp(owner, PropHTTPWrapper, EncodeRecord(strconv.Itoa(param), method, JoinTokens(tokens)))
+	}
+}
+
 // wrapperCall records a call that passes a path (or the caller's own path
 // parameter) to a function that may be an HTTP wrapper.
 func (r *httpRecorder) wrapperCall(callee string, arg int, method string, url strVal, line int, scopeFn *tree_sitter.Node) {

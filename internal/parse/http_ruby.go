@@ -24,7 +24,8 @@ const RubyRouterPrefix = "::"
 // routing block), so request specs calling `get '/x'` are not routes.
 func extractHTTPRuby(b *builder, root *tree_sitter.Node, module graph.NodeID) {
 	x := &rbHTTP{rec: newHTTPRecorder(b, module), b: b, routers: map[string]*rbRouter{}}
-	x.walk(root, rbCtx{})
+	x.walk(root, rbCtx{rack: railsRoutesFile(b.path), inRails: railsRoutesFile(b.path)})
+	extractHTTPRubyClients(b, x.rec, root)
 	names := make([]string, 0, len(x.routers))
 	for name := range x.routers {
 		names = append(names, name)
@@ -76,6 +77,9 @@ type rbCtx struct {
 	// config.ru `map '/x' do` prefix, and whether `run`/`mount` are read here.
 	mapPrefix string
 	rack      bool
+	// Rails routing DSL (a routes.draw block or a config/routes/ file).
+	inRails bool
+	rails   railsCtx
 }
 
 const rubySinatraClassic = RubyRouterPrefix + "Sinatra::Application"
@@ -145,6 +149,10 @@ func rbBlockBody(call *tree_sitter.Node) *tree_sitter.Node {
 }
 
 func (x *rbHTTP) call(n *tree_sitter.Node, ctx rbCtx) {
+	if ctx.inRails {
+		x.railsCall(n, ctx)
+		return
+	}
 	method := x.b.text(field(n, "method"))
 	recv := field(n, "receiver")
 	hasBlock := field(n, "block") != nil
@@ -167,9 +175,17 @@ func (x *rbHTTP) call(n *tree_sitter.Node, ctx rbCtx) {
 				}
 			}
 		case method == "draw" && hasBlock:
-			// Rails.application.routes.draw do mount Api::Root => '/api' end
+			// Rails.application.routes.draw do ... end, or an engine's
+			// Admin::Engine.routes.draw.
 			inner := ctx
 			inner.rack, inner.router = true, ""
+			if router, ok := x.railsDrawRouter(recv); ok {
+				inner.inRails, inner.router, inner.prefix = true, router, ""
+				inner.rails = railsCtx{module: railsEngineModule(router)}
+				if router != "" {
+					x.router(router).declared = true
+				}
+			}
 			x.walk(rbBlockBody(n), inner)
 		}
 		return
@@ -358,9 +374,14 @@ func rbJoin(parts ...string) string {
 	return "/" + strings.Join(keep, "/")
 }
 
-// args splits a call's arguments into positional nodes and keyword options
-// (`map: '/x'`, `:map => '/x'`, `'map' => '/x'`).
+// args splits a call's arguments into positional nodes and keyword options.
 func (x *rbHTTP) args(call *tree_sitter.Node) ([]*tree_sitter.Node, map[string]*tree_sitter.Node) {
+	return rbArgs(x.b, call)
+}
+
+// rbArgs splits a call's arguments into positional nodes and keyword options
+// (`map: '/x'`, `:map => '/x'`, `'map' => '/x'`).
+func rbArgs(b *builder, call *tree_sitter.Node) ([]*tree_sitter.Node, map[string]*tree_sitter.Node) {
 	args := field(call, "arguments")
 	opts := map[string]*tree_sitter.Node{}
 	if args == nil {
@@ -369,14 +390,14 @@ func (x *rbHTTP) args(call *tree_sitter.Node) ([]*tree_sitter.Node, map[string]*
 	var pos []*tree_sitter.Node
 	for i := uint(0); i < args.NamedChildCount(); i++ {
 		a := args.NamedChild(i)
-		if a == nil || a.Kind() == "comment" {
+		if a == nil || a.Kind() == "comment" || a.Kind() == "block_argument" {
 			continue
 		}
 		if a.Kind() == "pair" {
 			key := field(a, "key")
 			switch key.Kind() {
 			case "hash_key_symbol", "simple_symbol", "string":
-				opts[strings.TrimPrefix(unquote(x.b.text(key)), ":")] = field(a, "value")
+				opts[strings.TrimPrefix(unquote(b.text(key)), ":")] = field(a, "value")
 			}
 			continue
 		}

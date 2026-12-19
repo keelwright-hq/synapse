@@ -976,3 +976,98 @@ func TestRunListsFileErrorsAsRepoPath(t *testing.T) {
 		t.Fatalf("file error: %+v / %s", fe, fe)
 	}
 }
+
+// A file that parsed in an earlier run and fails in this one loses its
+// previous nodes, so nothing answers from the old schema; fixing the file
+// brings them back. A file that never parsed has nothing to drop.
+func TestRunDropsPreviousNodesWhenFileFailsToParse(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		store func(t *testing.T) index.Store
+	}{
+		{"memory", func(t *testing.T) index.Store { return memory.New() }},
+		{"badger", func(t *testing.T) index.Store {
+			s, err := badger.Open(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { s.Close() })
+			return s
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			spec := filepath.Join(root, "schema.graphql")
+			const good = "type Query {\n  users: [User!]!\n}\n\ntype User {\n  id: ID!\n}\n"
+			const broken = "type Query {\n  users: [User!]!\n\ntype User {\n"
+			writeGo(t, spec, good)
+			writeGo(t, filepath.Join(root, "ok.go"), "package demo\n\nfunc OK() {}\n")
+			writeGo(t, filepath.Join(root, "never.graphql"), broken)
+			store := tc.store(t)
+			const userURI = "repo://svc/schema.graphql#type:User"
+
+			stats, err := index.New(store).Run(root, index.Options{Repo: "svc", Workers: 2})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stats.Dropped != 0 || len(stats.FileErrors) != 1 || stats.FileErrors[0].Dropped {
+				t.Fatalf("first run: a file never indexed has nothing to drop: %+v", stats)
+			}
+			if _, err := store.GetNodeByURI(userURI); err != nil {
+				t.Fatalf("first run should index User: %v", err)
+			}
+
+			writeGo(t, spec, broken)
+			stats, err = index.New(store).Run(root, index.Options{Repo: "svc", Workers: 2})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stats.Dropped != 1 || stats.Errors != 2 {
+				t.Fatalf("broken run: dropped=%d errors=%d, want 1 and 2", stats.Dropped, stats.Errors)
+			}
+			var fe index.FileError
+			for _, e := range stats.FileErrors {
+				if e.Path == "schema.graphql" {
+					fe = e
+				}
+			}
+			if !fe.Dropped || fe.Op != "parse" || !strings.HasSuffix(fe.String(), "(previous index of this file removed)") {
+				t.Fatalf("file error should say the previous index was removed: %+v / %s", fe, fe)
+			}
+			if _, err := store.GetNodeByURI(userURI); err == nil {
+				t.Fatal("User from the earlier parse is still in the graph")
+			}
+			fps, err := store.ListFingerprints()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := fps["schema.graphql"]; ok {
+				t.Fatal("fingerprint kept for a dropped file")
+			}
+			if _, ok := fps["ok.go"]; !ok {
+				t.Fatal("ok.go should still be indexed")
+			}
+
+			// Unchanged and still broken: nothing left to drop.
+			stats, err = index.New(store).Run(root, index.Options{Repo: "svc", Workers: 2})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stats.Dropped != 0 {
+				t.Fatalf("second broken run dropped again: %+v", stats)
+			}
+
+			writeGo(t, spec, good)
+			stats, err = index.New(store).Run(root, index.Options{Repo: "svc", Workers: 2})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stats.Processed != 1 {
+				t.Fatalf("fixed file should be indexed again: %+v", stats)
+			}
+			if _, err := store.GetNodeByURI(userURI); err != nil {
+				t.Fatalf("User should be back after the fix: %v", err)
+			}
+		})
+	}
+}

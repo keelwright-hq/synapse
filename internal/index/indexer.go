@@ -34,6 +34,11 @@ type Stats struct {
 	Skipped   int `json:"skipped"`
 	Deleted   int `json:"deleted"`
 	Errors    int `json:"errors"`
+	// Dropped counts files indexed by an earlier run that failed to read or
+	// parse in this one. Their previous nodes and edges were removed, so no
+	// query, HTTP binding, doc link or co-change answer uses stale code.
+	// Each is also in FileErrors, with Dropped set.
+	Dropped int `json:"dropped,omitempty"`
 	// Unsupported lists source files of languages with no parser, which the
 	// run left out of the graph.
 	Unsupported []parse.SkippedLanguage `json:"unsupported,omitempty"`
@@ -48,12 +53,21 @@ type FileError struct {
 	Path string `json:"path"`
 	Op   string `json:"op"`
 	Err  string `json:"err"`
+	// Dropped is true when the file had been indexed before and its previous
+	// nodes were removed because of this failure.
+	Dropped bool `json:"dropped,omitempty"`
 }
 
 // Ref is the file as repo:path, the form every per-file error line carries.
 func (e FileError) Ref() string { return e.Repo + ":" + e.Path }
 
-func (e FileError) String() string { return e.Ref() + ": " + e.Op + ": " + e.Err }
+func (e FileError) String() string {
+	s := e.Ref() + ": " + e.Op + ": " + e.Err
+	if e.Dropped {
+		s += " (previous index of this file removed)"
+	}
+	return s
+}
 
 // Options configure Indexer.Run.
 type Options struct {
@@ -230,12 +244,13 @@ func (idx *Indexer) Run(root string, opts Options) (Stats, error) {
 		errs   []error
 	)
 	var fileErrs []FileError
-	fileFailed := func(path, op string, err error) {
-		fe := FileError{Repo: repo, Path: path, Op: op, Err: err.Error()}
+	recordFailure := func(path, op string, err error, dropped bool) {
+		fe := FileError{Repo: repo, Path: path, Op: op, Err: err.Error(), Dropped: dropped}
 		errs = append(errs, fmt.Errorf("%s: %w", fe.Ref()+": "+op, err))
 		fileErrs = append(fileErrs, fe)
-		log.Error("index "+op+" failed", "file", fe.Ref(), "path", path, "err", err)
+		log.Error("index "+op+" failed", "file", fe.Ref(), "path", path, "err", err, "dropped", dropped)
 	}
+	fileFailed := func(path, op string, err error) { recordFailure(path, op, err, false) }
 
 	inc := func(field *int) {
 		statMu.Lock()
@@ -243,15 +258,40 @@ func (idx *Indexer) Run(root string, opts Options) (Stats, error) {
 		statMu.Unlock()
 	}
 
+	// unreadable handles a file that is on disk but could not be read or
+	// parsed. If an earlier run indexed it, its nodes describe code that is
+	// no longer there, so they are removed, as for a deleted file; the next
+	// run that parses the file indexes it again. Keeping them and marking
+	// them stale would need every reader (ranking, HTTP binding, doc links,
+	// co-change, MCP) to honour the mark, and one that missed it would
+	// answer from old code without saying so.
+	unreadable := func(path, op string, err error) {
+		dropped := false
+		var dropErr error
+		if _, ok := existing[path]; ok {
+			if dropErr = idx.deleteFile(path); dropErr == nil {
+				dropped = true
+				inc(&stats.Dropped)
+			}
+		}
+		errMu.Lock()
+		recordFailure(path, op, err, dropped)
+		if dropErr != nil {
+			fileFailed(path, "drop", dropErr)
+		}
+		errMu.Unlock()
+		inc(&stats.Errors)
+		if dropErr != nil {
+			inc(&stats.Errors)
+		}
+	}
+
 	worker := func() {
 		defer wg.Done()
 		for j := range jobs {
 			hash, err := hashFile(j.absPath)
 			if err != nil {
-				errMu.Lock()
-				fileFailed(j.relPath, "hash", err)
-				errMu.Unlock()
-				inc(&stats.Errors)
+				unreadable(j.relPath, "hash", err)
 				continue
 			}
 			prev, ok, err := idx.store.GetFingerprint(j.relPath)
@@ -282,10 +322,7 @@ func (idx *Indexer) Run(root string, opts Options) (Stats, error) {
 				res, err = parse.ParseFile(reg, j.absPath)
 			}
 			if err != nil {
-				errMu.Lock()
-				fileFailed(j.relPath, "parse", err)
-				errMu.Unlock()
-				inc(&stats.Errors)
+				unreadable(j.relPath, "parse", err)
 				continue
 			}
 			if res.Skipped {
@@ -340,7 +377,7 @@ func (idx *Indexer) Run(root string, opts Options) (Stats, error) {
 		log.Info("index deleted", "path", path)
 	}
 
-	if stats.Processed > 0 || stats.Deleted > 0 {
+	if stats.Processed > 0 || stats.Deleted > 0 || stats.Dropped > 0 {
 		if err := idx.resolveCalls(log); err != nil {
 			errs = append(errs, fmt.Errorf("resolve calls: %w", err))
 			stats.Errors++
@@ -378,6 +415,7 @@ func (idx *Indexer) Run(root string, opts Options) (Stats, error) {
 		"skipped", stats.Skipped,
 		"deleted", stats.Deleted,
 		"errors", stats.Errors,
+		"dropped", stats.Dropped,
 	)
 	if len(errs) > 0 && stats.Processed == 0 && stats.Skipped == 0 && stats.Deleted == 0 {
 		return stats, errs[0]

@@ -100,3 +100,38 @@ func TestResolveRubyConst(t *testing.T) {
 		}
 	}
 }
+
+func TestRailsAction(t *testing.T) {
+	m := func(path, recv, name string) graph.Node {
+		return graph.Node{ID: graph.NodeID("method:" + path + "#" + recv + "." + name), Kind: parse.KindMethod, Name: name, Path: path}
+	}
+	byName := map[string][]graph.Node{
+		"index": {
+			m("app/controllers/photos_controller.rb", "PhotosController", "index"),
+			m("app/controllers/admin/photos_controller.rb", "PhotosController", "index"), // module Admin; class PhotosController
+			m("app/controllers/api/v1/orders_controller.rb", "Api::V1::OrdersController", "index"),
+			m("lib/legacy/reports.rb", "ReportsController", "index"), // full name outside controllers/
+		},
+		"show": {
+			m("lib/photo.rb", "Photo", "show"),
+			m("app/controllers/photos_controller.rb", "PhotosController", "show"), // only a root class
+		},
+		"stats": {m("app/controllers/admin/dashboard_controller.rb", "Admin::DashboardController", "stats")},
+	}
+	for handler, want := range map[string]string{
+		"photos#index":          "method:app/controllers/photos_controller.rb#PhotosController.index",
+		"admin/photos#index":    "method:app/controllers/admin/photos_controller.rb#PhotosController.index",
+		"api/v1/orders#index":   "method:app/controllers/api/v1/orders_controller.rb#Api::V1::OrdersController.index",
+		"reports#index":         "method:lib/legacy/reports.rb#ReportsController.index",
+		"admin/dashboard#stats": "method:app/controllers/admin/dashboard_controller.rb#Admin::DashboardController.stats",
+		"orders#index":          "", // Api::V1::OrdersController is not OrdersController
+		"admin/photos#show":     "", // a root PhotosController is not Admin::PhotosController
+		"dashboard#stats":       "", // nor is Admin::DashboardController DashboardController
+		"photos#missing":        "",
+		"photos":                "",
+	} {
+		if got := string(railsAction(handler, byName)); got != want {
+			t.Errorf("railsAction(%q) = %q, want %q", handler, got, want)
+		}
+	}
+}

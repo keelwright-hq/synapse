@@ -110,3 +110,85 @@ func newQueryCmd() *cobra.Command {
 		t.Fatalf("StatusError references = %+v, want runWorkspaceIndex", refs)
 	}
 }
+
+// A Go call through the receiver (idx.resolve()), a parameter of a type of
+// the same package (s *Store), or a local made from a composite literal
+// (w := &worker{}) resolves to that type's method, even when another type
+// declares a method of the same name. A function used as a value (a struct
+// field, an argument, pkg.Func) gets a references edge.
+func TestIndexerGoReceiverCallsAndFuncValues(t *testing.T) {
+	root := t.TempDir()
+	for _, d := range []string{"app", "handlers", "other"} {
+		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeGo(t, filepath.Join(root, "app/indexer.go"), `package app
+
+import "example.com/demo/handlers"
+
+type Indexer struct{}
+type Store struct{}
+type worker struct{}
+
+func (idx *Indexer) Run() { idx.resolve() }
+func (idx *Indexer) resolve() {}
+func (s *Store) resolve() {}
+func (w worker) resolve() {}
+
+func useStore(s *Store) { s.resolve() }
+
+func useWorker() {
+	w := &worker{}
+	w.resolve()
+}
+
+type Language struct {
+	Extract func(string) string
+}
+
+func extractClojure(s string) string { return s }
+
+func NewRegistry() []Language {
+	run(handlers.Serve)
+	return []Language{{Extract: extractClojure}}
+}
+
+func run(f func()) { f() }
+`)
+	writeGo(t, filepath.Join(root, "handlers/serve.go"), `package handlers
+
+func Serve() {}
+`)
+	// Same names in another package must not be picked.
+	writeGo(t, filepath.Join(root, "other/indexer.go"), `package other
+
+type Indexer struct{}
+
+func (idx *Indexer) resolve() {}
+func extractClojure(s string) string { return s }
+`)
+
+	store := memory.New()
+	if _, err := index.New(store).Run(root, index.Options{Workers: 2}); err != nil {
+		t.Fatal(err)
+	}
+
+	for seed, want := range map[graph.NodeID]string{
+		"method:app/indexer.go#Indexer.resolve":   "Indexer.Run",
+		"method:app/indexer.go#Store.resolve":     "useStore",
+		"method:app/indexer.go#worker.resolve":    "useWorker",
+		"func:app/indexer.go#extractClojure":      "NewRegistry",
+		"func:handlers/serve.go#Serve":            "NewRegistry",
+		"method:other/indexer.go#Indexer.resolve": "",
+		"func:other/indexer.go#extractClojure":    "",
+	} {
+		aff, err := rank.Affected(store, seed, 1, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := impactNames(aff); got != want {
+			t.Errorf("affected by %s = %q, want %q", seed, got, want)
+		}
+	}
+}
