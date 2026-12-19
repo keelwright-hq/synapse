@@ -403,7 +403,11 @@ func (idx *Indexer) putRoute(repo string, r routeDef, modules map[string]graph.N
 // a file the route's file imports, else the route file's module (an inline
 // callback, or a handler that cannot be placed).
 func routeHandler(r routeDef, modules map[string]graph.Node, byName map[string][]graph.Node, imported map[string]bool) graph.NodeID {
-	if r.handler != "" {
+	if strings.HasSuffix(r.module, ".rb") && strings.Contains(r.handler, "#") {
+		if id := railsAction(r.handler, byName); id != "" {
+			return id
+		}
+	} else if r.handler != "" {
 		var local, viaImport []graph.Node
 		for _, n := range byName[r.handler] {
 			switch {
@@ -424,6 +428,61 @@ func routeHandler(r routeDef, modules map[string]graph.Node, byName map[string][
 		return m.ID
 	}
 	return ""
+}
+
+// railsAction resolves a Rails route target ("admin/photos#index") to the
+// controller method: a method `index` of a class PhotosController (or
+// Admin::PhotosController), and when several match, the one in
+// controllers/admin/photos_controller.rb.
+func railsAction(handler string, byName map[string][]graph.Node) graph.NodeID {
+	ctrl, action, _ := strings.Cut(handler, "#")
+	if ctrl == "" || action == "" {
+		return ""
+	}
+	parts := strings.Split(ctrl, "/")
+	var cls []string
+	for _, p := range parts {
+		cls = append(cls, rubyCamelize(p))
+	}
+	short := cls[len(cls)-1] + "Controller"
+	full := strings.Join(append(cls[:len(cls)-1], short), "::")
+	var cands []graph.Node
+	for _, n := range byName[action] {
+		if n.Kind != parse.KindMethod || !strings.HasSuffix(n.Path, ".rb") {
+			continue
+		}
+		recv := strings.TrimSuffix(strings.TrimPrefix(string(n.ID), "method:"+n.Path+"#"), "."+action)
+		if recv == short || recv == full || strings.HasSuffix(full, "::"+recv) || strings.HasSuffix(recv, "::"+short) {
+			cands = append(cands, n)
+		}
+	}
+	if len(cands) == 1 {
+		return cands[0].ID
+	}
+	// Rails' autoload layout: app/controllers/admin/photos_controller.rb.
+	file := "controllers/" + ctrl + "_controller.rb"
+	var byPath []graph.Node
+	for _, n := range cands {
+		if strings.HasPrefix(n.Path, file) || strings.HasSuffix(n.Path, "/"+file) {
+			byPath = append(byPath, n)
+		}
+	}
+	if len(byPath) == 1 {
+		return byPath[0].ID
+	}
+	return ""
+}
+
+// rubyCamelize is Rails' camelize for one path segment: admin_users ->
+// AdminUsers.
+func rubyCamelize(s string) string {
+	var sb strings.Builder
+	for _, part := range strings.Split(s, "_") {
+		if part != "" {
+			sb.WriteString(strings.ToUpper(part[:1]) + part[1:])
+		}
+	}
+	return sb.String()
 }
 
 type httpWrapper struct {

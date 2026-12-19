@@ -17,6 +17,26 @@
 
 ### Added
 
+- **Rails `routes.rb` routes link to their callers and controllers** (Ruby).
+  Only `mount` was read in a Rails routes file, so a call to a Rails service
+  had no provider. Now `Rails.application.routes.draw`, an engine's
+  `Engine.routes.draw` and the `config/routes/*.rb` files `draw(:name)` loads
+  declare routes: `get`/`post`/`put`/`patch`/`delete` with `to:`, `=>`,
+  `controller:`/`action:` and `on:`, `match ... via:`, `root`; prefixes from
+  `namespace` (with `path:`/`module:`), `scope` (a path, `path:`, `module:`,
+  `controller:`) and `controller` blocks; and `resources`/`resource` with
+  `only:`, `except:`, `path:`, `controller:`, `module:`, nesting, `member` and
+  `collection`. Each route's handler is the controller method, found by class
+  name and, when two classes share a name, by `app/controllers/<module>/`
+  path. Example: `namespace :api do namespace :v1 do resources :widgets do
+  collection { get :suggest } end end end` serves `GET /api/v1/widgets/suggest`,
+  and `query services --endpoint /api/v1/widgets/suggest` prints
+  `handled by WidgetsController.suggest (app/controllers/api/v1/widgets_controller.rb:12)`.
+  Limits: concerns, `shallow:`, `path_names:` and a `draw` inside a scope are
+  not followed; optional segments are dropped (`photos(/:id)` is `/photos`);
+  irregular plurals (`resource :person`) get the wrong controller name; an
+  engine route's handler is not given the engine's `isolate_namespace` module.
+
 - **C# types from another workspace member or a package have users** (C#).
   `affected` used to miss a type declared in another member (`edge` injecting
   `ITenantStore` from `identity`) and answered `not found` for an interface
@@ -76,8 +96,7 @@
   in `config.ru` (now indexed), or `mount Api::Root => '/api'` in Grape or
   Rails routes. Example: a Python `httpx.get(f"{WIDGETS_URL}/api/v1/widgets/suggest")`
   in one member lists under `query services --calls-from reports` as
-  `GET /api/v1/widgets/suggest` in the Padrino controller file. Limits: Rails
-  `routes.rb` verbs (`get '/x', to: 'c#a'`) and `resources` are not routes yet;
+  `GET /api/v1/widgets/suggest` in the Padrino controller file. Limits:
   Ruby HTTP clients (Faraday, Net::HTTP, HTTParty) are not extracted; regexp
   routes, a computed path and Padrino `parent:` are skipped; an app class is
   matched by constant name, so two apps with the same unqualified name in

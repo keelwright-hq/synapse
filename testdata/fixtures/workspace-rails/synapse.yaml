@@ -1,0 +1,6 @@
+version: 1
+repos:
+  - name: shop
+    path: shop
+  - name: reports
+    path: reports
