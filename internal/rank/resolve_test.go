@@ -118,3 +118,47 @@ func TestAmbiguousErrorURIRefsAddOnlyTheLine(t *testing.T) {
 		}
 	}
 }
+
+// Retest follow-up: `affected ITenantStore.Find` said "symbol not found".
+// A Type.Member seed matches the declaration part of node IDs, in every
+// language's spelling.
+func TestResolveSeedTypeMember(t *testing.T) {
+	s := memory.New()
+	put := func(id string, kind string, name, path string) {
+		mustPut(t, s, graph.Node{ID: graph.NodeID(id), Kind: kind, Name: name, Path: path})
+	}
+	put("method:src/ITenantStore.cs#ITenantStore.Find(string)", parse.KindMethod, "Find", "src/ITenantStore.cs")
+	put("method:src/SqlTenantStore.cs#SqlTenantStore.Find(string)", parse.KindMethod, "Find", "src/SqlTenantStore.cs")
+	put("method:index/resolve.go#Indexer.resolve", parse.KindMethod, "resolve", "index/resolve.go")
+	put("method:store.cpp#Store.save", parse.KindMethod, "save", "store.cpp")
+	put("method:App.java#App.Inner.run", parse.KindMethod, "run", "App.java")
+	put("method:a.java#Overloaded.go(int)", parse.KindMethod, "go", "a.java")
+	put("method:a.java#Overloaded.go(String)", parse.KindMethod, "go", "a.java")
+	for q, want := range map[string]graph.NodeID{
+		"ITenantStore.Find":    "method:src/ITenantStore.cs#ITenantStore.Find(string)",
+		"ITenantStore.Find()":  "method:src/ITenantStore.cs#ITenantStore.Find(string)",
+		"Indexer.resolve":      "method:index/resolve.go#Indexer.resolve",
+		"(*Indexer).resolve":   "method:index/resolve.go#Indexer.resolve",
+		"Store::save":          "method:store.cpp#Store.save",
+		"Inner.run":            "method:App.java#App.Inner.run",
+		"App.Inner.run":        "method:App.java#App.Inner.run",
+		"Missing.Find":         "",
+		"ITenantStore.Missing": "",
+	} {
+		got, err := rank.ResolveSeed(s, q)
+		if want == "" {
+			if !errors.Is(err, graph.ErrNotFound) {
+				t.Errorf("%s: want not found, got %s %v", q, got, err)
+			}
+			continue
+		}
+		if err != nil || got != want {
+			t.Errorf("%s = %s, %v; want %s", q, got, err, want)
+		}
+	}
+	// Overloads stay a ranked choice.
+	var amb *rank.AmbiguousError
+	if _, err := rank.ResolveSeed(s, "Overloaded.go"); !errors.As(err, &amb) {
+		t.Fatalf("Overloaded.go: want ambiguous, got %v", err)
+	}
+}

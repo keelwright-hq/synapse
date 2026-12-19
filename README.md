@@ -27,8 +27,8 @@ Synapse indexes your repositories with tree-sitter, stores a code graph in an em
 It also indexes **OpenAPI 3.x**, **GraphQL SDL**, and **Protobuf / gRPC** specs into the
 graph and links handlers/clients across repos with `implements` / `consumes` edges.
 Without spec files, it links HTTP routes to client calls found in code: Express, Hono,
-FastAPI, Flask, Next.js and ASP.NET Core routes, and `fetch`, axios, got, ky, httpx and
-requests clients. Routes in test and mock code (MSW handlers, test servers) are not used
+FastAPI, Flask, Next.js and ASP.NET Core routes, and `fetch`, axios, got, ky, httpx,
+requests, Faraday, Net::HTTP and HTTParty clients. Routes in test and mock code (MSW handlers, test servers) are not used
 as providers.
 
 ## Requirements
@@ -46,7 +46,7 @@ Supported source languages: **Go**, **JavaScript/JSX**, **TypeScript/TSX**, **Py
 | JavaScript, TypeScript | Yes; relative imports resolve to files | Yes | Express, Hono, Next.js routes; `fetch`, axios, got, ky clients |
 | Python | Yes; local imports resolve to files | Yes | FastAPI, Flask routes; httpx, requests clients |
 | C# | See [docs/tree-sitter.md](docs/tree-sitter.md) | Yes, from type positions and base lists, also to a type in another workspace member whose namespace the file imports; a type no file declares (a NuGet interface) gets one external node; `Foo.Bar()` receivers are a guess; not attributes, generic constraints or `nameof` | ASP.NET Core attribute and minimal-API routes; no C# clients yet |
-| Ruby | See [docs/tree-sitter.md](docs/tree-sitter.md) | Not yet | Sinatra, Padrino, Grape routes under `config.ru`, `Padrino.mount` and `mount` prefixes, and Rails `routes.rb` (verbs, `namespace`/`scope`, `resources`), with each Rails route linked to its controller method; no Ruby clients yet |
+| Ruby | See [docs/tree-sitter.md](docs/tree-sitter.md) | Not yet | Sinatra, Padrino, Grape routes under `config.ru`, `Padrino.mount` and `mount` prefixes, and Rails `routes.rb` (verbs, `namespace`/`scope`, `resources`), with each Rails route linked to its controller method; Faraday, Net::HTTP, HTTParty clients (same-file connections only) |
 | Go, Java, Kotlin, PHP, C, C++ | See [docs/tree-sitter.md](docs/tree-sitter.md) | Not yet | Not yet |
 | Clojure | Yes; `alias/name`, `:refer` and `:refer :all` calls resolve by namespace, and requires resolve to files. Read by a built-in reader, not tree-sitter. Macros other than the `def` forms are not expanded | Record and protocol names only | Not yet |
 

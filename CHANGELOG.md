@@ -40,6 +40,35 @@
   engine's routes are taken to use `isolate_namespace` (`Billing::Engine`
   routes go to `Billing::` controllers).
 
+- **Ruby HTTP clients link to the routes they call** (Ruby). Ruby code had
+  routes but no client calls, so a Ruby service calling another member showed
+  no link. Now Faraday, Net::HTTP and HTTParty calls are client calls, and a
+  method whose path parameter reaches one is a wrapper. Faraday: connections
+  from `Faraday.new(url: base)` held in a local, an instance variable, a
+  constant or a method (`def conn; @conn ||= Faraday.new(...) end`), their
+  verb calls, `run_request(:get, path, ...)` and `get { |req| req.url path }`;
+  a relative path joins the base path and a path starting with `/` replaces
+  it, as Faraday does. Net::HTTP: `Net::HTTP.get/get_response/post/post_form`,
+  `Net::HTTP::Get.new(path)` (and the other verbs), and `Net::HTTP.new(host)` /
+  `Net::HTTP.start(host) do |http|` instances. HTTParty: `HTTParty.get(url)`
+  and classes that `include HTTParty`, with `base_uri` joined to `get '/x'`,
+  `self.class.get` and `Client.get`. `ENV["X"]` and `ENV.fetch("X")` are now
+  recorded as env reads, so a Ruby member that reads another member's
+  `base_env` gets the declared match. Example: in `testdata/fixtures/workspace-ruby`, after
+  `synapse index --workspace .`,
+  `synapse query services --workspace . --calls-from storefront` lists
+  `WidgetsClient.suggest` (`@conn.get("widgets/suggest")` under
+  `#{WIDGETS_URL}/api/v1`) calling the Padrino route
+  `GET /api/v1/widgets/suggest`, and `OrdersApi.lines` calling the Grape
+  route `GET /api/v2/orders/{}/lines` through `ORDERS_URL`. Limits: other
+  clients (RestClient, Typhoeus, Excon, HTTPX, Sawyer, generated SDKs) are
+  not read; a client created in one file and used in another is not
+  followed; a wrapper's calls keep only the base's tokens, not its base path;
+  an instance variable or local holding a client is matched by name across
+  the whole file; `Net::HTTP::Get.new(path)` takes the host of the instance
+  it is sent through (`http.request(req)` in the same method) or of the
+  file's only Net::HTTP instance, otherwise the path is same-origin.
+
 - **C# types from another workspace member or a package have users** (C#).
   `affected` used to miss a type declared in another member (`edge` injecting
   `ITenantStore` from `identity`) and answered `not found` for an interface
@@ -183,6 +212,37 @@
 
 ### Fixed
 
+- **Go method calls through a receiver, parameter or local link** (Go).
+  `idx.resolveTypeEdges(...)` inside an `Indexer` method gave no calls edge,
+  so `affected resolveTypeEdges` listed 0 files. Now a call `x.M()` links to
+  `T.M` when `x` is the method's receiver, a parameter declared `T`, `*T` or
+  `T[...]`, or a local made with `var x T`, `x := T{...}` or `x := &T{...}`,
+  and `T` is a type of the caller's own package. Indexing this repository at
+  e8f14b5 gives 416 more calls edges than before (and 35 references edges
+  from the next item); no edge that resolved before changes target. Example:
+  `synapse query affected Indexer.resolveTypeEdges` lists
+  `Indexer.resolveCalls`. Limits: a value whose type is in another package
+  (`s graph.Store`), a field chain (`idx.store.PutNode`), a local from a
+  function result (`x := NewT()`) and calls through an interface are still
+  resolved by name only, as before. A func literal inside the function that
+  reuses one of its variable names with another type leaves calls through
+  that name unlinked.
+- **A Go function used as a value is a reference** (Go). A function passed
+  or stored without being called (`Language{ExtractSource: extractClojure}`,
+  `http.HandleFunc("/", handler)`, `run(handlers.Serve)`) had no edge to it.
+  Now it gets a `references` edge from the function (or package-level var)
+  that uses it, so `synapse query affected extractClojure` lists
+  `NewRegistry` in `internal/parse/registry.go`. A bare name links to the one
+  function of that name in the same package, `pkg.Func` to the one in a
+  package named `pkg`. Limits: method values (`idx.handle`) are not linked.
+- **`Type.Method` seeds resolve** (all languages). `query affected
+  ITenantStore.Find` answered `not found`; only a bare name (often ambiguous)
+  or the full ID worked. Now a seed `Type.Member` matches the declaration it
+  names, also written `Type::member`, `(*Type).Method` (Go) or with a
+  trailing `()`, and `Inner.run` finds `Outer.Inner.run` when nothing matches
+  exactly. Overloads (`Find(string)`, `Find(int)`) are still listed as an
+  ambiguous choice. A bare name that matches a declaration still wins over
+  this lookup.
 - **Index errors name the workspace member** (all languages). In
   `index --workspace`, a failed file used to log `path=api/schema.graphql`
   with no member, and each member logged `msg="index complete"`, which read
@@ -200,10 +260,21 @@
   (`index complete:` / `workspace index complete:`, unchanged). A member
   whose every file fails no longer stops `index --workspace`: the later
   members are still indexed and its files are listed like any other.
-  Limit: a parse failure does not remove that file's nodes from an earlier
-  index, so on a re-index a member whose files all fail now keeps its
-  previous graph, and HTTP binding, doc links and co-change still use it.
   The exit code stays non-zero.
+
+- **A file that fails to parse no longer keeps its earlier graph** (all
+  languages and specs). On a re-index, a file that was indexed before and
+  now fails to read or parse used to keep its old nodes and edges, so
+  queries, HTTP binding, doc links and co-change answered from code that was
+  no longer there; a workspace member whose files all failed kept its whole
+  previous graph. Now those nodes are removed, as for a deleted file, and the
+  error line says so:
+  `error: beta:api/schema.graphql: parse: ... (previous index of this file removed)`.
+  `Stats` in JSON gains `dropped`, and each such entry in `file_errors` has
+  `"dropped": true`. The next run that parses the file indexes it again.
+  Limits: until then, callers in other files lose their edges into it, so
+  `affected` on a symbol in that file returns nothing; the `index complete:`
+  summary lines do not count dropped files.
 
 - **A path parameter in a call no longer matches a literal route segment**
   (all languages). `f"/api/v1/widgets/{widget_id}"` used to be linked to

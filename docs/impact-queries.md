@@ -25,7 +25,11 @@ results ([mcp.md](mcp.md)). In a workspace, the walk crosses repos
 | A string constant, by name (`ORDERS_TOPIC`) or by value (`"orders.created"`) | The constant and the code that uses it |
 
 A seed is matched in this order: a `repo://` URI or node ID, then a name, then
-a route, then a constant's value. Routes match by path with parameters by
+a member named by its type, then a route, then a constant's value. A member
+seed is written `Type.Method`, `Type::method` or, in Go, `(*T).Method`
+(`ITenantStore.Find`, `Indexer.resolveTypeEdges`); `Inner.run` finds
+`Outer.Inner.run` when nothing matches exactly, and overloads are listed as
+candidates. Routes match by path with parameters by
 position (`{id}`, `:id`, `<id>`, `[id]`), a case-insensitive method, and no
 trailing slash; a path without a method matches every method on it.
 

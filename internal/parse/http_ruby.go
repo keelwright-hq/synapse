@@ -25,6 +25,7 @@ const RubyRouterPrefix = "::"
 func extractHTTPRuby(b *builder, root *tree_sitter.Node, module graph.NodeID) {
 	x := &rbHTTP{rec: newHTTPRecorder(b, module), b: b, routers: map[string]*rbRouter{}}
 	x.walk(root, rbCtx{rack: railsRoutesFile(b.path), inRails: railsRoutesFile(b.path)})
+	extractHTTPRubyClients(b, x.rec, root)
 	names := make([]string, 0, len(x.routers))
 	for name := range x.routers {
 		names = append(names, name)
@@ -373,9 +374,14 @@ func rbJoin(parts ...string) string {
 	return "/" + strings.Join(keep, "/")
 }
 
-// args splits a call's arguments into positional nodes and keyword options
-// (`map: '/x'`, `:map => '/x'`, `'map' => '/x'`).
+// args splits a call's arguments into positional nodes and keyword options.
 func (x *rbHTTP) args(call *tree_sitter.Node) ([]*tree_sitter.Node, map[string]*tree_sitter.Node) {
+	return rbArgs(x.b, call)
+}
+
+// rbArgs splits a call's arguments into positional nodes and keyword options
+// (`map: '/x'`, `:map => '/x'`, `'map' => '/x'`).
+func rbArgs(b *builder, call *tree_sitter.Node) ([]*tree_sitter.Node, map[string]*tree_sitter.Node) {
 	args := field(call, "arguments")
 	opts := map[string]*tree_sitter.Node{}
 	if args == nil {
@@ -384,14 +390,14 @@ func (x *rbHTTP) args(call *tree_sitter.Node) ([]*tree_sitter.Node, map[string]*
 	var pos []*tree_sitter.Node
 	for i := uint(0); i < args.NamedChildCount(); i++ {
 		a := args.NamedChild(i)
-		if a == nil || a.Kind() == "comment" {
+		if a == nil || a.Kind() == "comment" || a.Kind() == "block_argument" {
 			continue
 		}
 		if a.Kind() == "pair" {
 			key := field(a, "key")
 			switch key.Kind() {
 			case "hash_key_symbol", "simple_symbol", "string":
-				opts[strings.TrimPrefix(unquote(x.b.text(key)), ":")] = field(a, "value")
+				opts[strings.TrimPrefix(unquote(b.text(key)), ":")] = field(a, "value")
 			}
 			continue
 		}

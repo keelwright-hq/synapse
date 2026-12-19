@@ -82,6 +82,7 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 	// pkg.Name resolves when the package is not named after its directory
 	// (go-client/ declaring package client, x/v2 declaring package x).
 	goPkgs := goPackageNames{}
+	goFuncs := map[string][]graph.Node{}
 	var callers, typeUsers []graph.Node
 	existingSymbols := make(map[graph.NodeID]bool)
 	// externals holds the external type stubs (see external_types.go):
@@ -91,6 +92,9 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 	err := idx.store.ForEachNode(func(n graph.Node) bool {
 		switch n.Kind {
 		case parse.KindFunction, parse.KindMethod:
+			if n.Kind == parse.KindFunction && n.Name != "" && strings.EqualFold(filepath.Ext(n.Path), ".go") {
+				goFuncs[n.Name] = append(goFuncs[n.Name], n)
+			}
 			if n.Name != "" {
 				defsByName[n.Name] = append(defsByName[n.Name], n)
 				if n.Props[parse.PropRequirement] == "" {
@@ -340,7 +344,7 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 		if fam != "cs" {
 			ext = nil
 		}
-		if err := idx.resolveTypeEdges(user, typesByFamily[fam], constsByFamily[fam], constScope{imports: importsByFile[user.Path], goPkgs: goPkgs}, ext); err != nil {
+		if err := idx.resolveTypeEdges(user, typesByFamily[fam], constsByFamily[fam], constScope{imports: importsByFile[user.Path], goPkgs: goPkgs, goFuncs: goFuncs}, ext); err != nil {
 			return err
 		}
 	}
@@ -445,7 +449,13 @@ func (idx *Indexer) resolveTypeEdges(user graph.Node, typesByName, constsByName 
 		}
 		if spec.typ == parse.EdgeReferences {
 			for _, ref := range strings.Split(user.Props[parse.PropConstRefs], ",") {
-				c, ok := pickConstant(user, strings.TrimSpace(ref), constsByName, scope)
+				ref = strings.TrimSpace(ref)
+				c, ok := pickConstant(user, ref, constsByName, scope)
+				if !ok {
+					// A Go name that is no constant may be a function used
+					// as a value.
+					c, ok = pickGoFuncValue(user, ref, scope)
+				}
 				if !ok || ((user.Kind == parse.KindModule || user.Kind == parse.KindPackage) && c.Path == user.Path) {
 					continue
 				}
@@ -777,10 +787,10 @@ func addVarTypes(byName map[string][]string, raw string) {
 }
 
 // typedReceiverFamily returns the language family whose extractor records
-// var_types (Swift, C#), or "".
+// var_types (Swift, C#, Go), or "".
 func typedReceiverFamily(p string) string {
 	switch fam := languageFamily(p); fam {
-	case "swift", "cs":
+	case "swift", "cs", "go":
 		return fam
 	}
 	return ""
@@ -822,7 +832,8 @@ func varTypes(caller graph.Node, name string, viaSelf bool, propTypes map[string
 }
 
 // pickTypedReceiver resolves `x.method()` and `self.x.method()` (C#
-// `this.x.method()`) through the declared type of x: a parameter or local of
+// `this.x.method()`, Go `recv.method()`) through the declared type of x: a
+// receiver, parameter or local of
 // the caller, or a stored property or field of the caller's type. It links
 // only when x has exactly one known type and that type declares exactly one
 // method of the name in the caller's language family. A Swift protocol type
@@ -858,9 +869,15 @@ func pickTypedReceiver(caller graph.Node, calleeName string, candidates []graph.
 		return "", nil, false
 	}
 	fam := languageFamily(caller.Path)
+	// Go records only types of the caller's own package, so the method is
+	// declared in the caller's directory.
+	callerDir := filepath.ToSlash(filepath.Dir(caller.Path))
 	declaredOn := func(owners []string) []graph.Node {
 		var match []graph.Node
 		for _, c := range candidates {
+			if fam == "go" && filepath.ToSlash(filepath.Dir(c.Path)) != callerDir {
+				continue
+			}
 			if c.Kind == parse.KindMethod && languageFamily(c.Path) == fam && containsString(owners, methodReceiver(c)) {
 				match = append(match, c)
 			}

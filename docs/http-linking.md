@@ -61,6 +61,9 @@ path, so they don't stop its calls from linking to the real service.
 - `fetch`, injected fetches (`fetchImpl`), `axios` and `axios.create`
   instances, `got`, `ky`, `httpx` / `requests` and `httpx.Client(base_url=…)`
   instances.
+- Ruby: Faraday connections (`Faraday.new(url: base)`; a relative path joins
+  the base path, `/x` replaces it), Net::HTTP, and HTTParty classes with
+  `base_uri`. Connections are followed within one file only.
 - Calls through wrapper functions: a function whose path parameter reaches a
   client (`apiGet(path)`, `request(method, path)`, `BackendClient.get(endpoint)`)
   is a wrapper, and calls to it are client calls. Wrappers of wrappers are
@@ -74,7 +77,7 @@ parameters go. A URL is read as *base + tail*:
 
 - The leading dynamic part is the base. The identifiers it is built from are
   its *tokens*: env var names (`process.env.X`, `import.meta.env.X`,
-  `os.environ["X"]`, `os.getenv("X")`, `config.X`), pydantic settings fields
+  `os.environ["X"]`, `os.getenv("X")`, `ENV["X"]`, `ENV.fetch("X")`, `config.X`), pydantic settings fields
   (`settings.api_url` is `API_URL`, including `validation_alias` names), and
   helper functions, which stand for the env vars they read even from another
   file.
@@ -207,8 +210,6 @@ Ruby routes have their own limits:
   `/photos`). Irregular plurals (`resource :person`) get the wrong controller,
   and an engine's routes are taken to use `isolate_namespace` (handlers of
   `Billing::Engine` routes are `Billing::` controllers).
-- Ruby client calls (Faraday, Net::HTTP, HTTParty) are not recorded, so a Ruby
-  service is linked as a provider only.
 - Regexp routes, computed paths and Padrino `parent:` are skipped.
 - App classes are matched by constant name across the repo. A short name
   (`App`) that fits two classes (`Api::App`, `Admin::App`) is not resolved;
