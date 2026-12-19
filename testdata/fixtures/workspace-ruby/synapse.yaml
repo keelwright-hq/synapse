@@ -1,0 +1,6 @@
+version: 1
+repos:
+  - name: widgets
+    path: widgets
+  - name: reports
+    path: reports

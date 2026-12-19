@@ -8,7 +8,7 @@ them across repos.
 
 ## What is extracted
 
-At parse time, JS/TS, Python and C# files record routes, router mounts and client
+At parse time, JS/TS, Python, C# and Ruby files record routes, router mounts and client
 calls as props on their module and function nodes. At index time Synapse
 resolves them into graph facts.
 
@@ -20,6 +20,7 @@ resolves them into graph facts.
 | FastAPI, Flask | `@router.get(path)`, `@app.route(path, methods=[…])`, `APIRouter(prefix=…)`, `include_router(r, prefix=…)`, `Blueprint(url_prefix=…)`, `register_blueprint` |
 | Next.js | `app/**/route.ts` exporting `GET`/`POST`/…, and `pages/api/**` |
 | ASP.NET Core (C#) | Controller attribute routes: `[Route]` on the class and action, `[HttpGet]`/`[HttpPost]`/`[HttpPut]`/`[HttpDelete]`/`[HttpPatch]`/`[HttpHead]`/`[HttpOptions]` with or without a template, `[controller]`/`[action]`/`[area]` tokens, action templates starting with `/` or `~/`, `[NonAction]` skipped. Minimal APIs: `MapGet`/`MapPost`/`MapPut`/`MapDelete`/`MapPatch`/`MapMethods`, under `MapGroup` prefixes built in the same file (a group variable or a chain) |
+| Sinatra, Padrino, Grape (Ruby) | `get '/x' do` (and other verbs) in an app class or a classic top-level Sinatra file, Sinatra `namespace`. Padrino: `get :name, map: '/x'`, `controllers :name` (also `App.controllers` in another file) with `map:`, `with:` and `:index`. Grape: `prefix`, `version` (path strategy only), `resource`/`resources`/`namespace`/`group`/`segment`, `route_param`. Mounts: `Padrino.mount('Api::App').to('/api')`, `map '/api' do run App end` in `config.ru`, `mount App => '/api'` in a Grape class or Rails `routes.draw` |
 
 - Mount prefixes are composed across files: a mount names an imported router
   (`require('./routes/users')`, `from app.routes import users_router`), which
@@ -173,6 +174,17 @@ ASP.NET Core routes have their own limits:
 - Route matching is case-sensitive, while ASP.NET is not. `[controller]`,
   `[action]` and `[area]` values are lower-cased (`OrdersController` gives
   `orders`); other route text keeps its case.
+
+Ruby routes have their own limits:
+
+- Rails `routes.rb` verbs (`get '/x', to: 'c#a'`) and `resources` are not
+  read; only `mount` in `routes.draw` is.
+- Ruby client calls (Faraday, Net::HTTP, HTTParty) are not recorded, so a Ruby
+  service is linked as a provider only.
+- Regexp routes, computed paths and Padrino `parent:` are skipped.
+- App classes are matched by constant name across the repo. A short name
+  (`App`) that fits two classes (`Api::App`, `Admin::App`) is not resolved;
+  write the full name in the mount.
 
 Two other limits apply:
 
