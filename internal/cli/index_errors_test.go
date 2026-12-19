@@ -66,3 +66,60 @@ func TestWorkspaceIndexErrorsNameTheMember(t *testing.T) {
 		t.Fatalf("summary then error lines expected:\n%s", out)
 	}
 }
+
+// A member whose only file fails must not stop the run: the next member is
+// still indexed and the failed file is listed.
+func TestWorkspaceIndexContinuesPastAllFailedMember(t *testing.T) {
+	ws := t.TempDir()
+	write := func(rel, body string) {
+		t.Helper()
+		p := filepath.Join(ws, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("synapse.yaml", "version: 1\nrepos:\n  - name: beta\n    path: beta\n  - name: gamma\n    path: gamma\n")
+	write("beta/schema.graphql", "type Query {\n")
+	write("gamma/main.go", "package main\n\nfunc main() {}\n")
+
+	cmd := cli.RootCommand()
+	stdout := new(bytes.Buffer)
+	cmd.SetOut(stdout)
+	cmd.SetErr(new(bytes.Buffer))
+	resetPersistentFlags(t, cmd)
+	cmd.SetArgs([]string{"index", "--workspace", filepath.Join(ws, "synapse.yaml"), "--data-dir", t.TempDir()})
+	err := cmd.Execute()
+	out := stdout.String()
+	if err == nil || !strings.Contains(err.Error(), "across 1 repo(s): beta") {
+		t.Fatalf("want the member-level error, got %v\n%s", err, out)
+	}
+	for _, want := range []string{"indexed beta: processed=0", "indexed gamma: processed=1", "workspace index complete:", "error: beta:schema.graphql: parse: "} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestIndexAllFilesFailedListsThem(t *testing.T) {
+	repo := t.TempDir()
+	if err := os.WriteFile(filepath.Join(repo, "schema.graphql"), []byte("type Query {\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(repo)
+	clearDataDirFlag(t)
+	cmd := cli.RootCommand()
+	stdout := new(bytes.Buffer)
+	cmd.SetOut(stdout)
+	cmd.SetErr(new(bytes.Buffer))
+	cmd.SetArgs([]string{"index", ".", "--repo", "solo"})
+	err := cmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), "no file indexed") {
+		t.Fatalf("want an all-failed error, got %v", err)
+	}
+	if !strings.Contains(stdout.String(), "error: solo:schema.graphql: parse: ") {
+		t.Fatalf("missing error line:\n%s", stdout)
+	}
+}

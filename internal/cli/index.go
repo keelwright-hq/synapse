@@ -110,6 +110,11 @@ or per member), to widen or narrow that window.`,
 		}
 		stats, err := idx.Run(path, index.Options{Logger: logger, Repo: repo, Include: include})
 		if err != nil {
+			// Every file failed: list them before giving up.
+			printFileErrors(cmd.OutOrStdout(), stats.FileErrors)
+			if len(stats.FileErrors) > 0 {
+				return fmt.Errorf("index finished with %d error(s); no file indexed", stats.Errors)
+			}
 			return err
 		}
 		var httpStats bind.HTTPStats
@@ -312,7 +317,10 @@ func runWorkspaceIndex(cmd *cobra.Command) error {
 		}
 		stores = append(stores, store)
 		stats, err := index.New(store).Run(member.Path, index.Options{Logger: logger, Repo: member.Name})
-		if err != nil {
+		// A member whose every file failed is one failed member, not the end
+		// of the run: its files are listed after the summary and the other
+		// members are still indexed.
+		if err != nil && len(stats.FileErrors) == 0 {
 			return fmt.Errorf("index workspace member %q: %w", member.Name, err)
 		}
 		fmt.Fprintf(cmd.OutOrStdout(),
