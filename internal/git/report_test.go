@@ -157,10 +157,10 @@ func TestAnalyzeReportShallowClone(t *testing.T) {
 func TestAnalyzeReportNotGitAndUnrecorded(t *testing.T) {
 	s := storeWithFiles(t, "a.py")
 	rep := synapsegit.AnalyzeReport(s, t.TempDir(), synapsegit.Options{})
-	if rep.Status != synapsegit.StatusNotGit || rep.Degraded() != "co-change skipped (no git repository at the index root)" {
+	if rep.Status != synapsegit.StatusNotGit || rep.Degraded() != "co-change skipped (no git repository at or above the index root)" {
 		t.Fatalf("report = %+v", rep)
 	}
-	if e := synapsegit.Explain(fileNode(t, s, "a.py"), 0); !strings.Contains(e.Reasons[0], "no git repository at the index root") {
+	if e := synapsegit.Explain(fileNode(t, s, "a.py"), 0); !strings.Contains(e.Reasons[0], "no git repository at or above the index root") {
 		t.Fatalf("explain = %+v", e)
 	}
 	e := synapsegit.Explain(graph.Node{ID: "file:x.py", Kind: parse.KindFile, Path: "x.py"}, 0)

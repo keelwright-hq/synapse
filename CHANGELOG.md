@@ -26,6 +26,24 @@
   counts are also in the index stats (`unsupported`). Files that are not
   source code (`.txt`, `.edn`, `.sql`) are not counted.
 
+### Fixed
+
+- **Co-change works when you index a subdirectory** (all languages). `synapse
+  index services/api` inside a monorepo used to print `degraded: co-change
+  skipped (no git repository at the index root)` because `.git` sat higher up.
+  Synapse now walks up to the enclosing git repository (linked worktrees and
+  symlinked paths included) and reads only commits that touch the indexed
+  folder, with paths relative to it. Example: in `services/api`,
+  `synapse query co-changes handler.go` lists `store.go` if the two change
+  together. Workspace members that are folders of one repository get the same.
+  Limits: files outside the indexed folder never appear as co-change partners;
+  a commit that touches more than 100 files in the whole repository is still
+  skipped as bulk even if few of them are in the folder; the commit budget
+  (2,000 by default) counts only commits that touch the folder, and at most
+  ten times that many other commits are skipped before the scan stops; renames
+  are not followed. The not-git message now reads "no git repository at or
+  above the index root".
+
 ## v0.6.0
 
 ### Added
