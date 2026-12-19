@@ -215,3 +215,60 @@ repos:
 		}
 	}
 }
+
+func TestCoChangeMaxCommits(t *testing.T) {
+	root := t.TempDir()
+	for _, d := range []string{"api", "worker"} {
+		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeWorkspace(t, root, `
+version: 1
+cochange:
+  max_commits: 2000
+repos:
+  - name: api
+    path: api
+    cochange:
+      max_commits: 50
+  - name: worker
+    path: worker
+`)
+	ws, err := config.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ws.CoChangeMaxCommits("api"); got != 50 {
+		t.Fatalf("api max_commits = %d, want 50 (member setting wins)", got)
+	}
+	if got := ws.CoChangeMaxCommits("worker"); got != 2000 {
+		t.Fatalf("worker max_commits = %d, want 2000 (workspace setting)", got)
+	}
+
+	writeWorkspace(t, root, `
+version: 1
+repos:
+  - name: api
+    path: api
+`)
+	ws, err = config.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ws.CoChangeMaxCommits("api"); got != 0 {
+		t.Fatalf("unset max_commits = %d, want 0 (built-in default)", got)
+	}
+
+	writeWorkspace(t, root, `
+version: 1
+repos:
+  - name: api
+    path: api
+    cochange:
+      max_commits: -1
+`)
+	if _, err := config.Load(root); err == nil || !strings.Contains(err.Error(), "cochange.max_commits") {
+		t.Fatalf("negative max_commits: err = %v", err)
+	}
+}

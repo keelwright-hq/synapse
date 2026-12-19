@@ -22,6 +22,8 @@ const (
 type Workspace struct {
 	Version int    `yaml:"version"`
 	Repos   []Repo `yaml:"repos"`
+	// CoChange sets the git co-change window for every member (optional).
+	CoChange *CoChange `yaml:"cochange,omitempty"`
 	// ConfigPath is the absolute path to the loaded yaml (set by Load).
 	ConfigPath string `yaml:"-"`
 	// ConfigDir is the directory containing the yaml (paths resolve relative to it).
@@ -34,6 +36,27 @@ type Repo struct {
 	Path string `yaml:"path"` // absolute after Load
 	// HTTP declares how other members reach this one over HTTP (optional).
 	HTTP *HTTP `yaml:"http,omitempty"`
+	// CoChange overrides the workspace co-change settings for this member.
+	CoChange *CoChange `yaml:"cochange,omitempty"`
+}
+
+// CoChange configures git co-change analysis during `synapse index`.
+// MaxCommits is how many of the newest multi-file commits are aggregated
+// (0 or unset: the built-in default, 500).
+type CoChange struct {
+	MaxCommits int `yaml:"max_commits,omitempty"`
+}
+
+// CoChangeMaxCommits returns the co-change window for a member: the member's
+// own setting, else the workspace setting, else 0 (use the default).
+func (ws *Workspace) CoChangeMaxCommits(member string) int {
+	if r, err := ws.Lookup(member); err == nil && r.CoChange != nil && r.CoChange.MaxCommits > 0 {
+		return r.CoChange.MaxCommits
+	}
+	if ws.CoChange != nil {
+		return ws.CoChange.MaxCommits
+	}
+	return 0
 }
 
 // HTTP tells the binder which client calls target a member: a call whose base
@@ -83,6 +106,9 @@ func (ws *Workspace) validate() error {
 	if len(ws.Repos) == 0 {
 		return fmt.Errorf("config: %s must list at least one repo under repos:", ws.ConfigPath)
 	}
+	if ws.CoChange != nil && ws.CoChange.MaxCommits < 0 {
+		return fmt.Errorf("config: cochange.max_commits must be 0 or more in %s", ws.ConfigPath)
+	}
 	seen := make(map[string]int, len(ws.Repos))
 	for i := range ws.Repos {
 		r := &ws.Repos[i]
@@ -116,6 +142,9 @@ func (ws *Workspace) validate() error {
 			return fmt.Errorf("config: repos[%d] (%s) path %q is not a directory", i, name, resolved)
 		}
 		r.Path = resolved
+		if r.CoChange != nil && r.CoChange.MaxCommits < 0 {
+			return fmt.Errorf("config: repos[%d] (%s) cochange.max_commits must be 0 or more", i, name)
+		}
 
 		if r.HTTP != nil {
 			for j, env := range r.HTTP.BaseEnv {
