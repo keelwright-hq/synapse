@@ -120,6 +120,41 @@ Because requirements are nodes, a bare name that a protocol and its
 implementations share is ambiguous as a seed. Use the `repo://` ID from the
 error.
 
+## C# types from other members and packages
+
+In a workspace, a C# declaration that uses a type its own member does not
+declare links to that type in another member when exactly one other member
+declares it in a namespace the file can see: a `using` in the file, a
+`global using` in the member, or the file's own or an enclosing namespace.
+A call through a field, property or parameter of that type (`_store.Find(id)`
+with `ITenantStore _store`) links to the type's method, and for an interface,
+abstract or virtual method also to the implementations in that member
+(`calls_impl`).
+
+A C# type that no indexed file declares, such as an interface from a NuGet
+package, gets one external node, `type:external#IPeopleClient`, with no file.
+`affected IPeopleClient` then lists the files that inject, register or
+implement it. In a workspace, the first member that uses the name keeps the
+node and the others link to it. When a declared type and an external node
+share a name, the declared type is the seed.
+
+Limits:
+
+- A fixed list of common .NET and ASP.NET Core names (`Task`, `List`,
+  `ILogger`, `HttpClient`, ...), predefined types and type parameters get no
+  external node.
+- Fully qualified uses (`Identity.Tenants.ITenantStore`) and `using` aliases
+  are not followed across members.
+- A name declared in two visible members, or in two files (partial types),
+  stays unlinked.
+- Methods of an external type (`_people.ListAsync`) are not nodes.
+- Dispatch reaches implementations only in the interface's own member.
+
+When a name only matches a file's module (`ITenantStore` matching
+`ITenantStore.cs`) and nothing is affected because no declaration of that name
+was parsed in the file, the answer adds a `note:` line (`note` in JSON). The
+usual cause is an `index parse failed` line for that file.
+
 ## Events (Inngest)
 
 Code that sends an event is linked to the functions that run on it by a
