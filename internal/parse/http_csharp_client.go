@@ -231,6 +231,8 @@ func (x *csClients) walk(n *tree_sitter.Node, cls *csClass, scope *csScope) {
 		scope = nil
 	case isCSFunction(n):
 		scope = x.scopeOf(n, cls)
+	case n.Kind() == "lambda_expression" || n.Kind() == "anonymous_method_expression":
+		scope = x.lambdaScope(n, scope, cls)
 	case n.Kind() == "invocation_expression":
 		x.call(n, cls, scope)
 	}
@@ -419,17 +421,105 @@ func (x *csClients) topScope(root *tree_sitter.Node) *csScope {
 	return s
 }
 
+// isCSNestedScope reports a lambda, anonymous method or local function: its
+// locals are its own, not the enclosing method's.
+func isCSNestedScope(n *tree_sitter.Node) bool {
+	switch n.Kind() {
+	case "lambda_expression", "anonymous_method_expression", "local_function_statement":
+		return true
+	}
+	return false
+}
+
+// walkLocalScope visits body's nodes without entering nested scopes
+// (isCSNestedScope), body itself excepted.
+func walkLocalScope(body *tree_sitter.Node, fn func(*tree_sitter.Node)) {
+	var visit func(n *tree_sitter.Node, root bool)
+	visit = func(n *tree_sitter.Node, root bool) {
+		if n == nil || !root && isCSNestedScope(n) {
+			return
+		}
+		fn(n)
+		for i := uint(0); i < n.NamedChildCount(); i++ {
+			visit(n.NamedChild(i), false)
+		}
+	}
+	visit(body, true)
+}
+
+// lambdaScope is the scope inside a lambda or anonymous method: the
+// enclosing scope's names (a closure sees them), shadowed by the lambda's
+// own parameters and locals. Calls in it still belong to the enclosing
+// method.
+func (x *csClients) lambdaScope(n *tree_sitter.Node, parent *csScope, cls *csClass) *csScope {
+	if s, ok := x.scopes[n.StartByte()]; ok {
+		return s
+	}
+	s := &csScope{params: map[string]int{}, locals: map[string]*tree_sitter.Node{},
+		clients: map[string]bool{}, bases: map[string]*tree_sitter.Node{}, cls: cls}
+	if parent != nil {
+		s.fn = parent.fn
+		for k, v := range parent.params {
+			s.params[k] = v
+		}
+		for k, v := range parent.locals {
+			s.locals[k] = v
+		}
+		for k, v := range parent.clients {
+			s.clients[k] = v
+		}
+		for k, v := range parent.bases {
+			s.bases[k] = v
+		}
+	}
+	x.scopes[n.StartByte()] = s
+	// The lambda's parameters hide outer names; their values are unknown.
+	shadow := func(p *tree_sitter.Node) {
+		name := x.b.text(field(p, "name"))
+		if p.Kind() == "identifier" || p.Kind() == "implicit_parameter" {
+			name = x.b.text(p)
+		}
+		if name == "" {
+			return
+		}
+		delete(s.params, name)
+		delete(s.locals, name)
+		delete(s.bases, name)
+		s.clients[name] = x.isCSHttpClientType(field(p, "type"))
+		if !s.clients[name] {
+			delete(s.clients, name)
+		}
+		s.locals[name] = p // a known local of unknown value: not the outer one
+	}
+	body := field(n, "body")
+	for i := uint(0); i < n.NamedChildCount(); i++ {
+		c := n.NamedChild(i)
+		if c == nil || body != nil && c.StartByte() == body.StartByte() {
+			break
+		}
+		switch c.Kind() {
+		case "identifier", "implicit_parameter": // x => ..., async x => ...
+			shadow(c)
+		case "parameter_list":
+			for j := uint(0); j < c.NamedChildCount(); j++ {
+				if p := c.NamedChild(j); p != nil && p.Kind() == "parameter" {
+					shadow(p)
+				}
+			}
+		}
+	}
+	x.collectLocals(s, body)
+	return s
+}
+
 // collectLocals records the locals, local clients and BaseAddress
-// assignments in body.
+// assignments in body, not those of lambdas or local functions in it.
 func (x *csClients) collectLocals(s *csScope, body *tree_sitter.Node) {
 	if body == nil {
 		return
 	}
-	walkNamed(body, func(n *tree_sitter.Node) {
+	walkLocalScope(body, func(n *tree_sitter.Node) {
 		switch n.Kind() {
-		case "local_function_statement", "lambda_expression":
-			// Their own declarations are not this method's (walkNamed still
-			// descends; a nested name shadowing ours is rare).
 		case "variable_declaration":
 			typed := x.isCSHttpClientType(field(n, "type"))
 			for j := uint(0); j < n.NamedChildCount(); j++ {

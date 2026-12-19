@@ -145,3 +145,32 @@ public class CatalogClient
 		t.Fatalf("got:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+// Locals of a lambda or local function are their own: a `url` declared in
+// one does not replace the method's `url`, and a lambda parameter hides it.
+func TestHTTPCSharpClientNestedScopes(t *testing.T) {
+	src := `
+public class Jobs
+{
+    private readonly HttpClient _http;
+
+    public async Task Run(IEnumerable<string> ids)
+    {
+        var url = "api/orders/open";
+        var names = ids.Select(i => { var url = "x/y"; return url; });
+        string Local() { var url = "a/b"; return url; }
+        await _http.GetAsync(url);
+        await Task.Run(async () => { var path = "api/jobs/run"; await _http.PostAsync(path, null); });
+        await Task.WhenAll(ids.Select(url => _http.DeleteAsync(url)));
+        await Task.WhenAll(ids.Select(async (string url) => await _http.PutAsync(url, null)));
+    }
+}
+`
+	want := []string{
+		"method:Jobs.cs#Jobs.Run(IEnumerable<string>) http_calls direct|||GET||/api/orders/open||11,direct|||POST||/api/jobs/run||12",
+	}
+	got := httpProps(t, "Jobs.cs", src)
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("got:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}

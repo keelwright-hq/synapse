@@ -26,7 +26,10 @@
   parameter, primary constructor) or come from `new HttpClient()` /
   `CreateClient()` in the file, so `IOrdersClient.GetAsync(id)` is never an
   HTTP call. A `BaseAddress` set in another file (a typed client registered
-  in `Program.cs`) is not read: those calls link by path only. Refit,
+  in `Program.cs`) is not read: those calls link by path only. A wrapper
+  method whose URL is its parameter drops a literal `BaseAddress` path:
+  `GetJson($"invoices/{id}")` on a client based at
+  `https://billing.internal/api/v1/` is recorded as `/invoices/{}`. Refit,
   RestSharp and Flurl are not read.
 
 - **ASP.NET Core conventional routes** (C#). Controllers routed by
@@ -40,7 +43,11 @@
   default pattern, `HomeController.Index` serves `/`, `/home`, `/home/index`
   and `/home/index/{}`; `query services --endpoint /orders/details/{id}`
   names `OrdersController.Details`. Limits: a controller must be named
-  `*Controller`; a pattern built from non-literal strings is skipped.
+  `*Controller`; a pattern built from non-literal strings is skipped. Only
+  the action must be `public`: an `internal` or nested private `*Controller`,
+  which ASP.NET Core does not discover, still gets routes. A partial class is
+  judged per file, so one part with `[Route]` and one without gives both an
+  attribute route and conventional routes.
 
 ### Changed
 
