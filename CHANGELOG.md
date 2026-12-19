@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Fixed
+
+- **`affected` on a Go type lists the code that uses it** (Go). Go struct and
+  other type usages produced no `references` edges, so
+  `synapse query affected ServiceSite` on this repo returned `files=0`. Now
+  field and embedded types, parameter and result types, composite literals,
+  type assertions, generic arguments and conversions (`T(x)`, `pkg.T(x)`)
+  link the declaration that uses them to the type. On this repo the same
+  query returns 5 files and 9 symbols, the same uses `grep` finds.
+  A bare `T` links only to a type in the same directory, and `pkg.T` only to
+  a directory the file imports by path, so a same-named type in another
+  package never matches. Not linked yet: a method's own receiver type (left
+  out on purpose), dot imports (`import . "pkg"`), type aliases
+  (`type A = B`), and packages outside the indexed repo.
+
 ## v0.6.1
 
 ### Breaking

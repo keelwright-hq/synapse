@@ -166,3 +166,68 @@ func isKotlinPath(p string) bool {
 	}
 	return false
 }
+
+// pickGoType resolves one Go type_refs entry. A bare name resolves to the
+// one type of that name in the user's directory (its package). pkg.Name
+// resolves to the one type of that name in another directory that package
+// pkg can name and that the user's file imports by path. Same-named types
+// elsewhere in the repository are never picked. A package-level declaration
+// using a type of its own package says nothing about impact and is skipped.
+func pickGoType(user graph.Node, ref string, typesByName map[string][]graph.Node, scope constScope) (graph.Node, bool) {
+	qualifier, name := "", ref
+	if i := strings.LastIndexByte(ref, '.'); i >= 0 {
+		qualifier, name = ref[:i], ref[i+1:]
+	}
+	if name == "" || strings.Contains(qualifier, ".") {
+		return graph.Node{}, false
+	}
+	userDir := filepath.ToSlash(filepath.Dir(user.Path))
+	if qualifier == "" && user.Kind == parse.KindPackage {
+		return graph.Node{}, false
+	}
+	return onlyOne(typesByName[name], func(c graph.Node) bool {
+		if c.ID == user.ID || !strings.EqualFold(filepath.Ext(c.Path), ".go") {
+			return false
+		}
+		dir := filepath.ToSlash(filepath.Dir(c.Path))
+		if qualifier == "" {
+			return dir == userDir
+		}
+		return dir != userDir && scope.goPkgs.named(dir, qualifier) && goImportsDir(scope.imports, dir)
+	})
+}
+
+// goImportsDir reports whether one of a Go file's import paths ends in the
+// repository directory dir (github.com/acme/app/internal/graph imports
+// internal/graph). A major-version suffix on the import path is ignored.
+func goImportsDir(imports []string, dir string) bool {
+	if dir == "." || dir == "" {
+		return false
+	}
+	for _, imp := range imports {
+		imp = strings.Trim(strings.TrimSpace(imp), "\"`")
+		for {
+			if imp == dir || strings.HasSuffix(imp, "/"+dir) {
+				return true
+			}
+			i := strings.LastIndexByte(imp, '/')
+			if i < 0 || !isGoMajorVersionSeg(imp[i+1:]) {
+				break
+			}
+			imp = imp[:i]
+		}
+	}
+	return false
+}
+
+func isGoMajorVersionSeg(s string) bool {
+	if len(s) < 2 || s[0] != 'v' {
+		return false
+	}
+	for _, r := range s[1:] {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}

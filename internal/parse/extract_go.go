@@ -96,8 +96,10 @@ func walkGo(b *builder, n *tree_sitter.Node, file graph.NodeID, st *goFile, curr
 			walkGo(b, body, file, st, id)
 			// A name the function declares (parameter, receiver, local) shadows
 			// any package constant of that name, so it is not a constant use.
-			b.dropListValues(id, PropConstRefs, goDeclaredNames(b, n))
+			declared := goDeclaredNames(b, n)
+			b.dropListValues(id, PropConstRefs, declared)
 			goVarTypes(b, id, n)
+			goTypeRefs(b, id, n, st, declared, nameNode)
 			return
 		}
 
@@ -124,8 +126,12 @@ func walkGo(b *builder, n *tree_sitter.Node, file graph.NodeID, st *goFile, curr
 			walkGo(b, body, file, st, id)
 			// A name the function declares (parameter, receiver, local) shadows
 			// any package constant of that name, so it is not a constant use.
-			b.dropListValues(id, PropConstRefs, goDeclaredNames(b, n))
+			declared := goDeclaredNames(b, n)
+			b.dropListValues(id, PropConstRefs, declared)
 			goVarTypes(b, id, n)
+			// The receiver's type is left out: every method would otherwise
+			// be listed as a user of its own type.
+			goTypeRefs(b, id, n, st, declared, nameNode, field(n, "receiver"))
 			return
 		}
 
@@ -150,6 +156,7 @@ func walkGo(b *builder, n *tree_sitter.Node, file graph.NodeID, st *goFile, curr
 				parent = st.pkg
 			}
 			b.edge(parent, id, EdgeContains)
+			goTypeRefs(b, id, n, st, nil, nameNode)
 		}
 		// still walk children for nested types if any
 		for i := uint(0); i < n.NamedChildCount(); i++ {
@@ -162,6 +169,9 @@ func walkGo(b *builder, n *tree_sitter.Node, file graph.NodeID, st *goFile, curr
 		// command and its RunE, a handler var) owns the calls in it.
 		if current == "" && goVarSpecFuncLiterals(b, n, file, st) {
 			return
+		}
+		if current == "" {
+			goTypeRefs(b, st.pkg, n, st, nil)
 		}
 		walkGo(b, field(n, "value"), file, st, current)
 		return
@@ -192,6 +202,7 @@ func walkGo(b *builder, n *tree_sitter.Node, file graph.NodeID, st *goFile, curr
 				parent = st.pkg
 			}
 			goConstSpec(b, n, parent)
+			goTypeRefs(b, st.pkg, field(n, "type"), st, nil)
 		}
 		return
 
@@ -479,6 +490,7 @@ func goVarSpecFuncLiterals(b *builder, n *tree_sitter.Node, file graph.NodeID, s
 		v := values[i]
 		if name == "_" || !containsGoFuncLiteral(v) {
 			walkGo(b, v, file, st, "")
+			goTypeRefs(b, st.pkg, v, st, nil)
 			continue
 		}
 		id := funcID(b.path, name)
@@ -494,7 +506,9 @@ func goVarSpecFuncLiterals(b *builder, n *tree_sitter.Node, file graph.NodeID, s
 		b.putSpan(n, node)
 		b.edge(parent, id, EdgeContains)
 		walkGo(b, v, file, st, id)
-		b.dropListValues(id, PropConstRefs, goDeclaredNames(b, v))
+		declared := goDeclaredNames(b, v)
+		b.dropListValues(id, PropConstRefs, declared)
+		goTypeRefs(b, id, v, st, declared)
 	}
 	return true
 }
@@ -618,4 +632,89 @@ var goPredeclaredTypes = map[string]bool{
 	"int16": true, "int32": true, "int64": true, "rune": true,
 	"string": true, "uint": true, "uint8": true, "uint16": true,
 	"uint32": true, "uint64": true, "uintptr": true,
+}
+
+// goTypeRefs records on id (PropTypeRefs) the types that the code under n
+// names: field, parameter and result types, embedded types, composite
+// literals, type assertions, var types and generic arguments. A bare name
+// (T) is a type of the same package; pkg.T is written with the import alias
+// rewritten to the directory name, as calls are. Conversions T(x) and
+// pkg.T(x) are recorded too, as one-argument calls whose callee is not a
+// name the code declares (declared); the index keeps only names that resolve
+// to a type. Predeclared types and the code's own type parameters are left
+// out. skip is not walked (a method's receiver, a type's own name).
+func goTypeRefs(b *builder, id graph.NodeID, n *tree_sitter.Node, st *goFile, declared map[string]bool, skip ...*tree_sitter.Node) {
+	if n == nil || id == "" {
+		return
+	}
+	tparams := map[string]bool{}
+	walkNamed(n, func(c *tree_sitter.Node) {
+		if c.Kind() == "type_parameter_declaration" {
+			for i := uint(0); i < c.NamedChildCount(); i++ {
+				if c.FieldNameForNamedChild(uint32(i)) == "name" {
+					tparams[b.text(c.NamedChild(i))] = true
+				}
+			}
+		}
+	})
+	add := func(name string) {
+		if name == "" || name == "_" || goPredeclaredTypes[name] || tparams[name] {
+			return
+		}
+		b.addListProp(id, PropTypeRefs, name)
+	}
+	var walk func(*tree_sitter.Node)
+	walk = func(c *tree_sitter.Node) {
+		if c == nil {
+			return
+		}
+		for _, s := range skip {
+			if s != nil && c.Id() == s.Id() {
+				return
+			}
+		}
+		switch c.Kind() {
+		case "type_identifier":
+			add(b.text(c))
+			return
+		case "qualified_type":
+			pkg, name := field(c, "package"), field(c, "name")
+			if pkg != nil && name != nil {
+				add(st.unalias(b.text(pkg) + "." + b.text(name)))
+			}
+			return
+		case "call_expression":
+			// T(x) or pkg.T(x): a conversion when the callee is a type.
+			if args := field(c, "arguments"); args != nil && args.NamedChildCount() == 1 {
+				switch fn := field(c, "function"); {
+				case fn == nil:
+				case fn.Kind() == "identifier":
+					if name := b.text(fn); !declared[name] && !isCommonGoBuiltin(name) {
+						add(name)
+					}
+				case fn.Kind() == "selector_expression":
+					op, fld := field(fn, "operand"), field(fn, "field")
+					if op != nil && fld != nil && op.Kind() == "identifier" && !declared[b.text(op)] {
+						add(st.unalias(b.text(op) + "." + b.text(fld)))
+					}
+				}
+			}
+		}
+		for i := uint(0); i < c.NamedChildCount(); i++ {
+			walk(c.NamedChild(i))
+		}
+	}
+	walk(n)
+}
+
+// isCommonGoBuiltin reports Go's builtin functions, which take one argument
+// as conversions do.
+func isCommonGoBuiltin(name string) bool {
+	switch name {
+	case "append", "cap", "clear", "close", "complex", "copy", "delete",
+		"imag", "len", "make", "max", "min", "new", "panic", "print",
+		"println", "real", "recover":
+		return true
+	}
+	return false
 }
