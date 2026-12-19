@@ -228,8 +228,8 @@ func registerTools(s *server.MCPServer, opts Options) {
 	})
 
 	docsForSymbol := mcp.NewTool("docs_for_symbol",
-		mcp.WithDescription("Documentation tied to a symbol via docs edges or PropDoc (Phase 3)"),
-		mcp.WithString("symbol", mcp.Required(), mcp.Description("repo:// URI, node id, symbol name, route (GET /api/x or /api/x), or a string constant's value; an ambiguous name returns ranked candidates to pick from")),
+		mcp.WithDescription("Documentation tied to a symbol, route path or constant value: doc comments (source prop), Markdown linked at index time (edge), and Markdown that contains the path or value as text (text)"),
+		mcp.WithString("symbol", mcp.Required(), mcp.Description("repo:// URI, node id, symbol name, route (GET /api/x or /api/x), or a string value such as orders.created; for a constant, Markdown quoting its value counts too; an ambiguous name returns ranked candidates to pick from")),
 		mcp.WithNumber("limit", mcp.Description("Max results (default 20)")),
 	)
 	s.AddTool(docsForSymbol, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
