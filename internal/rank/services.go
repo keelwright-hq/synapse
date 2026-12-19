@@ -46,6 +46,13 @@ type ServiceResult struct {
 	Member    string        `json:"member"`
 	Direction string        `json:"direction"` // consumers | calls
 	Services  []ServiceLink `json:"services"`
+	// SameMember counts calls between the member's own code and its own
+	// routes. They are not service dependencies and are left out of
+	// Services; query services --endpoint lists them.
+	SameMember int `json:"same_member_calls,omitempty"`
+	// MockOnly (calls only) counts the member's calls that no route is
+	// linked to and whose path only a mock route serves.
+	MockOnly int `json:"mock_only_calls,omitempty"`
 }
 
 func asRepoIter(store graph.Store) (repoIterStore, error) {
@@ -88,18 +95,20 @@ func ServiceCalls(store graph.Store, member string) (ServiceResult, error) {
 		}
 		for _, e := range edges {
 			to := otherRepo(e, "out", member)
-			if to == member {
-				continue
-			}
 			target, err := ri.GetNodeInRepo(to, e.To)
 			if err != nil || !isHTTPTarget(target) {
+				continue
+			}
+			if to == member {
+				res.SameMember++
 				continue
 			}
 			addSite(links, to, 1, "", site(member, c, to, target, e))
 		}
 	}
 	res.Services = sortedLinks(links)
-	return res, nil
+	res.MockOnly, err = mockOnlyCalls(ri, member)
+	return res, err
 }
 
 // ServiceConsumers lists the members that call member over HTTP. With depth
@@ -139,6 +148,9 @@ func ServiceConsumers(store graph.Store, member string, depth int) (ServiceResul
 				}
 				for _, e := range edges {
 					from := otherRepo(e, "in", target)
+					if d == 1 && from == member {
+						res.SameMember++
+					}
 					if from == target || from == member {
 						continue
 					}

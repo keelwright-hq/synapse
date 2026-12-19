@@ -111,6 +111,18 @@ app.get('/api/real', listReal);
 	}
 }
 
+func TestIsMockName(t *testing.T) {
+	for name, want := range map[string]bool{
+		"mock_suggest": true, "fake_orders": true, "mockSuggest": true, "MockSuggest": true,
+		"suggest_mock": true, "get_stub": true,
+		"suggest": false, "mocking": false, "Mockingbird": false, "unmock": false, "fakeout": false,
+	} {
+		if got := IsMockName(name); got != want {
+			t.Errorf("IsMockName(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
 func TestIsTestPath(t *testing.T) {
 	for p, want := range map[string]bool{
 		"src/mocks/handlers.ts":              true,
@@ -136,6 +148,19 @@ func TestIsTestPath(t *testing.T) {
 		"src/foo.contests/routes.ts":         false,
 		"src/ABTest.ts":                      false,
 		"Orders.Api.UnitTests/Api.cs":        true,
+		// Mock, fake and stub names split on '_' and '-' too.
+		"svc/mock_server.py":    true,
+		"svc/fake_api.py":       true,
+		"web/orders-mock.ts":    true,
+		"web/api.stub.js":       true,
+		"web/mockServer.ts":     true,
+		"Api/FakeOrdersApi.cs":  true,
+		"svc/api-spec.ts":       false,
+		"svc/load_fixtures.py":  false,
+		"svc/mockingbird.py":    false,
+		"svc/Mockingbird.cs":    false,
+		"svc/stubborn_retry.py": false,
+		"svc/server.py":         false,
 	} {
 		if got := IsTestPath(p); got != want {
 			t.Errorf("IsTestPath(%q) = %v, want %v", p, got, want)

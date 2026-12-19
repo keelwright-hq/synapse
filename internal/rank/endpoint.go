@@ -31,12 +31,17 @@ type EndpointResult struct {
 	Endpoint  string          `json:"endpoint"`
 	Providers []EndpointRoute `json:"providers"`
 	Mocks     []EndpointRoute `json:"mocks,omitempty"`
+	// Unlinked are call sites whose path matches the endpoint but that the
+	// binder linked to no route: no provider is indexed (a language without
+	// route extraction), only a mock serves it, or the call was ambiguous.
+	Unlinked []ServiceSite `json:"unlinked_callers,omitempty"`
 }
 
 // EndpointServices finds every code route in the workspace that matches
 // endpoint ("GET /api/orders/{id}", "/api/orders", or a full URL), and lists
 // its handler and the call sites linked to it. Routes in test or mock code
-// are listed under Mocks.
+// are listed under Mocks. Call sites that match the path but were linked to
+// no route are listed under Unlinked.
 func EndpointServices(store graph.Store, endpoint string) (EndpointResult, error) {
 	res := EndpointResult{Endpoint: endpoint}
 	ri, err := asRepoIter(store)
@@ -88,6 +93,20 @@ func EndpointServices(store graph.Store, endpoint string) (EndpointResult, error
 			return list[i].Path < list[j].Path
 		})
 	}
+	res.Unlinked, err = unlinkedEndpointCallers(ri, method, path)
+	if err != nil {
+		return res, err
+	}
+	sort.Slice(res.Unlinked, func(i, j int) bool {
+		a, b := res.Unlinked[i], res.Unlinked[j]
+		if a.Repo != b.Repo {
+			return a.Repo < b.Repo
+		}
+		if a.Path != b.Path {
+			return a.Path < b.Path
+		}
+		return a.Line < b.Line
+	})
 	return res, nil
 }
 

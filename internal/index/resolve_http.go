@@ -21,7 +21,8 @@ const (
 	PropOpRoute     = "route"   // METHOD and path as declared in the route's file
 	PropOpUnmounted = "unmounted"
 	// PropOpTest marks a route in test, mock or fixture code ("1"), and
-	// PropOpTestReason says why: "path" (parse.IsTestPath) or "msw".
+	// PropOpTestReason says why: "path" (parse.IsTestPath), "msw", or
+	// "handler" (a mock-named handler function, parse.IsMockName).
 	// The workspace binder does not use these routes as providers by default.
 	PropOpTest       = "test"
 	PropOpTestReason = "test_reason"
@@ -360,9 +361,13 @@ func (idx *Indexer) putRoute(repo string, r routeDef, modules map[string]graph.N
 	if r.unmounted {
 		props[PropOpUnmounted] = "1"
 	}
-	if r.testReason != "" {
+	testReason := r.testReason
+	if testReason == "" && r.handler != "" && parse.IsMockName(r.handler) {
+		testReason = "handler" // def mock_suggest(): a mock in non-test code
+	}
+	if testReason != "" {
 		props[PropOpTest] = "1"
-		props[PropOpTestReason] = r.testReason
+		props[PropOpTestReason] = testReason
 	}
 	if r.line > 0 {
 		props["start_line"] = strconv.Itoa(r.line)

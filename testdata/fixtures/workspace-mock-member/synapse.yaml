@@ -1,0 +1,6 @@
+version: 1
+repos:
+  - name: service-b
+    path: service-b
+  - name: suggest-svc
+    path: suggest

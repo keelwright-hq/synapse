@@ -33,20 +33,27 @@ resolves them into graph facts.
   module for an inline callback. It `implements` the route.
 
 **Test and mock routes** are kept as nodes but marked `test=1`, with
-`test_reason=path` or `test_reason=msw`, and the binder does not use them to
-serve calls:
+`test_reason=path`, `test_reason=msw` or `test_reason=handler`, and the binder
+does not use them to serve calls:
 
 - Routes in test, mock or fixture code: a directory named `test`, `tests`,
   `__tests__`, `spec`, `specs`, `mock`, `mocks`, `__mocks__`, `fixture(s)`,
   `__fixtures__`, `testdata`, `e2e` or `cypress`; a .NET test project
   (`Orders.Api.Tests/`, `*.IntegrationTests/`); or a test-named file
   (`*.test.ts`, `*.spec.js`, `*.mock.ts`, `*_test.go`, `test_*.py`,
-  `*Tests.cs`, `*Test.java`).
+  `*Tests.cs`, `*Test.java`); or a mock-named file, where `mock`, `fake` or
+  `stub` (or their plurals) is a part of the name split on `.`, `_` and `-`
+  (`mock_server.py`, `fake_api.py`, `orders-mock.ts`) or a camelCase prefix
+  (`mockServer.ts`, `FakeOrdersApi.cs`).
+- Routes whose handler function is mock-named the same way (`mock_suggest`,
+  `fakeOrders`), in any file: `test_reason=handler`.
 - Mock Service Worker handlers: `http.get(...)` (or `rest.get(...)` in msw v1)
   on an object imported from `msw`, in any file.
 
 `synapse index --include-test-routes` lets them serve calls again. A real
-service that lives under a test-named path is skipped without that flag.
+service that lives under a test-named path is skipped without that flag. Even
+with it, a member's own mock routes never count as that member serving a
+path, so they don't stop its calls from linking to the real service.
 
 **Client calls** are recorded on the function (or module) that makes them:
 
@@ -109,15 +116,17 @@ Calls are matched by the binder, in `synapse index` (one repo) and
      call is not linked.
    - The edge has `provenance=INFERRED`, `match=path_suffix`.
 
-A route matches when its path ends with the tail, segment by segment, with
-`{}` matching anything. The part of the route before the tail must be a prefix
+A route matches when its path ends with the tail, segment by segment. A
+literal in the call matches the same literal or a route parameter
+(`/orders/42` matches `/orders/{id}`). A call's dynamic segment (`{}`) matches
+only a route parameter: `/widgets/${id}` does not match `/widgets/suggest`,
+and a generic helper calling `/api/v1/${type}/${id}` links nowhere. The part of the route before the tail must be a prefix
 that many of the member's routes share (`/api/v1`): that is the part a base URL
 supplies. So `/athletes` matches `/api/v1/athletes` but not
 `/api/v1/teams/{}/athletes`.
 
-The best match wins. Among routes tied on literal segments, the one whose
-parameters line up with the call's dynamic segments wins (`/orders/${id}`
-picks `/orders/{id}` over `/orders/summary`). A remaining tie is linked only
+The best match wins: most literal segments in common, then the shortest
+prefix before the tail. A remaining tie is linked only
 when it is one declared route mounted at several prefixes; any other tie
 leaves the call unlinked.
 
@@ -151,12 +160,27 @@ synapse query affected listUsers --workspace synapse.yaml --repo api           #
 synapse query dependencies loadUsers --workspace synapse.yaml --repo web       # reaches api's handler
 ```
 
+`--consumers-of` and `--calls-from` list links between members. They end
+with `plus N same-member call(s)` when the member also calls its own routes,
+and `--calls-from` with `N unlinked call(s) match only a mock route` when
+some of its calls reach a path that only a mock serves. `--endpoint
+'GET /path'` lists every route at that path, the calls linked to it (same
+member included), and, as unlinked callers, call sites whose path matches but
+that are linked to no route: the provider is not indexed (Ruby, for one, has
+no route extraction yet), only a mock serves it, or the call was ambiguous.
+
 In workspace mode, `affected` and `dependencies` open every member. `--repo`
 only says which member the seed is in. Results print as `repo:path`.
 
 ## Limits
 
 These are not linked:
+
+- A call whose path segment is only known at run time to a route with a
+  literal there (`/widgets/${id}` to `/widgets/suggest`), even when the value
+  would match at run time.
+- A real service whose file or handler is mock-named (`fake_news_api.py`):
+  it is taken for a mock. `--include-test-routes` links it again.
 
 - Base URLs or paths built in another file: a constant imported from another
   module, or a `base` key looked up in a map of base URLs.
