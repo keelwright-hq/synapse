@@ -60,7 +60,9 @@ no co-change neighbors:
 
 Other reasons: commits over the bulk threshold (100 files), partner files that
 are not in the graph (docs, config, deleted paths), the scan window, a shallow
-clone, or no git repository at the index root. `--explain` prints the reasons
+clone, or no git repository at or above the index root. When you index a
+subdirectory, Synapse uses the enclosing git repository and counts only commits
+that touch that subdirectory. `--explain` prints the reasons
 and the commit counts for any result; with `--json` it wraps the output as
 `{"co_changes": [...], "explain": {...}}` (without `--explain` the JSON array is
 unchanged). The MCP `co_changes` tool always returns an `explain` field.
