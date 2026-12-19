@@ -133,6 +133,7 @@ func NewRegistry() *Registry {
 	r.Register(".kt", kotlinLang)
 	r.Register(".kts", kotlinLang)
 	r.Register(".rb", rubyLang)
+	r.Register(".ru", rubyLang) // Rack config.ru: mounts apps at path prefixes
 	r.Register(".php", phpLang)
 	r.Register(".c", cLang)
 	r.Register(".h", cLang)

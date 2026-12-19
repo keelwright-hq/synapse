@@ -4,6 +4,23 @@
 
 ### Added
 
+- **Ruby HTTP routes link to their callers** (Ruby). Sinatra, Padrino and
+  Grape routes used to be invisible, so a call to a Ruby service had no
+  provider, or bound to a mock. Now routes declared with `get '/x' do`,
+  Padrino `get :name, map: '/v1/x' do`, `controllers :name` (with `map:` and
+  `with:`), and Grape `prefix`, path `version`, `resource`/`namespace` and
+  `route_param` are routes, served under the prefix that mounts the app:
+  `Padrino.mount('Api::App', ...).to('/api')`, `map '/api' do run Api::App end`
+  in `config.ru` (now indexed), or `mount Api::Root => '/api'` in Grape or
+  Rails routes. Example: a Python `httpx.get(f"{WIDGETS_URL}/api/v1/widgets/suggest")`
+  in one member lists under `query services --calls-from reports` as
+  `GET /api/v1/widgets/suggest` in the Padrino controller file. Limits: Rails
+  `routes.rb` verbs (`get '/x', to: 'c#a'`) and `resources` are not routes yet;
+  Ruby HTTP clients (Faraday, Net::HTTP, HTTParty) are not extracted; regexp
+  routes, a computed path and Padrino `parent:` are skipped; an app class is
+  matched by constant name, so two apps with the same unqualified name in
+  different modules mount only when referenced by their full name.
+
 - **`synapse index` takes several paths into one graph** (all languages).
   It used to accept one path, so two folders of one repo needed two indexes
   and calls between them were never linked. Now

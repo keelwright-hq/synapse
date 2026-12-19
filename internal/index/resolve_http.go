@@ -134,14 +134,38 @@ func composeRoutes(modules map[string]graph.Node, files map[string]bool) []route
 		paths = append(paths, p)
 	}
 	sort.Strings(paths)
+	// Ruby app classes ("::Api::App") are one router repo-wide, whichever
+	// file declares, reopens, mounts or adds controllers to them.
+	var rubyApps []string
+	for _, p := range paths {
+		for _, rec := range parse.DecodeRecords(modules[p].Props[parse.PropHTTPRouters]) {
+			if len(rec) > 0 && strings.HasPrefix(rec[0], parse.RubyRouterPrefix) {
+				rubyApps = append(rubyApps, rec[0])
+			}
+		}
+	}
+	key := func(mod, name string) routerKey {
+		if strings.HasPrefix(name, parse.RubyRouterPrefix) {
+			return routerKey{"", resolveRubyConst(name, rubyApps)}
+		}
+		return routerKey{mod, name}
+	}
 	for _, p := range paths {
 		for _, rec := range parse.DecodeRecords(modules[p].Props[parse.PropHTTPRouters]) {
 			if len(rec) < 3 {
 				continue
 			}
-			routers[routerKey{p, rec[0]}] = rec[1]
+			k := key(p, rec[0])
+			if k.module == "" {
+				if routers[k] == "" {
+					routers[k] = rec[1]
+				}
+				kinds[k] = "app"
+				continue
+			}
+			routers[k] = rec[1]
 			if len(rec) > 3 {
-				kinds[routerKey{p, rec[0]}] = rec[3]
+				kinds[k] = rec[3]
 			}
 			routerCount[p]++
 			if rec[2] == "1" {
@@ -170,6 +194,11 @@ func composeRoutes(modules map[string]graph.Node, files map[string]bool) []route
 				continue
 			}
 			prefix, recv, target, specs := rec[0], rec[1], rec[2], parse.SplitTokens(rec[3])
+			if strings.HasPrefix(target, parse.RubyRouterPrefix) {
+				k := key("", target)
+				into[k] = append(into[k], mountRef{from: p, router: recv, prefix: prefix})
+				continue
+			}
 			targetMod := p
 			if len(specs) > 0 {
 				targetMod = ""
@@ -206,7 +235,7 @@ func composeRoutes(modules map[string]graph.Node, files map[string]bool) []route
 		defer delete(seen, k)
 		var out []string
 		for _, m := range ms {
-			for _, pp := range prefixes(routerKey{m.from, m.router}, depth+1, seen) {
+			for _, pp := range prefixes(key(m.from, m.router), depth+1, seen) {
 				out = append(out, pp+m.prefix+local)
 			}
 		}
@@ -233,7 +262,7 @@ func composeRoutes(modules map[string]graph.Node, files map[string]bool) []route
 				continue
 			}
 			line, _ := strconv.Atoi(rec[4])
-			k := routerKey{p, rec[2]}
+			k := key(p, rec[2])
 			// A router nothing mounts (or whose mount was not resolved) has an
 			// unknown prefix: its routes are kept but never matched.
 			unmounted := len(into[k]) == 0 && (kinds[k] == "router" || kinds[k] == "" && strings.Contains(strings.ToLower(rec[2]), "router"))
@@ -261,6 +290,28 @@ func composeRoutes(modules map[string]graph.Node, files map[string]bool) []route
 		}
 	}
 	return out
+}
+
+// resolveRubyConst finds the app class a Ruby constant reference names: the
+// class of that exact name, else the only one it is a suffix of (`App`
+// inside `module Api` is ::Api::App). An unknown name stays as written.
+func resolveRubyConst(name string, apps []string) string {
+	match := ""
+	for _, a := range apps {
+		if a == name {
+			return a
+		}
+		if strings.HasSuffix(a, "::"+strings.TrimPrefix(name, parse.RubyRouterPrefix)) {
+			if match != "" && match != a {
+				return name
+			}
+			match = a
+		}
+	}
+	if match != "" {
+		return match
+	}
+	return name
 }
 
 // nextRoutePath maps a Next.js route file to its URL path:

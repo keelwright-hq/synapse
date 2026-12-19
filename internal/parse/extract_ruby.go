@@ -19,6 +19,7 @@ func extractRuby(path string, src []byte, root *tree_sitter.Node) Result {
 	b.edge(fid, mid, EdgeContains)
 
 	walkRuby(b, root, mid, "")
+	extractHTTPRuby(b, root, mid)
 	return b.result("ruby")
 }
 
