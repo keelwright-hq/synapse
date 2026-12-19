@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 
@@ -36,7 +37,23 @@ type Stats struct {
 	// Unsupported lists source files of languages with no parser, which the
 	// run left out of the graph.
 	Unsupported []parse.SkippedLanguage `json:"unsupported,omitempty"`
+	// FileErrors lists the files that failed, sorted by path. Errors also
+	// counts failures that belong to no file, such as call resolution.
+	FileErrors []FileError `json:"file_errors,omitempty"`
 }
+
+// FileError is one file the run could not parse, store or delete.
+type FileError struct {
+	Repo string `json:"repo"`
+	Path string `json:"path"`
+	Op   string `json:"op"`
+	Err  string `json:"err"`
+}
+
+// Ref is the file as repo:path, the form every per-file error line carries.
+func (e FileError) Ref() string { return e.Repo + ":" + e.Path }
+
+func (e FileError) String() string { return e.Ref() + ": " + e.Op + ": " + e.Err }
 
 // Options configure Indexer.Run.
 type Options struct {
@@ -94,6 +111,9 @@ func (idx *Indexer) Run(root string, opts Options) (Stats, error) {
 	if _, err := uri.NormalizeRepo(repo); err != nil {
 		return Stats{}, fmt.Errorf("index: repo name: %w", err)
 	}
+	// Every line of this run names the repo, so a workspace log can be read
+	// member by member.
+	log = log.With("repo", repo)
 
 	include, err := absIncludes(root, opts.Include)
 	if err != nil {
@@ -207,6 +227,13 @@ func (idx *Indexer) Run(root string, opts Options) (Stats, error) {
 		errMu  sync.Mutex
 		errs   []error
 	)
+	var fileErrs []FileError
+	fileFailed := func(path, op string, err error) {
+		fe := FileError{Repo: repo, Path: path, Op: op, Err: err.Error()}
+		errs = append(errs, fmt.Errorf("%s: %w", fe.Ref()+": "+op, err))
+		fileErrs = append(fileErrs, fe)
+		log.Error("index "+op+" failed", "file", fe.Ref(), "path", path, "err", err)
+	}
 
 	inc := func(field *int) {
 		statMu.Lock()
@@ -220,19 +247,17 @@ func (idx *Indexer) Run(root string, opts Options) (Stats, error) {
 			hash, err := hashFile(j.absPath)
 			if err != nil {
 				errMu.Lock()
-				errs = append(errs, fmt.Errorf("%s: hash: %w", j.relPath, err))
+				fileFailed(j.relPath, "hash", err)
 				errMu.Unlock()
 				inc(&stats.Errors)
-				log.Error("index hash failed", "path", j.relPath, "err", err)
 				continue
 			}
 			prev, ok, err := idx.store.GetFingerprint(j.relPath)
 			if err != nil {
 				errMu.Lock()
-				errs = append(errs, err)
+				fileFailed(j.relPath, "fingerprint lookup", err)
 				errMu.Unlock()
 				inc(&stats.Errors)
-				log.Error("index fingerprint lookup failed", "path", j.relPath, "err", err)
 				continue
 			}
 			if ok && prev == hash {
@@ -256,10 +281,9 @@ func (idx *Indexer) Run(root string, opts Options) (Stats, error) {
 			}
 			if err != nil {
 				errMu.Lock()
-				errs = append(errs, fmt.Errorf("%s: parse: %w", j.relPath, err))
+				fileFailed(j.relPath, "parse", err)
 				errMu.Unlock()
 				inc(&stats.Errors)
-				log.Error("index parse failed", "path", j.relPath, "err", err)
 				continue
 			}
 			if res.Skipped {
@@ -273,10 +297,9 @@ func (idx *Indexer) Run(root string, opts Options) (Stats, error) {
 			res = assignRepoURIs(res, repo)
 			if err := idx.replaceFile(j.relPath, hash, res); err != nil {
 				errMu.Lock()
-				errs = append(errs, fmt.Errorf("%s: replace: %w", j.relPath, err))
+				fileFailed(j.relPath, "replace", err)
 				errMu.Unlock()
 				inc(&stats.Errors)
-				log.Error("index replace failed", "path", j.relPath, "err", err)
 				continue
 			}
 			inc(&stats.Processed)
@@ -307,9 +330,8 @@ func (idx *Indexer) Run(root string, opts Options) (Stats, error) {
 			continue
 		}
 		if err := idx.deleteFile(path); err != nil {
-			errs = append(errs, fmt.Errorf("%s: delete: %w", path, err))
+			fileFailed(path, "delete", err)
 			stats.Errors++
-			log.Error("index delete failed", "path", path, "err", err)
 			continue
 		}
 		stats.Deleted++
@@ -340,7 +362,16 @@ func (idx *Indexer) Run(root string, opts Options) (Stats, error) {
 	}
 
 	stats.Unsupported = unsupported
-	log.Info("index complete",
+	sort.Slice(fileErrs, func(i, j int) bool {
+		if fileErrs[i].Path != fileErrs[j].Path {
+			return fileErrs[i].Path < fileErrs[j].Path
+		}
+		return fileErrs[i].Op < fileErrs[j].Op
+	})
+	stats.FileErrors = fileErrs
+	// Not "index complete": in a workspace this runs once per member, and the
+	// CLI prints the summary for the whole run.
+	log.Info("index repo files done",
 		"processed", stats.Processed,
 		"skipped", stats.Skipped,
 		"deleted", stats.Deleted,

@@ -950,3 +950,29 @@ module.exports = { rankAll };
 		t.Fatalf("dependencies of rankAll = %q, want score", got)
 	}
 }
+
+func TestRunListsFileErrorsAsRepoPath(t *testing.T) {
+	root := t.TempDir()
+	for _, d := range []string{"a", "b"} {
+		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeGo(t, filepath.Join(root, "ok.go"), "package demo\n\nfunc OK() {}\n")
+	writeGo(t, filepath.Join(root, "b", "schema.graphql"), "type Query {\n  w: W\n\ntype W {\n")
+	writeGo(t, filepath.Join(root, "a", "schema.graphql"), "type Query {\n")
+	stats, err := index.New(memory.New()).Run(root, index.Options{Repo: "svc"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.Errors != 2 || len(stats.FileErrors) != 2 {
+		t.Fatalf("errors=%d file_errors=%+v", stats.Errors, stats.FileErrors)
+	}
+	got := []string{stats.FileErrors[0].Ref(), stats.FileErrors[1].Ref()}
+	if strings.Join(got, ",") != "svc:a/schema.graphql,svc:b/schema.graphql" {
+		t.Fatalf("refs not sorted repo:path: %v", got)
+	}
+	if fe := stats.FileErrors[0]; fe.Op != "parse" || !strings.HasPrefix(fe.String(), "svc:a/schema.graphql: parse: ") {
+		t.Fatalf("file error: %+v / %s", fe, fe)
+	}
+}

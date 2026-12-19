@@ -137,6 +137,7 @@ deepest common folder. File paths are stored relative to that root, and
 		for _, d := range degraded {
 			fmt.Fprintf(cmd.OutOrStdout(), "degraded: %s\n", d)
 		}
+		printFileErrors(cmd.OutOrStdout(), stats.FileErrors)
 		if stats.Errors > 0 {
 			return fmt.Errorf("index finished with %d error(s)", stats.Errors)
 		}
@@ -283,8 +284,9 @@ func runWorkspaceIndex(cmd *cobra.Command) error {
 	}))
 
 	var (
-		total  index.Stats
-		failed int
+		total    index.Stats
+		failed   []string
+		fileErrs []index.FileError
 	)
 	members := make([]bind.Member, 0, len(ws.Repos))
 	stores := make([]*badger.Store, 0, len(ws.Repos))
@@ -314,8 +316,9 @@ func runWorkspaceIndex(cmd *cobra.Command) error {
 		total.Skipped += stats.Skipped
 		total.Deleted += stats.Deleted
 		total.Errors += stats.Errors
+		fileErrs = append(fileErrs, stats.FileErrors...)
 		if stats.Errors > 0 {
-			failed++
+			failed = append(failed, member.Name)
 		}
 		bm := bind.Member{
 			Name:  member.Name,
@@ -359,10 +362,20 @@ func runWorkspaceIndex(cmd *cobra.Command) error {
 	for _, d := range degraded {
 		fmt.Fprintf(cmd.OutOrStdout(), "degraded: %s\n", d)
 	}
+	printFileErrors(cmd.OutOrStdout(), fileErrs)
 	if total.Errors > 0 {
-		return fmt.Errorf("workspace index finished with %d error(s) across %d repo(s)", total.Errors, failed)
+		return fmt.Errorf("workspace index finished with %d error(s) across %d repo(s): %s",
+			total.Errors, len(failed), strings.Join(failed, ", "))
 	}
 	return nil
+}
+
+// printFileErrors lists each failed file after the summary, one line each, as
+// "error: <repo>:<path>: <op>: <err>" so CI can grep for a member or a file.
+func printFileErrors(w io.Writer, errs []index.FileError) {
+	for _, e := range errs {
+		fmt.Fprintf(w, "error: %s\n", e)
+	}
 }
 
 func logHTTPStats(logger *slog.Logger, st bind.HTTPStats) {
