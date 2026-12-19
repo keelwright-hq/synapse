@@ -1,6 +1,7 @@
 package parse
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/keelwright-hq/synapse/internal/graph"
@@ -13,18 +14,39 @@ import (
 //     [HttpGet]/[HttpPost]/... with or without a template, the [controller],
 //     [action] and [area] tokens, and action templates starting with / or ~/
 //     that replace the controller's prefix;
+//
 //   - minimal APIs: app.MapGet/MapPost/MapPut/MapDelete/MapPatch/MapMethods,
 //     under MapGroup prefixes built in the same file (a group variable, or a
 //     chain such as app.MapGroup("/api").MapGet("/x", h)).
 //
-// Templates must be string literals. Conventional routes (MapControllerRoute
-// with "{controller}/{action}") are not read. Token values are lower-cased:
-// ASP.NET matches paths case-insensitively and clients usually write
-// /api/orders for OrdersController.
+//   - conventional routes: patterns from MapControllerRoute,
+//     MapAreaControllerRoute, MapDefaultControllerRoute and MapRoute
+//     (PropHTTPCSPatterns), and the conventionally routed actions of
+//     controllers with no attribute route (PropHTTPCSActions). The index joins
+//     them across the repo's files (internal/index resolve_http_csharp.go).
+//
+// Templates must be string literals. Token values are lower-cased: ASP.NET
+// matches paths case-insensitively and clients usually write /api/orders for
+// OrdersController.
 func extractHTTPCSharp(b *builder, root *tree_sitter.Node, module graph.NodeID) {
 	x := &csHTTP{rec: newHTTPRecorder(b, module), b: b, groups: map[string]string{}}
 	x.walk(root)
+	extractHTTPCSharpClients(b, x.rec, root)
 }
+
+// C# conventional routing records (module props).
+const (
+	// PropHTTPCSPatterns: pattern|area|controller|action. A conventional
+	// route pattern; area is MapAreaControllerRoute's areaName, controller
+	// and action the defaults given outside the pattern.
+	PropHTTPCSPatterns = "http_cs_patterns"
+	// PropHTTPCSActions: controller|action|METHOD|area|handler|line. An
+	// action reached only through conventional routes.
+	PropHTTPCSActions = "http_cs_actions"
+)
+
+// CSDefaultPattern is MapDefaultControllerRoute's pattern.
+const CSDefaultPattern = "{controller=Home}/{action=Index}/{id?}"
 
 type csHTTP struct {
 	rec *httpRecorder
@@ -155,16 +177,24 @@ func (x *csHTTP) controller(cls *tree_sitter.Node) {
 	ctrl := strings.ToLower(strings.TrimSuffix(name, "Controller"))
 	var prefixes []string
 	area := ""
+	attributeRouted := false
+	nonController := false
 	for _, a := range x.attrs(cls) {
 		switch a.name {
 		case "Route":
 			if a.hasTmpl {
 				prefixes = append(prefixes, a.template)
 			}
+			attributeRouted = true
 		case "Area":
 			area = strings.ToLower(a.template)
+		case "ApiController":
+			attributeRouted = true // [ApiController] requires attribute routes
+		case "NonController":
+			nonController = true
 		}
 	}
+	conventional := !attributeRouted && !nonController && strings.HasSuffix(name, "Controller") && !x.hasModifier(cls, "abstract", "static")
 	if len(prefixes) == 0 {
 		prefixes = []string{""}
 	}
@@ -185,6 +215,7 @@ func (x *csHTTP) controller(cls *tree_sitter.Node) {
 		var verbs []verb
 		var routes []string
 		skip := false
+		actionName := strings.TrimSuffix(action, "Async")
 		for _, a := range x.attrs(m) {
 			if a.name == "NonAction" {
 				skip = true
@@ -195,9 +226,37 @@ func (x *csHTTP) controller(cls *tree_sitter.Node) {
 			if a.name == "Route" && a.hasTmpl {
 				routes = append(routes, a.template)
 			}
+			if a.name == "ActionName" && a.hasTmpl {
+				actionName = a.template
+			}
 		}
-		if skip || len(verbs) == 0 && len(routes) == 0 {
-			continue // conventional routing: not read
+		if skip {
+			continue
+		}
+		templated := len(routes) > 0
+		for _, v := range verbs {
+			templated = templated || v.has
+		}
+		if conventional && !templated {
+			// Reached through the repo's conventional route patterns.
+			if !x.hasModifier(m, "public") || x.hasModifier(m, "static", "abstract") {
+				continue
+			}
+			methods := []string{AnyMethod}
+			if len(verbs) > 0 {
+				methods = nil
+				for _, v := range verbs {
+					methods = append(methods, v.method)
+				}
+			}
+			for _, meth := range methods {
+				x.b.addListProp(x.rec.module, PropHTTPCSActions, EncodeRecord(
+					strings.TrimSuffix(name, "Controller"), actionName, meth, area, action, strconv.Itoa(lineOf(m))))
+			}
+			continue
+		}
+		if len(verbs) == 0 && len(routes) == 0 {
+			continue // no route: not an endpoint here
 		}
 		type pair struct{ method, tmpl string }
 		var pairs []pair
@@ -220,7 +279,7 @@ func (x *csHTTP) controller(cls *tree_sitter.Node) {
 		}
 		tokens := strings.NewReplacer(
 			"[controller]", ctrl,
-			"[action]", strings.ToLower(strings.TrimSuffix(action, "Async")),
+			"[action]", strings.ToLower(actionName),
 			"[area]", area,
 		)
 		line := lineOf(m)
@@ -286,6 +345,9 @@ func (x *csHTTP) mapCall(n *tree_sitter.Node) {
 		return
 	}
 	verb := x.b.text(field(fn, "name"))
+	if x.conventionalPattern(n, verb) {
+		return
+	}
 	method, ok := csMapMethods[verb]
 	if !ok && verb != "MapMethods" {
 		return
@@ -343,4 +405,98 @@ func csArgs(call *tree_sitter.Node) []*tree_sitter.Node {
 		}
 	}
 	return out
+}
+
+func (x *csHTTP) hasModifier(decl *tree_sitter.Node, mods ...string) bool {
+	for i := uint(0); i < decl.NamedChildCount(); i++ {
+		c := decl.NamedChild(i)
+		if c == nil || c.Kind() != "modifier" {
+			continue
+		}
+		t := x.b.text(c)
+		for _, m := range mods {
+			if t == m {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// conventionalPattern records a conventional route pattern:
+//
+//	app.MapControllerRoute(name: "default", pattern: "{controller=Home}/{action=Index}/{id?}");
+//	app.MapControllerRoute("blog", "blog/{*slug}", defaults: new { controller = "Blog", action = "Article" });
+//	app.MapAreaControllerRoute("billing", "Billing", "billing/{controller}/{action=Index}");
+//	app.MapDefaultControllerRoute();
+//	routes.MapRoute("default", "{controller}/{action}/{id?}");
+func (x *csHTTP) conventionalPattern(n *tree_sitter.Node, verb string) bool {
+	var order []string
+	switch verb {
+	case "MapDefaultControllerRoute":
+		x.b.addListProp(x.rec.module, PropHTTPCSPatterns, EncodeRecord(CSDefaultPattern, "", "", ""))
+		return true
+	case "MapControllerRoute", "MapRoute":
+		order = []string{"name", "pattern", "defaults"}
+	case "MapAreaControllerRoute":
+		order = []string{"name", "areaName", "pattern", "defaults"}
+	default:
+		return false
+	}
+	args := map[string]*tree_sitter.Node{}
+	list := field(n, "arguments")
+	pos := 0
+	for i := uint(0); list != nil && i < list.NamedChildCount(); i++ {
+		a := list.NamedChild(i)
+		if a == nil || a.Kind() != "argument" || a.NamedChildCount() == 0 {
+			continue
+		}
+		expr := a.NamedChild(a.NamedChildCount() - 1)
+		if nm := field(a, "name"); nm != nil {
+			key := x.b.text(nm)
+			if key == "template" {
+				key = "pattern"
+			}
+			args[key] = expr
+			continue
+		}
+		if pos < len(order) {
+			args[order[pos]] = expr
+		}
+		pos++
+	}
+	pattern, ok := x.stringLit(args["pattern"])
+	if !ok {
+		return true
+	}
+	area := ""
+	if a, ok := x.stringLit(args["areaName"]); ok {
+		area = a
+	}
+	ctrl, action := "", ""
+	if d := args["defaults"]; d != nil && d.Kind() == "anonymous_object_creation_expression" {
+		var key string
+		for i := uint(0); i < d.NamedChildCount(); i++ {
+			c := d.NamedChild(i)
+			if c.Kind() == "identifier" {
+				key = x.b.text(c)
+				continue
+			}
+			if v, ok := x.stringLit(c); ok {
+				switch key {
+				case "controller":
+					ctrl = v
+				case "action":
+					action = v
+				case "area":
+					if area == "" {
+						area = v
+					}
+				}
+			}
+			key = ""
+		}
+	}
+	x.b.addListProp(x.rec.module, PropHTTPCSPatterns, EncodeRecord(pattern, area, ctrl, action))
+	return true
 }

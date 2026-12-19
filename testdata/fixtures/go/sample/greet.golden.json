@@ -16,7 +16,8 @@
       "props": {
         "doc": "helper prints a short greeting used by Greeter.",
         "end_line": "8",
-        "start_line": "6"
+        "start_line": "6",
+        "type_refs": "fmt.Println"
       }
     },
     {
@@ -27,6 +28,7 @@
       "props": {
         "end_line": "22",
         "start_line": "18",
+        "type_refs": "Greeter",
         "var_types": "g:Greeter"
       }
     },

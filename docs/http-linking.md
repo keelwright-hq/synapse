@@ -19,7 +19,7 @@ resolves them into graph facts.
 | Express, Hono, Koa | `x.get/post/put/patch/delete/all(path, …handlers)`, `router.route(path).get(h)`, `app.use(prefix, router)`, `app.route(prefix, sub)`; routers from `express()`, `express.Router()`, `new Hono()` |
 | FastAPI, Flask | `@router.get(path)`, `@app.route(path, methods=[…])`, `APIRouter(prefix=…)`, `include_router(r, prefix=…)`, `Blueprint(url_prefix=…)`, `register_blueprint` |
 | Next.js | `app/**/route.ts` exporting `GET`/`POST`/…, and `pages/api/**` |
-| ASP.NET Core (C#) | Controller attribute routes: `[Route]` on the class and action, `[HttpGet]`/`[HttpPost]`/`[HttpPut]`/`[HttpDelete]`/`[HttpPatch]`/`[HttpHead]`/`[HttpOptions]` with or without a template, `[controller]`/`[action]`/`[area]` tokens, action templates starting with `/` or `~/`, `[NonAction]` skipped. Minimal APIs: `MapGet`/`MapPost`/`MapPut`/`MapDelete`/`MapPatch`/`MapMethods`, under `MapGroup` prefixes built in the same file (a group variable or a chain) |
+| ASP.NET Core (C#) | Controller attribute routes: `[Route]` on the class and action, `[HttpGet]`/`[HttpPost]`/`[HttpPut]`/`[HttpDelete]`/`[HttpPatch]`/`[HttpHead]`/`[HttpOptions]` with or without a template, `[controller]`/`[action]`/`[area]` tokens, action templates starting with `/` or `~/`, `[NonAction]` skipped. Minimal APIs: `MapGet`/`MapPost`/`MapPut`/`MapDelete`/`MapPatch`/`MapMethods`, under `MapGroup` prefixes built in the same file (a group variable or a chain). Conventional routes: `MapControllerRoute`, `MapAreaControllerRoute`, `MapDefaultControllerRoute` and `MapRoute` patterns (`{controller=Home}`, `{action=Index}`, `{id?}`, `{*slug}`, constraints, `defaults: new { controller, action }`) joined with the public actions of `*Controller` classes that have no attribute route, in any file of the repo, with `[Area]`, `[ActionName]` and verb attributes. Each action gets the full path and the shorter paths its defaults allow (`/`, `/home`, `/home/index`, `/home/index/{}` for `Home/Index`). Literal segments match case-insensitively |
 | Sinatra, Padrino, Grape (Ruby) | `get '/x' do` (and other verbs) in an app class or a classic top-level Sinatra file, Sinatra `namespace`. Padrino: `get :name, map: '/x'`, `controllers :name` (also `App.controllers` in another file) with `map:`, `with:` and `:index`. Grape: `prefix`, `version` (path strategy only), `resource`/`resources`/`namespace`/`group`/`segment`, `route_param`. Mounts: `Padrino.mount('Api::App').to('/api')`, `map '/api' do run App end` in `config.ru`, `mount App => '/api'` in a Grape class or Rails `routes.draw` |
 | Rails (Ruby) | In `Rails.application.routes.draw`, an engine's `Engine.routes.draw` (served where `mount Engine => '/x'` places it) and `config/routes/*.rb`: `get`/`post`/`put`/`patch`/`delete` with `to: 'c#a'`, `'path' => 'c#a'`, `controller:`/`action:`, `on:`; `match` with `via:`; `root`. Prefixes from `namespace` (`path:`, `module:`), `scope` (a path, `path:`, `module:`, `controller:`), `controller` blocks and `mount`. `resources`/`resource` with `only:`, `except:`, `path:`, `controller:`, `module:`, nesting, `member`, `collection`. The handler is the controller method Rails would call: `api/v1/widgets#suggest` is `suggest` on a class declared as `Api::V1::WidgetsController`, or on a `WidgetsController` nested in those modules in `controllers/api/v1/widgets_controller.rb`; a same-named class in another module is not linked |
 
@@ -61,6 +61,16 @@ path, so they don't stop its calls from linking to the real service.
 - `fetch`, injected fetches (`fetchImpl`), `axios` and `axios.create`
   instances, `got`, `ky`, `httpx` / `requests` and `httpx.Client(base_url=…)`
   instances.
+- C#: `HttpClient` `GetAsync`, `GetStringAsync`, `GetFromJsonAsync`,
+  `PostAsync`, `PostAsJsonAsync`, `PutAsync`, `PatchAsync`, `DeleteAsync` (and
+  the other `*Async` / `*AsJsonAsync` forms) and `SendAsync` with a
+  `new HttpRequestMessage(HttpMethod.X, url)`, on a receiver declared
+  `HttpClient` or made by `new HttpClient()` / `CreateClient()` in the file.
+  A `BaseAddress` set in the same file (assignment, object initializer,
+  `AddHttpClient("name" | <T>, c => c.BaseAddress = ...)`) is joined as
+  HttpClient joins it; `config["A:B"]` and `GetValue<T>("A:B")` give the token
+  `A__B`, `Environment.GetEnvironmentVariable("X")` gives `X`. With no known
+  base, a relative path is matched by suffix, not as same-origin.
 - Ruby: Faraday connections (`Faraday.new(url: base)`; a relative path joins
   the base path, `/x` replaces it), Net::HTTP, and HTTParty classes with
   `base_uri`. Connections are followed within one file only.
@@ -229,14 +239,22 @@ These are not linked:
 
 ASP.NET Core routes have their own limits:
 
-- Conventional routes (`MapControllerRoute("{controller}/{action}")`) are not
-  read, nor templates built from constants or interpolated strings.
-- C# client calls (`HttpClient.GetAsync`, Refit) are not recorded, so a C#
-  service is linked as a provider only. A generated client links only at
-  member and file level (see Generated clients).
-- Route matching is case-sensitive, while ASP.NET is not. `[controller]`,
-  `[action]` and `[area]` values are lower-cased (`OrdersController` gives
-  `orders`); other route text keeps its case.
+- Route templates and conventional patterns built from constants or
+  interpolated strings are not read.
+- Conventional routes need a class named `*Controller` and a `public`
+  action. Class visibility is not checked, so an `internal` or nested private
+  controller, which ASP.NET Core does not discover, still gets routes. A
+  partial class is judged per file: one part with `[Route]` and one without
+  gives both an attribute route and conventional routes.
+- Literal segments of routes in `.cs` files match case-insensitively; routes
+  of every other framework match exactly.
+- A `BaseAddress` set in another file (a typed client registered in
+  `Program.cs`) is not read; those calls link by path only. A wrapper whose
+  URL is its parameter drops a literal `BaseAddress` path:
+  `GetJson($"invoices/{id}")` on a client based at
+  `https://billing.internal/api/v1/` is recorded as `/invoices/{}`.
+- Refit, RestSharp and Flurl calls are not recorded. A generated client
+  links only at member and file level (see Generated clients).
 
 Ruby routes have their own limits:
 

@@ -31,6 +31,79 @@
   aliases (`import a.Foo as Bar`), annotations, and types across workspace
   members.
 
+- **C# `HttpClient` calls link to the routes they call** (C#). A C# service
+  calling another member through `HttpClient` had no `consumes` edge, so
+  `query services --calls-from storefront` listed nothing. Now
+  `GetAsync`, `GetStringAsync`, `GetFromJsonAsync`, `PostAsync`,
+  `PostAsJsonAsync`, `PutAsync`, `PatchAsync`, `DeleteAsync` (and the other
+  `*Async`/`*AsJsonAsync` forms) and `SendAsync(new HttpRequestMessage(HttpMethod.Post, url))`
+  are client calls, with URLs from literals, `$"..."`, `+`, same-file
+  constants and locals. A `BaseAddress` set in the same file (constructor,
+  `new HttpClient { BaseAddress = ... }`, or `AddHttpClient("name" | <T>, c => ...)`)
+  is joined as HttpClient joins it; `config["Services:Orders"]` gives the
+  token `SERVICES__ORDERS`, the environment variable ASP.NET Core reads for
+  that key, so `base_env: [SERVICES__ORDERS]` declares the target:
+
+  ```csharp
+  _http.BaseAddress = new Uri(config["Services:Orders"]);
+  _http.GetStringAsync($"orders/details/{id}");   // -> orders * /orders/details/{}
+  ```
+
+  Limits: the receiver must be declared `HttpClient` (field, property,
+  parameter, primary constructor) or come from `new HttpClient()` /
+  `CreateClient()` in the file, so `IOrdersClient.GetAsync(id)` is never an
+  HTTP call. A `BaseAddress` set in another file (a typed client registered
+  in `Program.cs`) is not read: those calls link by path only. A wrapper
+  method whose URL is its parameter drops a literal `BaseAddress` path:
+  `GetJson($"invoices/{id}")` on a client based at
+  `https://billing.internal/api/v1/` is recorded as `/invoices/{}`. Refit,
+  RestSharp and Flurl are not read.
+
+- **ASP.NET Core conventional routes** (C#). Controllers routed by
+  `MapControllerRoute` had no routes. Now `MapControllerRoute`,
+  `MapAreaControllerRoute`, `MapDefaultControllerRoute` and `MapRoute`
+  patterns (with `{controller=Home}`, `{action=Index}`, `{id?}`, `{*slug}`,
+  constraints and `defaults: new { controller = ..., action = ... }`) are
+  joined with the public actions of every `*Controller` without an attribute
+  route, in any file of the repo, honouring `[Area]`, `[ActionName]`,
+  `[NonAction]`, the `Async` suffix and `[HttpPost]`-style verbs. Under the
+  default pattern, `HomeController.Index` serves `/`, `/home`, `/home/index`
+  and `/home/index/{}`; `query services --endpoint /orders/details/{id}`
+  names `OrdersController.Details`. Limits: a controller must be named
+  `*Controller`; a pattern built from non-literal strings is skipped. Only
+  the action must be `public`: an `internal` or nested private `*Controller`,
+  which ASP.NET Core does not discover, still gets routes. A partial class is
+  judged per file, so one part with `[Route]` and one without gives both an
+  attribute route and conventional routes.
+
+### Changed
+
+- **ASP.NET Core routes match paths case-insensitively** (C#). A route
+  declared as `[Route("api/Inventory")]` did not match a call to
+  `/api/inventory/{sku}`. Literal segments of routes in `.cs` files now
+  compare ignoring case, as ASP.NET Core does; routes of every other
+  framework still compare exactly. A C# controller with no `[Route]` whose
+  action has a verb without a template (`[HttpGet] Index()`) is now read as
+  conventionally routed instead of a route at `/`.
+
+### Fixed
+
+- **`affected` on a Go type lists the code that uses it** (Go). Go struct and
+  other type usages produced no `references` edges, so
+  `synapse query affected ServiceSite` on this repo returned `files=0`. Now
+  field and embedded types, parameter and result types, composite literals,
+  type assertions, generic arguments and conversions (`T(x)`, `pkg.T(x)`)
+  link the declaration that uses them to the type. On this repo the same
+  query returns 5 files and 9 symbols, the same uses `grep` finds.
+  A bare `T` links only to a type in the same directory, and `pkg.T` only to
+  the repo directory the file imports by path (the longest directory the
+  import path ends in, so `example.com/shop/internal/model` is
+  `internal/model`, not a root `model/`). A same-named type in another
+  package never matches. Not linked yet: a method's own receiver type (left
+  out on purpose), a package-level `var s Service` using a type of its own
+  package (cross-package package-level uses do link), dot imports (`import . "pkg"`), type aliases
+  (`type A = B`), and packages outside the indexed repo.
+
 ## v0.6.1
 
 ### Breaking

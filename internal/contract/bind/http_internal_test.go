@@ -326,8 +326,25 @@ func TestCallMatchesRoute(t *testing.T) {
 		{"/orders/{id}", "/orders/{}", true},
 		{"/a/b", "/x/a/b", false},
 	} {
-		if got := CallMatchesRoute(c.route, c.call); got != c.want {
+		if got := CallMatchesRoute(c.route, c.call, false); got != c.want {
 			t.Errorf("CallMatchesRoute(%s, %s) = %v, want %v", c.route, c.call, got, c.want)
 		}
+	}
+}
+
+// ASP.NET Core routes match literals case-insensitively; others stay exact.
+func TestSegmentsMatchFoldsCaseForASPNetCore(t *testing.T) {
+	route, call := pathSegments("/api/Orders/{}"), pathSegments("/api/orders/{}")
+	if _, _, ok := segmentsMatch(route, call, false); ok {
+		t.Error("exact match folded case")
+	}
+	if lit, specific, ok := segmentsMatch(route, call, true); !ok || lit != 2 || specific != 1 {
+		t.Errorf("folded = %d %d %v", lit, specific, ok)
+	}
+	if !RouteFoldsCase("src/Controllers/OrdersController.cs") || RouteFoldsCase("server.js") {
+		t.Error("RouteFoldsCase")
+	}
+	if !CallMatchesRoute("/API/V1/Orders/{}", "/api/v1/orders/{}", true) || CallMatchesRoute("/API/V1/Orders/{}", "/api/v1/orders/{}", false) {
+		t.Error("CallMatchesRoute fold")
 	}
 }

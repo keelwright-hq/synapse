@@ -55,6 +55,7 @@ func unlinkedCalls(ri repoIterStore, member string) ([]clientCall, error) {
 type codeRoute struct {
 	method, path string
 	test         bool
+	fold         bool // ASP.NET Core: literals match case-insensitively
 }
 
 func workspaceRoutes(ri repoIterStore) ([]codeRoute, error) {
@@ -62,7 +63,7 @@ func workspaceRoutes(ri repoIterStore) ([]codeRoute, error) {
 	for _, member := range ri.MemberNames() {
 		err := ri.ForEachNodeInRepo(member, func(n graph.Node) bool {
 			if n.Kind == parse.KindOperation && n.Props["source"] == "code" && n.Props["unmounted"] != "1" {
-				out = append(out, codeRoute{method: n.Props["method"], path: n.Props["path"], test: isTestNode(n)})
+				out = append(out, codeRoute{method: n.Props["method"], path: n.Props["path"], test: isTestNode(n), fold: bind.RouteFoldsCase(n.Path)})
 			}
 			return true
 		})
@@ -75,8 +76,8 @@ func workspaceRoutes(ri repoIterStore) ([]codeRoute, error) {
 
 // callMatches reports a call that the route at method and path would serve
 // under the binder's segment rules.
-func callMatches(c clientCall, method, path string) bool {
-	return httpMethodsAgree(c.method, method) && bind.CallMatchesRoute(path, c.tail)
+func callMatches(c clientCall, method, path string, fold bool) bool {
+	return httpMethodsAgree(c.method, method) && bind.CallMatchesRoute(path, c.tail, fold)
 }
 
 func httpMethodsAgree(a, b string) bool {
@@ -99,7 +100,7 @@ func mockOnlyCalls(ri repoIterStore, member string) (int, error) {
 	for _, c := range calls {
 		mock, provider := false, false
 		for _, r := range routes {
-			if !callMatches(c, r.method, r.path) {
+			if !callMatches(c, r.method, r.path, r.fold) {
 				continue
 			}
 			if r.test {
@@ -119,7 +120,7 @@ func mockOnlyCalls(ri repoIterStore, member string) (int, error) {
 // matches the endpoint but that are linked to no route: the provider is not
 // indexed (a language without HTTP route extraction), only a mock serves it,
 // or the call matched more than one route.
-func unlinkedEndpointCallers(ri repoIterStore, method, path string) ([]ServiceSite, error) {
+func unlinkedEndpointCallers(ri repoIterStore, method, path string, fold bool) ([]ServiceSite, error) {
 	var out []ServiceSite
 	for _, member := range ri.MemberNames() {
 		calls, err := unlinkedCalls(ri, member)
@@ -127,7 +128,7 @@ func unlinkedEndpointCallers(ri repoIterStore, method, path string) ([]ServiceSi
 			return nil, err
 		}
 		for _, c := range calls {
-			if !callMatches(c, method, path) {
+			if !callMatches(c, method, path, fold) {
 				continue
 			}
 			s := ServiceSite{Repo: member, Path: c.caller.Path, Symbol: symbolLabel(c.caller), Line: c.line, Match: "unlinked"}
