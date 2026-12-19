@@ -175,7 +175,13 @@
   belong to no file (call, import, HTTP or event resolution) count in
   `errors=` but get no `error:` line; the slog line text changed, so a log
   filter on `msg="index complete"` must move to the stdout summary
-  (`index complete:` / `workspace index complete:`, unchanged).
+  (`index complete:` / `workspace index complete:`, unchanged). A member
+  whose every file fails no longer stops `index --workspace`: the later
+  members are still indexed and its files are listed like any other.
+  Limit: a parse failure does not remove that file's nodes from an earlier
+  index, so on a re-index a member whose files all fail now keeps its
+  previous graph, and HTTP binding, doc links and co-change still use it.
+  The exit code stays non-zero.
 
 - **A path parameter in a call no longer matches a literal route segment**
   (all languages). `f"/api/v1/widgets/{widget_id}"` used to be linked to
