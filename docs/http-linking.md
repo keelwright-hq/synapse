@@ -21,7 +21,7 @@ resolves them into graph facts.
 | Next.js | `app/**/route.ts` exporting `GET`/`POST`/…, and `pages/api/**` |
 | ASP.NET Core (C#) | Controller attribute routes: `[Route]` on the class and action, `[HttpGet]`/`[HttpPost]`/`[HttpPut]`/`[HttpDelete]`/`[HttpPatch]`/`[HttpHead]`/`[HttpOptions]` with or without a template, `[controller]`/`[action]`/`[area]` tokens, action templates starting with `/` or `~/`, `[NonAction]` skipped. Minimal APIs: `MapGet`/`MapPost`/`MapPut`/`MapDelete`/`MapPatch`/`MapMethods`, under `MapGroup` prefixes built in the same file (a group variable or a chain) |
 | Sinatra, Padrino, Grape (Ruby) | `get '/x' do` (and other verbs) in an app class or a classic top-level Sinatra file, Sinatra `namespace`. Padrino: `get :name, map: '/x'`, `controllers :name` (also `App.controllers` in another file) with `map:`, `with:` and `:index`. Grape: `prefix`, `version` (path strategy only), `resource`/`resources`/`namespace`/`group`/`segment`, `route_param`. Mounts: `Padrino.mount('Api::App').to('/api')`, `map '/api' do run App end` in `config.ru`, `mount App => '/api'` in a Grape class or Rails `routes.draw` |
-| Rails (Ruby) | In `Rails.application.routes.draw`, an engine's `Engine.routes.draw` (served where `mount Engine => '/x'` places it) and `config/routes/*.rb`: `get`/`post`/`put`/`patch`/`delete` with `to: 'c#a'`, `'path' => 'c#a'`, `controller:`/`action:`, `on:`; `match` with `via:`; `root`. Prefixes from `namespace` (`path:`, `module:`), `scope` (a path, `path:`, `module:`, `controller:`), `controller` blocks and `mount`. `resources`/`resource` with `only:`, `except:`, `path:`, `controller:`, `module:`, nesting, `member`, `collection`. The handler is the controller method (`api/v1/widgets#suggest` is `Api::V1::WidgetsController#suggest`, by class name, then by `controllers/api/v1/widgets_controller.rb`) |
+| Rails (Ruby) | In `Rails.application.routes.draw`, an engine's `Engine.routes.draw` (served where `mount Engine => '/x'` places it) and `config/routes/*.rb`: `get`/`post`/`put`/`patch`/`delete` with `to: 'c#a'`, `'path' => 'c#a'`, `controller:`/`action:`, `on:`; `match` with `via:`; `root`. Prefixes from `namespace` (`path:`, `module:`), `scope` (a path, `path:`, `module:`, `controller:`), `controller` blocks and `mount`. `resources`/`resource` with `only:`, `except:`, `path:`, `controller:`, `module:`, nesting, `member`, `collection`. The handler is the controller method Rails would call: `api/v1/widgets#suggest` is `suggest` on a class declared as `Api::V1::WidgetsController`, or on a `WidgetsController` nested in those modules in `controllers/api/v1/widgets_controller.rb`; a same-named class in another module is not linked |
 
 - Mount prefixes are composed across files: a mount names an imported router
   (`require('./routes/users')`, `from app.routes import users_router`), which
@@ -205,7 +205,8 @@ Ruby routes have their own limits:
 - Rails: concerns, `shallow:`, `path_names:` and a `draw` inside a scope
   are not followed. Optional segments are dropped (`photos(/:id)` is
   `/photos`). Irregular plurals (`resource :person`) get the wrong controller,
-  and an engine's `isolate_namespace` module is not added to its handlers.
+  and an engine's routes are taken to use `isolate_namespace` (handlers of
+  `Billing::Engine` routes are `Billing::` controllers).
 - Ruby client calls (Faraday, Net::HTTP, HTTParty) are not recorded, so a Ruby
   service is linked as a provider only.
 - Regexp routes, computed paths and Padrino `parent:` are skipped.

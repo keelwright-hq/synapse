@@ -173,7 +173,7 @@ end
   resources :users, only: :index
 end
 `,
-			routes:  "GET|/users|::Admin::Engine|users#index|2",
+			routes:  "GET|/users|::Admin::Engine|admin/users#index|2",
 			routers: "::Admin::Engine|||app",
 		},
 		{

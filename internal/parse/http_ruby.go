@@ -180,6 +180,7 @@ func (x *rbHTTP) call(n *tree_sitter.Node, ctx rbCtx) {
 			inner.rack, inner.router = true, ""
 			if router, ok := x.railsDrawRouter(recv); ok {
 				inner.inRails, inner.router, inner.prefix = true, router, ""
+				inner.rails = railsCtx{module: railsEngineModule(router)}
 				if router != "" {
 					x.router(router).declared = true
 				}

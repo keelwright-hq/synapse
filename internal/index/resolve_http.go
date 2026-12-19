@@ -431,9 +431,18 @@ func routeHandler(r routeDef, modules map[string]graph.Node, byName map[string][
 }
 
 // railsAction resolves a Rails route target ("admin/photos#index") to the
-// controller method: a method `index` of a class PhotosController (or
-// Admin::PhotosController), and when several match, the one in
-// controllers/admin/photos_controller.rb.
+// controller method `index` of Admin::PhotosController, as Rails would:
+//   - a class declared with its full name (`class Admin::PhotosController`,
+//     or `class PhotosController` for "photos#index") outside a
+//     controllers/ tree, or
+//   - a class of the full or the short name (`module Admin; class
+//     PhotosController`, where the receiver is only PhotosController) in the
+//     autoload file controllers/admin/photos_controller.rb.
+//
+// A class with only the short name in another file, or under another module,
+// is not the target: "orders#index" is not Api::V1::OrdersController, and
+// "admin/photos#index" is not a root PhotosController. When the rules leave
+// more than one method, the one in the autoload file wins, else nothing.
 func railsAction(handler string, byName map[string][]graph.Node) graph.NodeID {
 	ctrl, action, _ := strings.Cut(handler, "#")
 	if ctrl == "" || action == "" {
@@ -446,29 +455,28 @@ func railsAction(handler string, byName map[string][]graph.Node) graph.NodeID {
 	}
 	short := cls[len(cls)-1] + "Controller"
 	full := strings.Join(append(cls[:len(cls)-1], short), "::")
-	var cands []graph.Node
+	file := "controllers/" + ctrl + "_controller.rb"
+	var inFile, elsewhere []graph.Node
 	for _, n := range byName[action] {
 		if n.Kind != parse.KindMethod || !strings.HasSuffix(n.Path, ".rb") {
 			continue
 		}
 		recv := strings.TrimSuffix(strings.TrimPrefix(string(n.ID), "method:"+n.Path+"#"), "."+action)
-		if recv == short || recv == full || strings.HasSuffix(full, "::"+recv) || strings.HasSuffix(recv, "::"+short) {
-			cands = append(cands, n)
+		if recv != full && recv != short {
+			continue
+		}
+		switch {
+		case n.Path == file || strings.HasSuffix(n.Path, "/"+file):
+			inFile = append(inFile, n)
+		case recv == full && !strings.HasPrefix(n.Path, "controllers/") && !strings.Contains(n.Path, "/controllers/"):
+			elsewhere = append(elsewhere, n)
 		}
 	}
-	if len(cands) == 1 {
-		return cands[0].ID
-	}
-	// Rails' autoload layout: app/controllers/admin/photos_controller.rb.
-	file := "controllers/" + ctrl + "_controller.rb"
-	var byPath []graph.Node
-	for _, n := range cands {
-		if strings.HasPrefix(n.Path, file) || strings.HasSuffix(n.Path, "/"+file) {
-			byPath = append(byPath, n)
-		}
-	}
-	if len(byPath) == 1 {
-		return byPath[0].ID
+	switch {
+	case len(inFile) == 1:
+		return inFile[0].ID
+	case len(inFile) == 0 && len(elsewhere) == 1:
+		return elsewhere[0].ID
 	}
 	return ""
 }

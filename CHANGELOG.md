@@ -26,16 +26,19 @@
   `namespace` (with `path:`/`module:`), `scope` (a path, `path:`, `module:`,
   `controller:`) and `controller` blocks; and `resources`/`resource` with
   `only:`, `except:`, `path:`, `controller:`, `module:`, nesting, `member` and
-  `collection`. Each route's handler is the controller method, found by class
-  name and, when two classes share a name, by `app/controllers/<module>/`
-  path. Example: `namespace :api do namespace :v1 do resources :widgets do
+  `collection`. Each route's handler is the controller method Rails would
+  call: `admin/photos#index` is `index` on `Admin::PhotosController`, or on a
+  `PhotosController` nested in `module Admin` in
+  `controllers/admin/photos_controller.rb`; a class of the same short name in
+  another module is not linked. Example: `namespace :api do namespace :v1 do resources :widgets do
   collection { get :suggest } end end end` serves `GET /api/v1/widgets/suggest`,
   and `query services --endpoint /api/v1/widgets/suggest` prints
   `handled by WidgetsController.suggest (app/controllers/api/v1/widgets_controller.rb:12)`.
   Limits: concerns, `shallow:`, `path_names:` and a `draw` inside a scope are
   not followed; optional segments are dropped (`photos(/:id)` is `/photos`);
   irregular plurals (`resource :person`) get the wrong controller name; an
-  engine route's handler is not given the engine's `isolate_namespace` module.
+  engine's routes are taken to use `isolate_namespace` (`Billing::Engine`
+  routes go to `Billing::` controllers).
 
 - **C# types from another workspace member or a package have users** (C#).
   `affected` used to miss a type declared in another member (`edge` injecting

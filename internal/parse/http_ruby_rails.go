@@ -19,6 +19,9 @@ import (
 // nested resources, member and collection. Optional segments `(...)` are
 // dropped: `photos(/:id)` is recorded as /photos.
 //
+// An engine's handlers are taken to be in the engine's namespace
+// (`isolate_namespace`), which Rails engines almost always declare.
+//
 // Not read: concerns, shallow nesting, `path_names:`, `draw` inside a scope
 // (its prefix is lost), constraints that change the path.
 
@@ -50,6 +53,42 @@ func (x *rbHTTP) railsDrawRouter(recv *tree_sitter.Node) (string, bool) {
 		return RubyRouterPrefix + t, true
 	}
 	return "", false
+}
+
+// railsEngineModule is the controller module of an engine's routes, taken
+// as the engine's namespace (::Billing::Engine -> billing), which is what
+// `isolate_namespace Billing` in the engine class sets. The application's
+// routes have none.
+func railsEngineModule(router string) string {
+	name := strings.TrimPrefix(router, RubyRouterPrefix)
+	if name == "" {
+		return ""
+	}
+	i := strings.LastIndex(name, "::")
+	if i < 0 {
+		return ""
+	}
+	var parts []string
+	for _, p := range strings.Split(name[:i], "::") {
+		parts = append(parts, rbUnderscore(p))
+	}
+	return strings.Join(parts, "/")
+}
+
+// rbUnderscore is Rails' underscore for one constant: AdminTools ->
+// admin_tools.
+func rbUnderscore(s string) string {
+	var sb strings.Builder
+	for i, r := range s {
+		if r >= 'A' && r <= 'Z' {
+			if i > 0 {
+				sb.WriteByte('_')
+			}
+			r += 'a' - 'A'
+		}
+		sb.WriteRune(r)
+	}
+	return sb.String()
 }
 
 // railsCtx is where a call sits in the Rails routing DSL.
