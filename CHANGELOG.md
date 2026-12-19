@@ -173,7 +173,9 @@
   `Indexer.resolveCalls`. Limits: a value whose type is in another package
   (`s graph.Store`), a field chain (`idx.store.PutNode`), a local from a
   function result (`x := NewT()`) and calls through an interface are still
-  resolved by name only, as before.
+  resolved by name only, as before. A func literal inside the function that
+  reuses one of its variable names with another type leaves calls through
+  that name unlinked.
 - **A Go function used as a value is a reference** (Go). A function passed
   or stored without being called (`Language{ExtractSource: extractClojure}`,
   `http.HandleFunc("/", handler)`, `run(handlers.Serve)`) had no edge to it.
