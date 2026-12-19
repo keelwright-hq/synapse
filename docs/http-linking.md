@@ -60,6 +60,9 @@ path, so they don't stop its calls from linking to the real service.
 - `fetch`, injected fetches (`fetchImpl`), `axios` and `axios.create`
   instances, `got`, `ky`, `httpx` / `requests` and `httpx.Client(base_url=…)`
   instances.
+- Ruby: Faraday connections (`Faraday.new(url: base)`; a relative path joins
+  the base path, `/x` replaces it), Net::HTTP, and HTTParty classes with
+  `base_uri`. Connections are followed within one file only.
 - Calls through wrapper functions: a function whose path parameter reaches a
   client (`apiGet(path)`, `request(method, path)`, `BackendClient.get(endpoint)`)
   is a wrapper, and calls to it are client calls. Wrappers of wrappers are
@@ -73,7 +76,7 @@ parameters go. A URL is read as *base + tail*:
 
 - The leading dynamic part is the base. The identifiers it is built from are
   its *tokens*: env var names (`process.env.X`, `import.meta.env.X`,
-  `os.environ["X"]`, `os.getenv("X")`, `config.X`), pydantic settings fields
+  `os.environ["X"]`, `os.getenv("X")`, `ENV["X"]`, `ENV.fetch("X")`, `config.X`), pydantic settings fields
   (`settings.api_url` is `API_URL`, including `validation_alias` names), and
   helper functions, which stand for the env vars they read even from another
   file.
