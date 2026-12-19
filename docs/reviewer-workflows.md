@@ -63,9 +63,22 @@ are not in the graph (docs, config, deleted paths), the scan window, a shallow
 clone, or no git repository at or above the index root. When you index a
 subdirectory, Synapse uses the enclosing git repository and counts only commits
 that touch that subdirectory. `--explain` prints the reasons
-and the commit counts for any result; with `--json` it wraps the output as
-`{"co_changes": [...], "explain": {...}}` (without `--explain` the JSON array is
-unchanged). The MCP `co_changes` tool always returns an `explain` field.
+and the commit counts for any result. `--json` always prints
+`{"co_changes": [...], "explain": {...}}`, with the window (`max_commits`,
+`commits_scanned`, `window`), `min_support` and the reasons; before this
+release it printed a bare array unless `--explain` was set. The MCP
+`co_changes` tool also returns an `explain` field.
+
+The scan window is the newest 500 multi-file commits. When `explain.window` is
+`truncated` and a file's partners changed together only in older commits,
+widen it and re-index:
+
+```bash
+synapse index . --cochange-commits 2000
+```
+
+In a workspace, `cochange.max_commits` in `synapse.yaml` sets it for every
+member or for one (see [workspace.md](workspace.md)).
 
 `index` prints a `degraded:` line after `index complete` when co-change is
 partial or skipped. A shallow clone (`git clone --depth N`) uses the history it

@@ -23,6 +23,7 @@ var (
 	indexReport            bool
 	indexReportDir         string
 	indexIncludeTestRoutes bool
+	indexCoChangeCommits   int
 )
 
 var indexCmd = &cobra.Command{
@@ -55,9 +56,16 @@ so calls, imports, HTTP routes and events resolve between them. The graph
 root is the nearest folder above all paths that holds .git, or else their
 deepest common folder. File paths are stored relative to that root, and
 --data-dir defaults to <root>/.synapse. Use this for folders of one repo; use
---workspace for separate repos. One path keeps its own folder as the root.`,
+--workspace for separate repos. One path keeps its own folder as the root.
+
+Git co-change aggregates the newest 500 multi-file commits by default. Set
+--cochange-commits N, or cochange.max_commits in synapse.yaml (workspace-wide
+or per member), to widen or narrow that window.`,
 	Args: cobra.ArbitraryArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if indexCoChangeCommits < 0 {
+			return fmt.Errorf("--cochange-commits must be 0 or more (0 uses the default, %d)", synapsegit.DefaultMaxCommits)
+		}
 		if workspacePath != "" {
 			if indexReport {
 				return fmt.Errorf("index: --report is not supported with --workspace yet")
@@ -120,7 +128,7 @@ deepest common folder. File paths are stored relative to that root, and
 			logger.Warn("docs link", "err", err)
 			degraded = append(degraded, fmt.Sprintf("doc links failed (%v)", err))
 		}
-		gitRep := synapsegit.AnalyzeReport(store, path, synapsegit.Options{})
+		gitRep := synapsegit.AnalyzeReport(store, path, synapsegit.Options{MaxCommits: indexCoChangeCommits})
 		logGitReport(logger, "", gitRep)
 		if d := gitRep.Degraded(); d != "" {
 			degraded = append(degraded, d)
@@ -152,6 +160,7 @@ deepest common folder. File paths are stored relative to that root, and
 func init() {
 	indexCmd.Flags().BoolVar(&indexReport, "report", false, "Write readable artifacts under --report-dir (single-repo only)")
 	indexCmd.Flags().BoolVar(&indexIncludeTestRoutes, "include-test-routes", false, "Let routes in test, mock and fixture code (MSW handlers, test servers) serve client calls")
+	indexCmd.Flags().IntVar(&indexCoChangeCommits, "cochange-commits", 0, "Co-change window: aggregate the newest N multi-file commits (default 500; with --workspace overrides cochange.max_commits in synapse.yaml)")
 	indexCmd.Flags().StringVar(&indexReportDir, "report-dir", ".synapse-out", "Readable artifact directory relative to the target repo (or absolute)")
 }
 
@@ -356,7 +365,11 @@ func runWorkspaceIndex(cmd *cobra.Command) error {
 			logger.Warn("docs link", "repo", m.Name, "err", err)
 			degraded = append(degraded, fmt.Sprintf("%s: doc links failed (%v)", m.Name, err))
 		}
-		gitRep := synapsegit.AnalyzeReport(m.Store, m.Root, synapsegit.Options{})
+		maxCommits := ws.CoChangeMaxCommits(m.Name)
+		if cmd.Flags().Changed("cochange-commits") {
+			maxCommits = indexCoChangeCommits
+		}
+		gitRep := synapsegit.AnalyzeReport(m.Store, m.Root, synapsegit.Options{MaxCommits: maxCommits})
 		logGitReport(logger, m.Name, gitRep)
 		if d := gitRep.Degraded(); d != "" {
 			degraded = append(degraded, m.Name+": "+d)

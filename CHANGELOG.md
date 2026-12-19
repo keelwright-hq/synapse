@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Breaking
+
+- **`query co-changes --json` prints an object, not an array** (all
+  languages). Plain `--json` printed `[]` for a file with no partners and gave
+  no reason, while the text output and `--json --explain` explained it. Now
+  `--json` always prints `{"co_changes": [...], "explain": {...}}`, the shape
+  `--json --explain` already used, with the window (`max_commits`,
+  `commits_scanned`, `window`), `min_support` and the reasons. Scripts that
+  read the array must read `.co_changes` instead, e.g.
+  `synapse query co-changes a.go --json | jq '.co_changes[].path'`.
+  `--explain` still adds the counts to text output. The MCP `co_changes` tool
+  is unchanged (it already returned `explain`).
+
 ### Added
 
 - **C# types from another workspace member or a package have users** (C#).
@@ -39,6 +52,19 @@
   affected, the answer adds a `note:` line (`note` in JSON and in the MCP
   `affected`/`dependencies` tools) saying so and pointing at the
   `index parse failed` log line as the usual cause.
+
+- **Configurable co-change window** (all languages). Co-change used to read
+  only the newest 500 multi-file commits, so a pair of files that last changed
+  together before that had no co-change edge and no way to get one. Now
+  `synapse index . --cochange-commits 2000` widens the window, and
+  `cochange.max_commits` in `synapse.yaml` sets it for all members or per
+  member (the flag wins). The window used is recorded at index time, and the
+  explain reasons name it when it cut history short, for example: `no commit
+  in the newest 500 commits scanned touched this file; the window is the
+  newest 500 multi-file commits (widen it with ...)`. Limits: the scan still stops after
+  max(4 x window, 2,000) commits in total, a larger window makes indexing
+  slower, and single-repo indexes take the window from the flag only
+  (`synapse.yaml` applies with `--workspace`).
 
 - **Ruby HTTP routes link to their callers** (Ruby). Sinatra, Padrino and
   Grape routes used to be invisible, so a call to a Ruby service had no
