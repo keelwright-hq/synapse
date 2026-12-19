@@ -1,10 +1,10 @@
-[![Synapse: how it finds code](https://img.youtube.com/vi/cndM2GSzFpc/maxresdefault.jpg)](https://youtu.be/cndM2GSzFpc)
+[![Synapse: how it finds code](https://img.youtube.com/vi/IyLAM20jICw/maxresdefault.jpg)](https://youtu.be/IyLAM20jICw)
 
 # Synapse
 
 Synapse is a local code graph that gives AI agents the right code in fewer tokens. On 60 questions across 9 repos it answered 53 completely using an estimated 21,848 tokens, where grep and git answered all 60 using 221,856. Public beta (v0.6.0), Apache-2.0.
 
-- Video: https://youtu.be/cndM2GSzFpc
+- Video: https://youtu.be/IyLAM20jICw
 - Website, full benchmarks and their limits: https://www.keelwright.ca/synapse
 
 Synapse indexes your repositories with tree-sitter, stores a code graph in an embedded database on your machine, and serves ranked context to your IDE or agent over the [Model Context Protocol](https://modelcontextprotocol.io/) (MCP), as a single self-contained binary.
