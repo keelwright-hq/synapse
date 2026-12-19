@@ -19,7 +19,8 @@ your own repos, or on the small synthetic fixture here.
 | `fixture-mesh-retest/` | A second mesh from the v0.6.0 retest: a Padrino-style Ruby `suggest-svc`, a Python `service-b` with f-string clients, a generic helper and `mock_server.py`, C# `identity` and `edge` members (an interface shared across members, and one from a NuGet package), and a C# `people` service that `edge` reaches only through that package's client |
 | `make_mesh_retest_fixture.sh` | Copies `fixture-mesh-retest/` to a new folder and commits it once |
 | `tasks.mesh-retest.json` | 8 tasks against the retest mesh: which code serves or calls a Ruby route, which members and functions call it, C# types used across members or from a package, and which files call a service through a generated client. Two tasks list wrong callers as `unexpected` |
-| `agent_run.py` | Real-agent check: Claude Code answers the mesh tasks with and without the Synapse MCP server. Python 3 standard library only |
+| `agent_run.py` | Real-agent check: Claude Code answers the mesh and eShop tasks with and without the Synapse MCP server; scores correct answers, wrong items and Synapse-sufficient runs. Python 3 standard library only |
+| `make_eshop_fixture.sh`, `tasks.eshop.json` | dotnet/eShop cloned at f75cb1d with one workspace member per project, and 15 tasks where plain search is easy to get wrong or the answer is long |
 | `test_agent_run.py` | Tests for `agent_run.py` (no Claude Code or network needed): `python3 -m unittest test_agent_run.py` |
 | `results/` | Recorded runs, named by fixture and Synapse commit |
 
@@ -152,8 +153,8 @@ scratch: no code comes from their repos.
 
 `run.py` replays scripted commands and estimates tokens; no agent chooses
 anything. `agent_run.py` asks a live agent. For each task in
-`tasks.mesh.json`, `tasks.mesh-endpoint.json` and `tasks.mesh-retest.json` it
-builds and indexes the fixture, then runs `claude -p` in the fixture's root
+`tasks.mesh.json`, `tasks.mesh-endpoint.json`, `tasks.mesh-retest.json` and
+`tasks.eshop.json` it builds and indexes the fixture, then runs `claude -p` in the fixture's root
 twice per run, with the same prompt and the same `--model`:
 
 | Mode | Tools the agent has |
@@ -169,7 +170,8 @@ user settings, hooks and MCP servers are not loaded) and
 
 Prerequisites: a signed-in Claude Code (`claude`), a `synapse` binary, git,
 bash and Python 3. No API key is read. Every run spends your Claude usage:
-44 runs per pass (22 tasks, two modes).
+74 runs per pass (37 tasks, two modes). The eShop fixture is a `git clone` of
+github.com/dotnet/eShop, so the first step needs network access.
 
 ```bash
 cd bench/harness
@@ -178,7 +180,23 @@ python3 agent_run.py --model sonnet --runs 3 --raw-dir /tmp/agent-raw
 ```
 
 It writes `results/agent-<synapse commit>-<date>.json` and prints a table:
-median total tokens per task and mode, items found, and Synapse MCP calls.
+median total tokens per task and mode, items found, and Synapse MCP calls,
+then per mode the quality lines below.
+
+What counts, in order:
+
+1. **Correct runs:** every expected item and no `unexpected` item in the
+   `ANSWER:` block. Beside it: recall (items found over items expected) and
+   how many keyed runs (tasks with `unexpected` items) named a wrong item.
+   Per task kind (`ambiguous-name`, `cross-service-http`, `cross-service-grpc`,
+   `dispatch`, `mocks`, `breadth`, `chain`; older tasks by task file).
+2. **Synapse-sufficient rate (`on` only):** runs that call Synapse and then no
+   Read or Grep, over all `on` runs; a run that never calls Synapse counts
+   against it. Also printed: how many of those runs are correct, and how many
+   Read or Grep calls came after the first Synapse call. An extra file read
+   after Synapse means its answer was thin, noisy or wrong, not only that the
+   run cost more.
+3. **Tokens, as a guardrail:** `on` should cost no more than `off`.
 `--only` picks task ids, `--synapse` picks the binary (build the branch with
 `make build` and pass `--synapse ../../synapse`), `--max-budget-usd` caps each
 run, and `--work-dir` (default `/tmp/synapse-agent-bench`, which must not
@@ -194,8 +212,12 @@ What it records per run, from the `result` event of
   prices. On a subscription it is not what you pay.
 - **Turns, tool calls by name, Synapse MCP calls**, and whether the `on` run's
   MCP server connected (a run where it did not is marked failed).
+- **Tool order:** whether the run called Read or Grep after its first Synapse
+  call (`synapse_sufficient`, `file_calls_after_synapse`). Tool names only;
+  no inputs.
 - **Items found:** the prompt asks the agent to end with an `ANSWER:` block,
-  one item per line. Expected and `unexpected` items are matched in that block
+  one item per line: file paths, functions, methods or classes, and services
+  (workspace members). Expected and `unexpected` items are matched in that block
   with `run.py`'s alias matching, so "fetch_entity does not call it" in the
   explanation does not count as a wrong item. When the block is missing, the
   whole reply is scored and `answer_block` is false.
@@ -213,13 +235,48 @@ Limits of this check:
   counts all of it, because the agent pays for all of it; compare input and
   output on their own too.
 - **Small synthetic meshes.** 22 tasks on two fixtures, written by the same
-  person as the answer keys and the Synapse fixes. A real repo is the better
-  test.
+  person as the answer keys and the Synapse fixes; grep answers most of them.
+  The 15 eShop tasks are on a real repo, but the questions and keys were still
+  written by us, after reading the code, and one repo is one C# codebase.
+- **Precision is only as good as the `unexpected` keys.** A wrong item that is
+  not in the key is not caught. Extra items that are neither expected nor
+  unexpected are not penalized.
 - **Name matching.** An item counts when any alias appears in the answer
   block; a path written another way (an absolute path, another separator) is
   missed.
 - **Settings.** `--setting-sources project` keeps your user settings out, but
   auto-memory and managed settings may still apply, the same in both modes.
+
+### eShop tasks
+
+`tasks.eshop.json` asks about github.com/dotnet/eShop at f75cb1d.
+`make_eshop_fixture.sh` clones it, checks out that commit and writes a
+`synapse.yaml` with one member per folder under `src/` (named after the Aspire
+resource where AppHost declares one, e.g. `catalog-api`) plus `tests`. The
+file is listed in `.git/info/exclude`, so the checkout stays clean for the
+commit check.
+
+| Kind | Tasks | What makes it hard for plain search |
+|---|---|---|
+| `ambiguous-name` | 2 | `Order` is both a read-model record and the domain aggregate in Ordering.API; `ICatalogService` is declared twice |
+| `cross-service-http` | 3 | Relative URLs in typed clients (`/api/Orders/` vs `api/orders`), `items/by?ids=` vs `items/by/{name}`, a same-named Razor page in HybridApp |
+| `cross-service-grpc` | 1 | Three `BasketService` classes, and `DeleteBasketAsync` is also called by an event handler |
+| `dispatch` | 3 | MediatR `IdentifiedCommand` wrapping, integration events copied into each service |
+| `mocks` | 1 | A test double registered in place of the production service |
+| `breadth` | 3 | 3 to 12 items: every service that handles Ordering.API's events, who publishes the events it consumes, every user of `IBuyerRepository` (not `IOrderRepository`) |
+| `chain` | 2 | Paths across services: the two ways checkout deletes a basket (gRPC and an integration event), and what leads to `Order.SetPaidStatus` back to PaymentProcessor |
+
+Every eShop task has `unexpected` items. The same tasks run with `run.py`:
+
+```bash
+./make_eshop_fixture.sh /tmp/eshop
+(cd /tmp/eshop && synapse index --workspace synapse.yaml --data-dir /tmp/eshop-data)
+python3 run.py --repo /tmp/eshop --workspace /tmp/eshop/synapse.yaml --synapse synapse \
+  --data-dir /tmp/eshop-data --tasks tasks.eshop.json --approaches grep,synapse
+```
+
+In `run.py` the grep commands print every match, so grep often shows an
+`unexpected` name; that replay checks the keys' spelling, not precision.
 
 ## Protocol
 

@@ -1,0 +1,564 @@
+{
+ "repo": "eshop",
+ "repo_commit": "f75cb1d7f56b",
+ "about": "dotnet/eShop at f75cb1d, one workspace member per project (make_eshop_fixture.sh). Tasks where plain search is easy to get wrong: names declared in several services, HTTP and gRPC calls across services, MediatR and event-bus dispatch, test doubles, answers with many items (breadth) and paths that cross several services (chain). Each task has 'unexpected' items: naming one makes the answer wrong. Keys were checked by reading the code at f75cb1d. File aliases accept the path from the repo root, the member-relative path when it is unique, and member:path as Synapse prints it.",
+ "tasks": [
+  {
+   "id": "eshop-readmodel-order-users",
+   "kind": "ambiguous-name",
+   "question": "Which files outside tests use the read-model record Order declared in src/Ordering.API/Application/Queries/OrderViewModel.cs? Ordering.API also imports the domain aggregate Order; count only code where Order resolves to the read model.",
+   "expected": [
+    [
+     "Queries/IOrderQueries.cs"
+    ],
+    [
+     "Queries/OrderQueries.cs"
+    ],
+    [
+     "Apis/OrdersApi.cs"
+    ]
+   ],
+   "unexpected": [
+    [
+     "CreateOrderCommandHandler"
+    ],
+    [
+     "CreateOrderDraftCommandHandler"
+    ],
+    [
+     "OrderRepository"
+    ]
+   ],
+   "approaches": {
+    "grep": [
+     "grep -rnw Order --include='*.cs' src/Ordering.API"
+    ],
+    "synapse": [
+     "{syn} query affected 'repo://ordering-api/Application/Queries/OrderViewModel.cs#type:Order'"
+    ]
+   }
+  },
+  {
+   "id": "eshop-icatalogservice-impls",
+   "kind": "ambiguous-name",
+   "question": "Which classes implement eShop.WebAppComponents.Services.ICatalogService?",
+   "expected": [
+    [
+     "WebAppComponents/Services/CatalogService.cs",
+     "webappcomponents:Services/CatalogService.cs",
+     "webappcomponents/Services/CatalogService.cs"
+    ],
+    [
+     "HybridApp/Services/CatalogService.cs",
+     "hybridapp:Services/CatalogService.cs",
+     "hybridapp/Services/CatalogService.cs"
+    ]
+   ],
+   "unexpected": [
+    [
+     "Services/Catalog/CatalogService.cs"
+    ],
+    [
+     "CatalogMockService"
+    ]
+   ],
+   "approaches": {
+    "grep": [
+     "grep -rn ': ICatalogService' --include='*.cs' src"
+    ],
+    "synapse": [
+     "{syn} query affected ICatalogService --repo webappcomponents"
+    ]
+   }
+  },
+  {
+   "id": "eshop-http-create-order-handler",
+   "kind": "cross-service-http",
+   "question": "Which Ordering.API endpoint handler serves the HTTP request that WebApp's OrderingService.CreateOrder sends?",
+   "expected": [
+    [
+     "CreateOrderAsync"
+    ],
+    [
+     "Apis/OrdersApi.cs"
+    ]
+   ],
+   "unexpected": [
+    [
+     "CreateOrderDraftAsync"
+    ],
+    [
+     "Services/Order/OrderService.cs"
+    ]
+   ],
+   "approaches": {
+    "grep": [
+     "grep -n 'remoteServiceBaseUrl\\|HttpMethod' src/WebApp/Services/OrderingService.cs",
+     "grep -n 'MapGroup\\|MapPost' src/Ordering.API/Apis/OrdersApi.cs"
+    ],
+    "synapse": [
+     "{syn} query services --endpoint 'POST /api/orders'"
+    ]
+   }
+  },
+  {
+   "id": "eshop-http-items-by-ids-handler",
+   "kind": "cross-service-http",
+   "question": "Which Catalog.API handler serves the request sent by GetCatalogItems(IEnumerable<int> ids) in WebAppComponents' CatalogService?",
+   "expected": [
+    [
+     "GetItemsByIds"
+    ],
+    [
+     "Apis/CatalogApi.cs"
+    ]
+   ],
+   "unexpected": [
+    [
+     "GetItemsByName"
+    ],
+    [
+     "GetItemById"
+    ]
+   ],
+   "approaches": {
+    "grep": [
+     "grep -n 'items/by' src/WebAppComponents/Services/CatalogService.cs src/Catalog.API/Apis/CatalogApi.cs"
+    ],
+    "synapse": [
+     "{syn} query services --endpoint 'GET /api/catalog/items/by'"
+    ]
+   }
+  },
+  {
+   "id": "eshop-http-facets-callers",
+   "kind": "cross-service-http",
+   "question": "Which client code calls Catalog.API's GET /api/catalog/items/facets endpoint, and which UI component triggers that call? Do not count tests.",
+   "expected": [
+    [
+     "WebAppComponents/Services/CatalogService.cs",
+     "webappcomponents:Services/CatalogService.cs",
+     "webappcomponents/Services/CatalogService.cs"
+    ],
+    [
+     "WebAppComponents/Catalog/CatalogSearch.razor",
+     "webappcomponents:Catalog/CatalogSearch.razor",
+     "webappcomponents/Catalog/CatalogSearch.razor"
+    ]
+   ],
+   "unexpected": [
+    [
+     "Pages/Catalog/CatalogSearch.razor"
+    ],
+    [
+     "HybridApp/Services/CatalogService.cs",
+     "hybridapp:Services/CatalogService.cs"
+    ]
+   ],
+   "approaches": {
+    "grep": [
+     "grep -rn 'items/facets\\|GetCatalogFacets' src"
+    ],
+    "synapse": [
+     "{syn} query services --endpoint 'GET /api/catalog/items/facets'",
+     "{syn} query affected GetCatalogFacets --repo webappcomponents"
+    ]
+   }
+  },
+  {
+   "id": "eshop-grpc-delete-basket",
+   "kind": "cross-service-grpc",
+   "question": "When WebApp's BasketService.DeleteBasketAsync runs, which Basket.API code handles the call, down to the storage call?",
+   "expected": [
+    [
+     "Grpc/BasketService.cs"
+    ],
+    [
+     "RedisBasketRepository"
+    ]
+   ],
+   "unexpected": [
+    [
+     "OrderStartedIntegrationEventHandler"
+    ],
+    [
+     "Services/Basket/BasketService.cs"
+    ]
+   ],
+   "approaches": {
+    "grep": [
+     "grep -rn 'DeleteBasket' --include='*.cs' src/Basket.API"
+    ],
+    "synapse": [
+     "{syn} query dependencies DeleteBasket --repo basket-api"
+    ]
+   }
+  },
+  {
+   "id": "eshop-mediatr-create-order",
+   "kind": "dispatch",
+   "question": "Ordering.API's POST /api/orders handler sends a command through MediatR. Which command handler classes handle it, including any handler that the first one sends to? Do not list pipeline behaviors.",
+   "expected": [
+    [
+     "CreateOrderIdentifiedCommandHandler"
+    ],
+    [
+     "CreateOrderCommandHandler"
+    ]
+   ],
+   "unexpected": [
+    [
+     "CreateOrderDraftCommandHandler"
+    ],
+    [
+     "CancelOrderIdentifiedCommandHandler"
+    ],
+    [
+     "LoggingBehavior"
+    ]
+   ],
+   "approaches": {
+    "grep": [
+     "grep -rn 'IdentifiedCommand<CreateOrderCommand\\|IdentifiedCommandHandler<CreateOrderCommand\\|class CreateOrder' --include='*.cs' src/Ordering.API"
+    ],
+    "synapse": [
+     "{syn} query dependencies CreateOrderAsync --repo ordering-api",
+     "{syn} query affected CreateOrderCommand --repo ordering-api"
+    ]
+   }
+  },
+  {
+   "id": "eshop-event-paid-handlers",
+   "kind": "dispatch",
+   "question": "Ordering.API publishes OrderStatusChangedToPaidIntegrationEvent. Which classes in other services handle it? Several services declare their own copy of the event type.",
+   "expected": [
+    [
+     "Catalog.API/IntegrationEvents/EventHandling/OrderStatusChangedToPaidIntegrationEventHandler.cs",
+     "catalog-api:IntegrationEvents/EventHandling/OrderStatusChangedToPaidIntegrationEventHandler.cs",
+     "catalog-api/IntegrationEvents/EventHandling/OrderStatusChangedToPaidIntegrationEventHandler.cs"
+    ],
+    [
+     "OrderStatus/IntegrationEvents/EventHandling/OrderStatusChangedToPaidIntegrationEventHandler.cs"
+    ],
+    [
+     "IntegrationEvents/OrderStatusChangedToPaidIntegrationEventHandler.cs"
+    ]
+   ],
+   "unexpected": [
+    [
+     "OrderStatusChangedToStockConfirmedIntegrationEventHandler"
+    ],
+    [
+     "OrderPaymentSucceededIntegrationEventHandler"
+    ],
+    [
+     "IntegrationEvents/OrderStatusChangedToShippedIntegrationEventHandler.cs"
+    ]
+   ],
+   "approaches": {
+    "grep": [
+     "grep -rln 'IIntegrationEventHandler<OrderStatusChangedToPaidIntegrationEvent>' --include='*.cs' src"
+    ],
+    "synapse": [
+     "{syn} query affected OrderStatusChangedToPaidIntegrationEvent"
+    ]
+   }
+  },
+  {
+   "id": "eshop-event-price-changed",
+   "kind": "dispatch",
+   "question": "When Catalog.API saves a new price for an item, which classes in other services react to it?",
+   "expected": [
+    [
+     "IntegrationEvents/ProductPriceChangedIntegrationEventHandler.cs"
+    ]
+   ],
+   "unexpected": [
+    [
+     "Basket.API",
+     "basket-api"
+    ]
+   ],
+   "approaches": {
+    "grep": [
+     "grep -rn 'ProductPriceChangedIntegrationEvent' --include='*.cs' src"
+    ],
+    "synapse": [
+     "{syn} query affected ProductPriceChangedIntegrationEvent"
+    ]
+   }
+  },
+  {
+   "id": "eshop-mock-grant-url",
+   "kind": "mocks",
+   "question": "Which production class does Webhooks.API use to test a webhook's grant URL, and which code calls it? Leave out test doubles.",
+   "expected": [
+    [
+     "Services/GrantUrlTesterService.cs"
+    ],
+    [
+     "Apis/WebHooksApi.cs"
+    ]
+   ],
+   "unexpected": [
+    [
+     "ConfigurableGrantUrlTester"
+    ],
+    [
+     "WebhooksApiFixture"
+    ]
+   ],
+   "approaches": {
+    "grep": [
+     "grep -rn 'GrantUrlTester' --include='*.cs' src tests"
+    ],
+    "synapse": [
+     "{syn} query affected IGrantUrlTesterService"
+    ]
+   }
+  },
+  {
+   "id": "eshop-chain-basket-deleted",
+   "kind": "chain",
+   "question": "When a shopper places an order from the WebApp checkout page, which code deletes their basket? There is more than one path; list the classes and methods on each path from the checkout code to the storage call, across services.",
+   "expected": [
+    [
+     "CheckoutAsync"
+    ],
+    [
+     "Grpc/BasketService.cs"
+    ],
+    [
+     "CreateOrderAsync"
+    ],
+    [
+     "CreateOrderCommandHandler"
+    ],
+    [
+     "OrderStartedIntegrationEventHandler"
+    ],
+    [
+     "RedisBasketRepository"
+    ]
+   ],
+   "unexpected": [
+    [
+     "Services/Basket/BasketService.cs"
+    ],
+    [
+     "CreateOrderDraft"
+    ]
+   ],
+   "approaches": {
+    "grep": [
+     "grep -rn 'DeleteBasket\\|CheckoutAsync\\|CreateOrder(' --include='*.cs' --include='*.razor' src/WebApp",
+     "grep -rn 'OrderStartedIntegrationEvent\\|DeleteBasketAsync' --include='*.cs' src/Basket.API src/Ordering.API"
+    ],
+    "synapse": [
+     "{syn} query dependencies CheckoutAsync --repo webapp",
+     "{syn} query affected DeleteBasketAsync --repo basket-api"
+    ]
+   }
+  },
+  {
+   "id": "eshop-breadth-ordering-events-out",
+   "kind": "breadth",
+   "question": "Which integration events does Ordering.API publish, and which classes in other services handle each one? List every handler file.",
+   "expected": [
+    [
+     "OrderStartedIntegrationEventHandler"
+    ],
+    [
+     "Catalog.API/IntegrationEvents/EventHandling/OrderStatusChangedToAwaitingValidationIntegrationEventHandler.cs",
+     "catalog-api:IntegrationEvents/EventHandling/OrderStatusChangedToAwaitingValidationIntegrationEventHandler.cs",
+     "catalog-api/IntegrationEvents/EventHandling/OrderStatusChangedToAwaitingValidationIntegrationEventHandler.cs"
+    ],
+    [
+     "Catalog.API/IntegrationEvents/EventHandling/OrderStatusChangedToPaidIntegrationEventHandler.cs",
+     "catalog-api:IntegrationEvents/EventHandling/OrderStatusChangedToPaidIntegrationEventHandler.cs",
+     "catalog-api/IntegrationEvents/EventHandling/OrderStatusChangedToPaidIntegrationEventHandler.cs"
+    ],
+    [
+     "PaymentProcessor/IntegrationEvents/EventHandling/OrderStatusChangedToStockConfirmedIntegrationEventHandler.cs",
+     "payment-processor:IntegrationEvents/EventHandling/OrderStatusChangedToStockConfirmedIntegrationEventHandler.cs",
+     "payment-processor/IntegrationEvents/EventHandling/OrderStatusChangedToStockConfirmedIntegrationEventHandler.cs"
+    ],
+    [
+     "OrderStatus/IntegrationEvents/EventHandling/OrderStatusChangedToAwaitingValidationIntegrationEventHandler.cs"
+    ],
+    [
+     "OrderStatus/IntegrationEvents/EventHandling/OrderStatusChangedToPaidIntegrationEventHandler.cs"
+    ],
+    [
+     "OrderStatus/IntegrationEvents/EventHandling/OrderStatusChangedToStockConfirmedIntegrationEventHandler.cs"
+    ],
+    [
+     "OrderStatus/IntegrationEvents/EventHandling/OrderStatusChangedToShippedIntegrationEventHandler.cs"
+    ],
+    [
+     "OrderStatus/IntegrationEvents/EventHandling/OrderStatusChangedToCancelledIntegrationEventHandler.cs"
+    ],
+    [
+     "OrderStatus/IntegrationEvents/EventHandling/OrderStatusChangedToSubmittedIntegrationEventHandler.cs"
+    ],
+    [
+     "IntegrationEvents/OrderStatusChangedToShippedIntegrationEventHandler.cs"
+    ],
+    [
+     "IntegrationEvents/OrderStatusChangedToPaidIntegrationEventHandler.cs"
+    ]
+   ],
+   "unexpected": [
+    [
+     "GracePeriodConfirmedIntegrationEventHandler"
+    ],
+    [
+     "OrderPaymentSucceededIntegrationEventHandler"
+    ],
+    [
+     "ProductPriceChangedIntegrationEventHandler"
+    ]
+   ],
+   "approaches": {
+    "grep": [
+     "grep -rn 'new [A-Za-z]*IntegrationEvent(' --include='*.cs' src/Ordering.API",
+     "grep -rn 'AddSubscription<' --include='*.cs' src"
+    ],
+    "synapse": [
+     "{syn} query services --calls-from ordering-api"
+    ]
+   }
+  },
+  {
+   "id": "eshop-breadth-ordering-events-in",
+   "kind": "breadth",
+   "question": "Which integration events does Ordering.API subscribe to, and which code in which other service publishes each one?",
+   "expected": [
+    [
+     "GracePeriodManagerService"
+    ],
+    [
+     "PaymentProcessor/IntegrationEvents/EventHandling/OrderStatusChangedToStockConfirmedIntegrationEventHandler.cs",
+     "payment-processor:IntegrationEvents/EventHandling/OrderStatusChangedToStockConfirmedIntegrationEventHandler.cs",
+     "payment-processor/IntegrationEvents/EventHandling/OrderStatusChangedToStockConfirmedIntegrationEventHandler.cs"
+    ],
+    [
+     "Catalog.API/IntegrationEvents/EventHandling/OrderStatusChangedToAwaitingValidationIntegrationEventHandler.cs",
+     "catalog-api:IntegrationEvents/EventHandling/OrderStatusChangedToAwaitingValidationIntegrationEventHandler.cs",
+     "catalog-api/IntegrationEvents/EventHandling/OrderStatusChangedToAwaitingValidationIntegrationEventHandler.cs"
+    ]
+   ],
+   "unexpected": [
+    [
+     "Apis/CatalogApi.cs"
+    ],
+    [
+     "Webhooks.API",
+     "webhooks-api"
+    ]
+   ],
+   "approaches": {
+    "grep": [
+     "grep -n 'AddSubscription<' src/Ordering.API/Extensions/Extensions.cs",
+     "grep -rn 'new \\(GracePeriodConfirmed\\|OrderStock\\|OrderPayment\\)[A-Za-z]*IntegrationEvent(' --include='*.cs' src"
+    ],
+    "synapse": [
+     "{syn} query services --consumers-of ordering-api"
+    ]
+   }
+  },
+  {
+   "id": "eshop-chain-set-paid-upstream",
+   "kind": "chain",
+   "question": "What leads to Order.SetPaidStatus (Ordering.Domain) being called? Trace back through Ordering.API to the code in another service that starts it. Leave out tests and what SetPaidStatus itself triggers.",
+   "expected": [
+    [
+     "SetPaidOrderStatusCommandHandler"
+    ],
+    [
+     "OrderPaymentSucceededIntegrationEventHandler"
+    ],
+    [
+     "PaymentProcessor/IntegrationEvents/EventHandling/OrderStatusChangedToStockConfirmedIntegrationEventHandler.cs",
+     "payment-processor:IntegrationEvents/EventHandling/OrderStatusChangedToStockConfirmedIntegrationEventHandler.cs",
+     "payment-processor/IntegrationEvents/EventHandling/OrderStatusChangedToStockConfirmedIntegrationEventHandler.cs"
+    ]
+   ],
+   "unexpected": [
+    [
+     "OrderStatusChangedToPaidDomainEventHandler"
+    ],
+    [
+     "SetStockConfirmedOrderStatusCommandHandler"
+    ],
+    [
+     "OrderStatusChangedToPaidIntegrationEventHandler"
+    ]
+   ],
+   "approaches": {
+    "grep": [
+     "grep -rn 'SetPaidStatus\\|SetPaidOrderStatusCommand(' --include='*.cs' src",
+     "grep -rn 'new OrderPaymentSucceededIntegrationEvent' --include='*.cs' src"
+    ],
+    "synapse": [
+     "{syn} query affected SetPaidStatus --repo ordering-domain"
+    ]
+   }
+  },
+  {
+   "id": "eshop-breadth-buyer-repository",
+   "kind": "breadth",
+   "question": "Which non-test files would need review if IBuyerRepository's methods change: its declaration, implementation, DI registration and every class that injects it? Ordering.API also has an IOrderRepository; do not list classes that use only that one.",
+   "expected": [
+    [
+     "BuyerAggregate/IBuyerRepository.cs"
+    ],
+    [
+     "Repositories/BuyerRepository.cs"
+    ],
+    [
+     "Ordering.API/Extensions/Extensions.cs",
+     "ordering-api:Extensions/Extensions.cs",
+     "ordering-api/Extensions/Extensions.cs"
+    ],
+    [
+     "OrderShippedDomainEventHandler"
+    ],
+    [
+     "OrderCancelledDomainEventHandler"
+    ],
+    [
+     "OrderStatusChangedToAwaitingValidationDomainEventHandler"
+    ],
+    [
+     "OrderStatusChangedToStockConfirmedDomainEventHandler"
+    ],
+    [
+     "OrderStatusChangedToPaidDomainEventHandler"
+    ],
+    [
+     "ValidateOrAddBuyerAggregateWhenOrderStartedDomainEventHandler"
+    ]
+   ],
+   "unexpected": [
+    [
+     "UpdateOrderWhenBuyerAndPaymentMethodVerifiedDomainEventHandler"
+    ],
+    [
+     "CreateOrderCommandHandler"
+    ],
+    [
+     "SetPaidOrderStatusCommandHandler"
+    ]
+   ],
+   "approaches": {
+    "grep": [
+     "grep -rlw IBuyerRepository --include='*.cs' src"
+    ],
+    "synapse": [
+     "{syn} query affected IBuyerRepository"
+    ]
+   }
+  }
+ ]
+}
