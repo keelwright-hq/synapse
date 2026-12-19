@@ -12,6 +12,7 @@ import (
 	"github.com/keelwright-hq/synapse/internal/docs"
 	synapsegit "github.com/keelwright-hq/synapse/internal/git"
 	"github.com/keelwright-hq/synapse/internal/index"
+	"github.com/keelwright-hq/synapse/internal/parse"
 	"github.com/keelwright-hq/synapse/internal/report"
 	"github.com/keelwright-hq/synapse/internal/store/badger"
 	"github.com/spf13/cobra"
@@ -109,6 +110,9 @@ Workspace mode keeps the --data-dir / CWD default unchanged.
 		fmt.Fprintf(cmd.OutOrStdout(),
 			"index complete: processed=%d skipped=%d deleted=%d errors=%d (data-dir=%s repo=%s)\n",
 			stats.Processed, stats.Skipped, stats.Deleted, stats.Errors, resolvedDataDir, repo)
+		if len(stats.Unsupported) > 0 {
+			fmt.Fprintf(cmd.OutOrStdout(), "not indexed (no parser): %s\n", parse.FormatSkippedLanguages(stats.Unsupported))
+		}
 		for _, d := range degraded {
 			fmt.Fprintf(cmd.OutOrStdout(), "degraded: %s\n", d)
 		}
@@ -217,6 +221,9 @@ func runWorkspaceIndex(cmd *cobra.Command) error {
 		fmt.Fprintf(cmd.OutOrStdout(),
 			"indexed %s: processed=%d skipped=%d deleted=%d errors=%d\n",
 			member.Name, stats.Processed, stats.Skipped, stats.Deleted, stats.Errors)
+		if len(stats.Unsupported) > 0 {
+			fmt.Fprintf(cmd.OutOrStdout(), "not indexed in %s (no parser): %s\n", member.Name, parse.FormatSkippedLanguages(stats.Unsupported))
+		}
 		total.Processed += stats.Processed
 		total.Skipped += stats.Skipped
 		total.Deleted += stats.Deleted

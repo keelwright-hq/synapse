@@ -1,0 +1,435 @@
+{
+  "path": "clojure/sample/session.clj",
+  "lang": "clojure",
+  "nodes": [
+    {
+      "id": "const:clojure/sample/session.clj#cookie-name",
+      "kind": "constant",
+      "name": "cookie-name",
+      "path": "clojure/sample/session.clj",
+      "props": {
+        "end_line": "8",
+        "ns": "acme.api.session",
+        "start_line": "8",
+        "value": "acme-session"
+      }
+    },
+    {
+      "id": "file:clojure/sample/session.clj",
+      "kind": "file",
+      "name": "clojure/sample/session.clj",
+      "path": "clojure/sample/session.clj"
+    },
+    {
+      "id": "func:clojure/sample/session.clj#Session",
+      "kind": "function",
+      "name": "Session",
+      "path": "clojure/sample/session.clj",
+      "props": {
+        "declared_as": "defschema",
+        "end_line": "11",
+        "ns": "acme.api.session",
+        "start_line": "10"
+      }
+    },
+    {
+      "id": "func:clojure/sample/session.clj#app",
+      "kind": "function",
+      "name": "app",
+      "path": "clojure/sample/session.clj",
+      "props": {
+        "declared_as": "def",
+        "end_line": "53",
+        "ns": "acme.api.session",
+        "start_line": "51",
+        "type_refs": "MemoryStore"
+      }
+    },
+    {
+      "id": "func:clojure/sample/session.clj#load-session",
+      "kind": "function",
+      "name": "load-session",
+      "path": "clojure/sample/session.clj",
+      "props": {
+        "declared_as": "defprotocol",
+        "doc": "Reads one session.",
+        "end_line": "14",
+        "ns": "acme.api.session",
+        "start_line": "14"
+      }
+    },
+    {
+      "id": "func:clojure/sample/session.clj#new-id",
+      "kind": "function",
+      "name": "new-id",
+      "path": "clojure/sample/session.clj",
+      "props": {
+        "declared_as": "defn-",
+        "end_line": "24",
+        "ns": "acme.api.session",
+        "start_line": "23"
+      }
+    },
+    {
+      "id": "func:clojure/sample/session.clj#post-feature",
+      "kind": "function",
+      "name": "post-feature",
+      "path": "clojure/sample/session.clj",
+      "props": {
+        "end_line": "49",
+        "ns": "acme.api.session",
+        "start_line": "42"
+      }
+    },
+    {
+      "id": "func:clojure/sample/session.clj#render-error",
+      "kind": "function",
+      "name": "render-error",
+      "path": "clojure/sample/session.clj",
+      "props": {
+        "declared_as": "defmulti",
+        "end_line": "34",
+        "ns": "acme.api.session",
+        "start_line": "34"
+      }
+    },
+    {
+      "id": "func:clojure/sample/session.clj#save-session!",
+      "kind": "function",
+      "name": "save-session!",
+      "path": "clojure/sample/session.clj",
+      "props": {
+        "declared_as": "defprotocol",
+        "end_line": "15",
+        "ns": "acme.api.session",
+        "start_line": "15"
+      }
+    },
+    {
+      "id": "func:clojure/sample/session.clj#wrap-session",
+      "kind": "function",
+      "name": "wrap-session",
+      "path": "clojure/sample/session.clj",
+      "props": {
+        "const_refs": "cookie-name",
+        "doc": "Ring middleware: loads the session named by the cookie.",
+        "end_line": "32",
+        "ns": "acme.api.session",
+        "start_line": "26"
+      }
+    },
+    {
+      "id": "import:clojure/sample/session.clj#acme.db.users",
+      "kind": "import",
+      "name": "acme.db.users",
+      "path": "clojure/sample/session.clj"
+    },
+    {
+      "id": "import:clojure/sample/session.clj#clojure.string",
+      "kind": "import",
+      "name": "clojure.string",
+      "path": "clojure/sample/session.clj"
+    },
+    {
+      "id": "import:clojure/sample/session.clj#ring.util.response",
+      "kind": "import",
+      "name": "ring.util.response",
+      "path": "clojure/sample/session.clj"
+    },
+    {
+      "id": "method:clojure/sample/session.clj#:default.render-error",
+      "kind": "method",
+      "name": "render-error",
+      "path": "clojure/sample/session.clj",
+      "props": {
+        "declared_as": "defmethod",
+        "end_line": "40",
+        "ns": "acme.api.session",
+        "receiver": ":default",
+        "start_line": "39"
+      }
+    },
+    {
+      "id": "method:clojure/sample/session.clj#:not-found.render-error",
+      "kind": "method",
+      "name": "render-error",
+      "path": "clojure/sample/session.clj",
+      "props": {
+        "declared_as": "defmethod",
+        "end_line": "37",
+        "ns": "acme.api.session",
+        "receiver": ":not-found",
+        "start_line": "36"
+      }
+    },
+    {
+      "id": "method:clojure/sample/session.clj#MemoryStore.load-session",
+      "kind": "method",
+      "name": "load-session",
+      "path": "clojure/sample/session.clj",
+      "props": {
+        "end_line": "19",
+        "ns": "acme.api.session",
+        "receiver": "MemoryStore",
+        "start_line": "19"
+      }
+    },
+    {
+      "id": "method:clojure/sample/session.clj#MemoryStore.save-session!",
+      "kind": "method",
+      "name": "save-session!",
+      "path": "clojure/sample/session.clj",
+      "props": {
+        "end_line": "21",
+        "ns": "acme.api.session",
+        "receiver": "MemoryStore",
+        "start_line": "20"
+      }
+    },
+    {
+      "id": "module:clojure/sample/session.clj",
+      "kind": "module",
+      "name": "acme.api.session",
+      "path": "clojure/sample/session.clj",
+      "props": {
+        "ns": "acme.api.session"
+      }
+    },
+    {
+      "id": "symbol:acme.db.users.find-user",
+      "kind": "symbol",
+      "name": "acme.db.users.find-user",
+      "path": "clojure/sample/session.clj"
+    },
+    {
+      "id": "symbol:acme.db.users.touch!",
+      "kind": "symbol",
+      "name": "acme.db.users.touch!",
+      "path": "clojure/sample/session.clj"
+    },
+    {
+      "id": "symbol:clojure.string.upper-case",
+      "kind": "symbol",
+      "name": "clojure.string.upper-case",
+      "path": "clojure/sample/session.clj"
+    },
+    {
+      "id": "symbol:load-session",
+      "kind": "symbol",
+      "name": "load-session",
+      "path": "clojure/sample/session.clj"
+    },
+    {
+      "id": "symbol:new-id",
+      "kind": "symbol",
+      "name": "new-id",
+      "path": "clojure/sample/session.clj"
+    },
+    {
+      "id": "symbol:post-feature",
+      "kind": "symbol",
+      "name": "post-feature",
+      "path": "clojure/sample/session.clj"
+    },
+    {
+      "id": "symbol:render-error",
+      "kind": "symbol",
+      "name": "render-error",
+      "path": "clojure/sample/session.clj"
+    },
+    {
+      "id": "symbol:ring.util.response.response",
+      "kind": "symbol",
+      "name": "ring.util.response.response",
+      "path": "clojure/sample/session.clj"
+    },
+    {
+      "id": "symbol:wrap-session",
+      "kind": "symbol",
+      "name": "wrap-session",
+      "path": "clojure/sample/session.clj"
+    },
+    {
+      "id": "type:clojure/sample/session.clj#MemoryStore",
+      "kind": "type",
+      "name": "MemoryStore",
+      "path": "clojure/sample/session.clj",
+      "props": {
+        "end_line": "21",
+        "ns": "acme.api.session",
+        "start_line": "17",
+        "supertypes": "SessionStore",
+        "type_kind": "record"
+      }
+    },
+    {
+      "id": "type:clojure/sample/session.clj#SessionStore",
+      "kind": "type",
+      "name": "SessionStore",
+      "path": "clojure/sample/session.clj",
+      "props": {
+        "end_line": "15",
+        "ns": "acme.api.session",
+        "start_line": "13",
+        "type_kind": "protocol"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "file:clojure/sample/session.clj",
+      "to": "module:clojure/sample/session.clj",
+      "type": "contains"
+    },
+    {
+      "from": "func:clojure/sample/session.clj#app",
+      "to": "symbol:post-feature",
+      "type": "calls"
+    },
+    {
+      "from": "func:clojure/sample/session.clj#app",
+      "to": "symbol:wrap-session",
+      "type": "calls"
+    },
+    {
+      "from": "func:clojure/sample/session.clj#post-feature",
+      "to": "symbol:acme.db.users.find-user",
+      "type": "calls"
+    },
+    {
+      "from": "func:clojure/sample/session.clj#post-feature",
+      "to": "symbol:acme.db.users.touch!",
+      "type": "calls"
+    },
+    {
+      "from": "func:clojure/sample/session.clj#post-feature",
+      "to": "symbol:new-id",
+      "type": "calls"
+    },
+    {
+      "from": "func:clojure/sample/session.clj#post-feature",
+      "to": "symbol:post-feature",
+      "type": "calls"
+    },
+    {
+      "from": "func:clojure/sample/session.clj#post-feature",
+      "to": "symbol:render-error",
+      "type": "calls"
+    },
+    {
+      "from": "func:clojure/sample/session.clj#post-feature",
+      "to": "symbol:ring.util.response.response",
+      "type": "calls"
+    },
+    {
+      "from": "func:clojure/sample/session.clj#wrap-session",
+      "to": "symbol:load-session",
+      "type": "calls"
+    },
+    {
+      "from": "method:clojure/sample/session.clj#:default.render-error",
+      "to": "symbol:clojure.string.upper-case",
+      "type": "calls"
+    },
+    {
+      "from": "method:clojure/sample/session.clj#:default.render-error",
+      "to": "symbol:render-error",
+      "type": "calls"
+    },
+    {
+      "from": "method:clojure/sample/session.clj#:not-found.render-error",
+      "to": "symbol:render-error",
+      "type": "calls"
+    },
+    {
+      "from": "module:clojure/sample/session.clj",
+      "to": "const:clojure/sample/session.clj#cookie-name",
+      "type": "contains"
+    },
+    {
+      "from": "module:clojure/sample/session.clj",
+      "to": "func:clojure/sample/session.clj#Session",
+      "type": "contains"
+    },
+    {
+      "from": "module:clojure/sample/session.clj",
+      "to": "func:clojure/sample/session.clj#app",
+      "type": "contains"
+    },
+    {
+      "from": "module:clojure/sample/session.clj",
+      "to": "func:clojure/sample/session.clj#new-id",
+      "type": "contains"
+    },
+    {
+      "from": "module:clojure/sample/session.clj",
+      "to": "func:clojure/sample/session.clj#post-feature",
+      "type": "contains"
+    },
+    {
+      "from": "module:clojure/sample/session.clj",
+      "to": "func:clojure/sample/session.clj#render-error",
+      "type": "contains"
+    },
+    {
+      "from": "module:clojure/sample/session.clj",
+      "to": "func:clojure/sample/session.clj#wrap-session",
+      "type": "contains"
+    },
+    {
+      "from": "module:clojure/sample/session.clj",
+      "to": "import:clojure/sample/session.clj#acme.db.users",
+      "type": "imports"
+    },
+    {
+      "from": "module:clojure/sample/session.clj",
+      "to": "import:clojure/sample/session.clj#clojure.string",
+      "type": "imports"
+    },
+    {
+      "from": "module:clojure/sample/session.clj",
+      "to": "import:clojure/sample/session.clj#ring.util.response",
+      "type": "imports"
+    },
+    {
+      "from": "module:clojure/sample/session.clj",
+      "to": "method:clojure/sample/session.clj#:default.render-error",
+      "type": "contains"
+    },
+    {
+      "from": "module:clojure/sample/session.clj",
+      "to": "method:clojure/sample/session.clj#:not-found.render-error",
+      "type": "contains"
+    },
+    {
+      "from": "module:clojure/sample/session.clj",
+      "to": "type:clojure/sample/session.clj#MemoryStore",
+      "type": "contains"
+    },
+    {
+      "from": "module:clojure/sample/session.clj",
+      "to": "type:clojure/sample/session.clj#SessionStore",
+      "type": "contains"
+    },
+    {
+      "from": "type:clojure/sample/session.clj#MemoryStore",
+      "to": "method:clojure/sample/session.clj#MemoryStore.load-session",
+      "type": "contains"
+    },
+    {
+      "from": "type:clojure/sample/session.clj#MemoryStore",
+      "to": "method:clojure/sample/session.clj#MemoryStore.save-session!",
+      "type": "contains"
+    },
+    {
+      "from": "type:clojure/sample/session.clj#SessionStore",
+      "to": "func:clojure/sample/session.clj#load-session",
+      "type": "contains"
+    },
+    {
+      "from": "type:clojure/sample/session.clj#SessionStore",
+      "to": "func:clojure/sample/session.clj#save-session!",
+      "type": "contains"
+    }
+  ]
+}

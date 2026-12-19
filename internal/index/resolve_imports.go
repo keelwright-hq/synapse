@@ -15,7 +15,9 @@ import (
 // import:<spec> placeholder the parser records. It covers relative JS/TS
 // specifiers (./x, ../x, ./x.js for x.ts, directory index files) and Python
 // relative and repo-local absolute imports (including a src/ layout).
-// Package imports (react, fastapi) and path aliases are left unresolved.
+// Clojure requires resolve by namespace (app.db-util -> app/db_util.clj
+// under any source root). Package imports (react, fastapi) and path aliases
+// are left unresolved.
 func (idx *Indexer) resolveImports(log *slog.Logger) error {
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
@@ -42,9 +44,13 @@ func (idx *Indexer) resolveImports(log *slog.Logger) error {
 		return err
 	}
 
+	cljNS := clojureNamespaceFiles(files)
 	desired := map[graph.NodeID]map[graph.NodeID]string{}
 	for _, imp := range imports {
 		target, ok := resolveImportPath(imp.Path, imp.Name, files)
+		if isClojurePath(imp.Path) {
+			target, ok = resolveClojureImport(imp.Path, imp.Name, cljNS)
+		}
 		if !ok || target == imp.Path {
 			continue
 		}
@@ -167,6 +173,57 @@ func resolvePythonImport(dir, spec string, files map[string]bool) (string, bool)
 			if files[c] {
 				return c, true
 			}
+		}
+	}
+	return "", false
+}
+
+func isClojurePath(p string) bool {
+	switch path.Ext(p) {
+	case ".clj", ".cljc", ".cljs":
+		return true
+	}
+	return false
+}
+
+// clojureNamespaceFiles maps each namespace a Clojure file could hold to the
+// files that could hold it: src/app/db_util.clj -> app.db-util, db-util and
+// src.app.db-util (the source root is not known, so every suffix counts).
+func clojureNamespaceFiles(files map[string]bool) map[string][]string {
+	out := map[string][]string{}
+	for f := range files {
+		if !isClojurePath(f) {
+			continue
+		}
+		parts := strings.Split(strings.TrimSuffix(f, path.Ext(f)), "/")
+		for i := range parts {
+			ns := strings.ReplaceAll(strings.Join(parts[i:], "."), "_", "-")
+			out[ns] = append(out[ns], f)
+		}
+	}
+	for ns := range out {
+		sort.Strings(out[ns])
+	}
+	return out
+}
+
+// resolveClojureImport picks the file of a required namespace: the only
+// candidate, else the one with the importer's extension (.cljs requiring a
+// namespace that has both a .clj and a .cljs file), else a .cljc file.
+func resolveClojureImport(importer, ns string, byNS map[string][]string) (string, bool) {
+	cands := byNS[ns]
+	if len(cands) == 1 {
+		return cands[0], true
+	}
+	for _, ext := range []string{path.Ext(importer), ".cljc"} {
+		var hit []string
+		for _, c := range cands {
+			if path.Ext(c) == ext {
+				hit = append(hit, c)
+			}
+		}
+		if len(hit) == 1 {
+			return hit[0], true
 		}
 	}
 	return "", false

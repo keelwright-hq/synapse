@@ -26,6 +26,10 @@ type Language struct {
 	Name     string
 	Language *tree_sitter.Language
 	Extract  Extractor
+	// ExtractSource, when set, extracts IR from the raw source without a
+	// tree-sitter grammar (Clojure uses a small reader instead). Language and
+	// Extract are then unused.
+	ExtractSource func(path string, src []byte) Result
 }
 
 // Extractor turns a parsed tree into graph IR.
@@ -38,7 +42,7 @@ type Registry struct {
 }
 
 // NewRegistry returns a registry with Go, JS/JSX, TypeScript/TSX, Python, Swift,
-// Java, Kotlin, Ruby, PHP, C, C++, and C#.
+// Java, Kotlin, Ruby, PHP, C, C++, C#, and Clojure.
 func NewRegistry() *Registry {
 	r := &Registry{byExt: make(map[string]*Language)}
 
@@ -136,6 +140,10 @@ func NewRegistry() *Registry {
 		r.Register(ext, cppLang)
 	}
 	r.Register(".cs", csharpLang)
+	clojureLang := &Language{Name: "clojure", ExtractSource: extractClojure}
+	for _, ext := range []string{".clj", ".cljc", ".cljs"} {
+		r.Register(ext, clojureLang)
+	}
 	return r
 }
 

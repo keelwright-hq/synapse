@@ -33,6 +33,9 @@ type Stats struct {
 	Skipped   int `json:"skipped"`
 	Deleted   int `json:"deleted"`
 	Errors    int `json:"errors"`
+	// Unsupported lists source files of languages with no parser, which the
+	// run left out of the graph.
+	Unsupported []parse.SkippedLanguage `json:"unsupported,omitempty"`
 }
 
 // Options configure Indexer.Run.
@@ -88,9 +91,12 @@ func (idx *Indexer) Run(root string, opts Options) (Stats, error) {
 		return Stats{}, fmt.Errorf("index: repo name: %w", err)
 	}
 
-	files, err := parse.ListSourceFiles(root, reg, opts.IgnoreDirNames)
+	files, unsupported, err := parse.ListSourceFilesReport(root, reg, opts.IgnoreDirNames)
 	if err != nil {
 		return Stats{}, err
+	}
+	for _, u := range unsupported {
+		log.Warn("index skipped language (no parser)", "lang", u.Lang, "files", u.Files, "extensions", strings.Join(u.Extensions, ","))
 	}
 	oasSpecs, err := openapi.ListSpecFiles(root, opts.IgnoreDirNames)
 	if err != nil {
@@ -325,6 +331,7 @@ func (idx *Indexer) Run(root string, opts Options) (Stats, error) {
 		}
 	}
 
+	stats.Unsupported = unsupported
 	log.Info("index complete",
 		"processed", stats.Processed,
 		"skipped", stats.Skipped,
