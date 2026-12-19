@@ -45,11 +45,26 @@ func walkKotlin(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 			id := typeID(b.path, name)
 			b.putSpan(n, graph.Node{ID: id, Kind: KindType, Name: name, Path: b.path})
 			b.edge(module, id, EdgeContains)
+			if outer := containingKotlinType(b, n); outer != "" && outer != "type" {
+				b.setProp(id, PropOuterType, outer)
+			}
+			for i := uint(0); i < n.NamedChildCount(); i++ {
+				if c := n.NamedChild(i); c != nil && c.Kind() == "delegation_specifier" {
+					kotlinSupertype(b, c, id)
+				}
+			}
 		}
 		for i := uint(0); i < n.NamedChildCount(); i++ {
 			walkKotlin(b, n.NamedChild(i), module, current)
 		}
 		return
+
+	case "user_type":
+		// A type in any type position. A supertype's own name is recorded as
+		// a supertype by the class; an annotation is not a type use here.
+		if !kotlinSupertypeHead(n) && !underKotlinAnnotation(n) {
+			recordJVMTypeRef(b, n, jvmTypeOwner(b, n, module, current, containingKotlinType), kotlinUserTypeName(b, n))
+		}
 
 	case "function_declaration", "secondary_constructor":
 		name := kotlinDeclName(b, n)
@@ -83,8 +98,14 @@ func walkKotlin(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 		kotlinPropertyConstant(b, n, module)
 
 	case "navigation_expression":
-		// `Topics.ORDER_CREATED` may be a constant of object Topics.
+		// `Topics.ORDER_CREATED` may be a constant of object Topics, and
+		// `Status.PAID` or `Store.create()` uses type Status or Store.
 		kotlinQualifiedConstRef(b, n, ownerOr(current, module))
+		if first := n.NamedChild(0); first != nil && first.Kind() == "simple_identifier" {
+			if name := b.text(first); looksLikeTypeName(name) {
+				recordJVMTypeRef(b, n, jvmTypeOwner(b, n, module, current, containingKotlinType), name)
+			}
+		}
 
 	case "simple_identifier":
 		if kotlinConstRefIdentifier(n) {
@@ -93,6 +114,12 @@ func walkKotlin(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 		return
 
 	case "call_expression":
+		// `Item()` constructs type Item (Kotlin has no `new`).
+		if first := n.NamedChild(0); first != nil && first.Kind() == "simple_identifier" {
+			if name := b.text(first); looksLikeTypeName(name) {
+				recordJVMTypeRef(b, n, jvmTypeOwner(b, n, module, current, containingKotlinType), name)
+			}
+		}
 		if current != "" {
 			fn := field(n, "function")
 			if fn == nil && n.NamedChildCount() > 0 {
@@ -217,4 +244,27 @@ func extractKotlinImport(b *builder, n *tree_sitter.Node, parent graph.NodeID) {
 	iid := importID(b.path, spec)
 	b.put(graph.Node{ID: iid, Kind: KindImport, Name: spec, Path: b.path})
 	b.edge(parent, iid, EdgeImports)
+}
+
+// kotlinSupertypeHead reports whether user_type t is the type named by a
+// delegation specifier (`: Base()`, `: Handler`, `: Repo by impl`).
+func kotlinSupertypeHead(t *tree_sitter.Node) bool {
+	p := t.Parent()
+	if p != nil && (p.Kind() == "constructor_invocation" || p.Kind() == "explicit_delegation") {
+		p = p.Parent()
+	}
+	return p != nil && p.Kind() == "delegation_specifier"
+}
+
+// underKotlinAnnotation reports whether n sits inside an annotation.
+func underKotlinAnnotation(n *tree_sitter.Node) bool {
+	for p := n.Parent(); p != nil; p = p.Parent() {
+		switch p.Kind() {
+		case "annotation", "file_annotation":
+			return true
+		case "function_declaration", "class_declaration", "object_declaration", "property_declaration", "class_body", "statements":
+			return false
+		}
+	}
+	return false
 }

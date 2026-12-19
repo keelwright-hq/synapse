@@ -82,6 +82,7 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 	// pkg.Name resolves when the package is not named after its directory
 	// (go-client/ declaring package client, x/v2 declaring package x).
 	goPkgs := goPackageNames{}
+	jvmPkgs := map[string]string{}
 	goFuncs := map[string][]graph.Node{}
 	var callers, typeUsers []graph.Node
 	existingSymbols := make(map[graph.NodeID]bool)
@@ -140,6 +141,9 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 		case parse.KindPackage:
 			if strings.EqualFold(filepath.Ext(n.Path), ".go") && n.Name != "" {
 				goPkgs.add(filepath.ToSlash(filepath.Dir(n.Path)), n.Name)
+			}
+			if languageFamily(n.Path) == "jvm" && n.Name != "" {
+				jvmPkgs[n.Path] = n.Name
 			}
 		case parse.KindImport:
 			if n.Path != "" && n.Name != "" {
@@ -344,7 +348,7 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 		if fam != "cs" {
 			ext = nil
 		}
-		if err := idx.resolveTypeEdges(user, typesByFamily[fam], constsByFamily[fam], constScope{imports: importsByFile[user.Path], goPkgs: goPkgs, goFuncs: goFuncs}, ext); err != nil {
+		if err := idx.resolveTypeEdges(user, typesByFamily[fam], constsByFamily[fam], constScope{imports: importsByFile[user.Path], goPkgs: goPkgs, goFuncs: goFuncs, jvmPkgs: jvmPkgs}, ext); err != nil {
 			return err
 		}
 	}
@@ -421,6 +425,20 @@ func (idx *Indexer) resolveTypeEdges(user graph.Node, typesByName, constsByName 
 		for _, name := range strings.Split(user.Props[spec.prop], ",") {
 			name = strings.TrimSpace(name)
 			if name == "" {
+				continue
+			}
+			if languageFamily(user.Path) == "jvm" {
+				// Java and Kotlin: only a type in scope (same file, an import,
+				// the same package), never the one repo type of that name.
+				t, ok := pickJVMType(user, name, typesByName, scope)
+				if !ok || t.ID == user.ID || (user.Kind == parse.KindModule && t.Path == user.Path) {
+					continue
+				}
+				prov := parse.ProvenanceInferred
+				if t.Path == user.Path {
+					prov = parse.ProvenanceExtracted
+				}
+				desired[t.ID] = prov
 				continue
 			}
 			types := typesByName[name]

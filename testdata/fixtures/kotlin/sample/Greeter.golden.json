@@ -31,7 +31,8 @@
       "path": "kotlin/sample/Greeter.kt",
       "props": {
         "end_line": "9",
-        "start_line": "6"
+        "start_line": "6",
+        "type_refs": "String"
       }
     },
     {
