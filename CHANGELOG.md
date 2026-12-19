@@ -178,10 +178,21 @@
   (`index complete:` / `workspace index complete:`, unchanged). A member
   whose every file fails no longer stops `index --workspace`: the later
   members are still indexed and its files are listed like any other.
-  Limit: a parse failure does not remove that file's nodes from an earlier
-  index, so on a re-index a member whose files all fail now keeps its
-  previous graph, and HTTP binding, doc links and co-change still use it.
   The exit code stays non-zero.
+
+- **A file that fails to parse no longer keeps its earlier graph** (all
+  languages and specs). On a re-index, a file that was indexed before and
+  now fails to read or parse used to keep its old nodes and edges, so
+  queries, HTTP binding, doc links and co-change answered from code that was
+  no longer there; a workspace member whose files all failed kept its whole
+  previous graph. Now those nodes are removed, as for a deleted file, and the
+  error line says so:
+  `error: beta:api/schema.graphql: parse: ... (previous index of this file removed)`.
+  `Stats` in JSON gains `dropped`, and each such entry in `file_errors` has
+  `"dropped": true`. The next run that parses the file indexes it again.
+  Limits: until then, callers in other files lose their edges into it, so
+  `affected` on a symbol in that file returns nothing; the `index complete:`
+  summary lines do not count dropped files.
 
 - **A path parameter in a call no longer matches a literal route segment**
   (all languages). `f"/api/v1/widgets/{widget_id}"` used to be linked to

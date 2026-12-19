@@ -123,3 +123,44 @@ func TestIndexAllFilesFailedListsThem(t *testing.T) {
 		t.Fatalf("missing error line:\n%s", stdout)
 	}
 }
+
+// Re-indexing a member whose only file now fails removes that file's earlier
+// graph, and the error line says so.
+func TestWorkspaceReindexSaysPreviousIndexRemoved(t *testing.T) {
+	ws := t.TempDir()
+	write := func(rel, body string) {
+		t.Helper()
+		p := filepath.Join(ws, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("synapse.yaml", "version: 1\nrepos:\n  - name: beta\n    path: beta\n  - name: gamma\n    path: gamma\n")
+	write("beta/schema.graphql", "type Query {\n  users: [User!]!\n}\n\ntype User {\n  id: ID!\n}\n")
+	write("gamma/main.go", "package main\n\nfunc main() {}\n")
+	dataDir := t.TempDir()
+	run := func() (string, error) {
+		cmd := cli.RootCommand()
+		stdout := new(bytes.Buffer)
+		cmd.SetOut(stdout)
+		cmd.SetErr(new(bytes.Buffer))
+		resetPersistentFlags(t, cmd)
+		cmd.SetArgs([]string{"index", "--workspace", filepath.Join(ws, "synapse.yaml"), "--data-dir", dataDir})
+		err := cmd.Execute()
+		return stdout.String(), err
+	}
+	if out, err := run(); err != nil {
+		t.Fatalf("first run: %v\n%s", err, out)
+	}
+	write("beta/schema.graphql", "type Query {\n")
+	out, err := run()
+	if err == nil || !strings.Contains(err.Error(), "across 1 repo(s): beta") {
+		t.Fatalf("want the member-level error, got %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "error: beta:schema.graphql: parse: ") || !strings.Contains(out, "(previous index of this file removed)") {
+		t.Fatalf("error line should say the previous index was removed:\n%s", out)
+	}
+}
