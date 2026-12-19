@@ -1,0 +1,14 @@
+# C# HttpClient calls (storefront) to an ASP.NET Core MVC app with
+# conventional routes and a mixed-case attribute route (orders), and to an
+# Express app whose route differs from the call only in case (legacy).
+# Synthetic code.
+version: 1
+repos:
+  - name: orders
+    path: orders
+    http:
+      base_env: [SERVICES__ORDERS]
+  - name: storefront
+    path: storefront
+  - name: legacy
+    path: legacy

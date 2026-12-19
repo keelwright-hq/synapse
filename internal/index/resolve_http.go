@@ -290,6 +290,9 @@ func composeRoutes(modules map[string]graph.Node, files map[string]bool) []route
 			}
 		}
 	}
+	for _, r := range csConventionalRoutes(modules, paths) {
+		add(r)
+	}
 	return out
 }
 
