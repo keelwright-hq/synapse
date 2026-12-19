@@ -310,8 +310,13 @@ def main(argv=None):
         task_files.append((os.path.basename(path), spec))
     only = {x.strip() for x in args.only.split(",")} if args.only else None
 
-    synapse = shutil.which(args.synapse) or args.synapse
-    claude = shutil.which(args.claude) or args.claude
+    # Absolute paths: the index and MCP commands run from the fixture, so a
+    # relative --synapse such as ../../synapse would point elsewhere there.
+    def resolve(tool):
+        found = shutil.which(tool) or tool
+        return os.path.abspath(found) if os.sep in found else found
+    synapse = resolve(args.synapse)
+    claude = resolve(args.claude)
     if not args.dry_run:
         for tool, label in ((synapse, "--synapse"), (claude, "--claude")):
             if not shutil.which(tool):

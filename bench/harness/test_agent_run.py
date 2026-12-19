@@ -139,6 +139,14 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual(out.count("-p "), 2)
             self.assertFalse(os.path.exists(work))
 
+    def test_relative_synapse_becomes_absolute(self):
+        with tempfile.TemporaryDirectory() as d:
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                agent_run.main(["--model", "sonnet", "--dry-run", "--work-dir", os.path.join(d, "w"),
+                                "--synapse", "../../synapse", "--only", "cs-interface-impact"])
+            self.assertIn(json.dumps(os.path.abspath("../../synapse")), buf.getvalue())
+
     def test_fake_claude_run(self):
         with tempfile.TemporaryDirectory() as d:
             fake = os.path.join(d, "claude")
