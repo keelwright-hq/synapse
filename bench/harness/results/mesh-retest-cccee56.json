@@ -1,0 +1,376 @@
+{
+ "repo": "mesh-retest",
+ "repo_commit": "f687e5a",
+ "token_estimate": "ceil(characters / 4); command text + full stdout/stderr",
+ "tasks": [
+  {
+   "id": "retest-route-provider",
+   "question": "Which code serves GET /api/v1/widgets/suggest (the Ruby service, mounted at /api)?",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -rn -E 'mount|map:' --include='*.rb' suggest-svc",
+       "exit": 0,
+       "output_bytes": 313,
+       "output_lines": 3
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 367,
+     "est_tokens": 92,
+     "found": 1,
+     "expected": 1,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 92,
+     "tool_calls_to_answer": 1
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query services --endpoint 'GET /api/v1/widgets/suggest'",
+       "exit": 0,
+       "output_bytes": 584,
+       "output_lines": 9
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 646,
+     "est_tokens": 162,
+     "found": 1,
+     "expected": 1,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 162,
+     "tool_calls_to_answer": 1
+    }
+   }
+  },
+  {
+   "id": "retest-route-callers",
+   "question": "Which functions call GET /api/v1/widgets/suggest, not counting mocks? The generic entity helpers do not.",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -rn -B 4 -E 'widgets/suggest|SUGGEST_PATH' --include='*.py' service-b | grep -v mock_server",
+       "exit": 0,
+       "output_bytes": 1385,
+       "output_lines": 22
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 1482,
+     "est_tokens": 371,
+     "found": 3,
+     "expected": 3,
+     "missing": [],
+     "complete": true,
+     "wrong": 0,
+     "wrong_items": [],
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 371,
+     "tool_calls_to_answer": 1
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query services --endpoint 'GET /api/v1/widgets/suggest'",
+       "exit": 0,
+       "output_bytes": 584,
+       "output_lines": 9
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 646,
+     "est_tokens": 162,
+     "found": 3,
+     "expected": 3,
+     "missing": [],
+     "complete": true,
+     "wrong": 0,
+     "wrong_items": [],
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 162,
+     "tool_calls_to_answer": 1
+    }
+   }
+  },
+  {
+   "id": "retest-calls-from",
+   "question": "Which other services does service-b call over HTTP?",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -rn -E 'os\\.environ|getenv' --include='*.py' service-b",
+       "exit": 0,
+       "output_bytes": 90,
+       "output_lines": 1
+      },
+      {
+       "command": "grep -rn SUGGEST_SERVICE_URL service-b",
+       "exit": 0,
+       "output_bytes": 159,
+       "output_lines": 2
+      }
+     ],
+     "tool_calls": 2,
+     "chars_read": 348,
+     "est_tokens": 87,
+     "found": 1,
+     "expected": 1,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 87,
+     "tool_calls_to_answer": 2
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query services --calls-from service-b",
+       "exit": 0,
+       "output_bytes": 50,
+       "output_lines": 2
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 94,
+     "est_tokens": 24,
+     "found": 1,
+     "expected": 1,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 24,
+     "tool_calls_to_answer": 1
+    }
+   }
+  },
+  {
+   "id": "retest-consumers-of",
+   "question": "Which service-b functions call suggest-svc?",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -rn -B 4 SUGGEST_BASE --include='*.py' service-b",
+       "exit": 0,
+       "output_bytes": 1433,
+       "output_lines": 22
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 1487,
+     "est_tokens": 372,
+     "found": 3,
+     "expected": 3,
+     "missing": [],
+     "complete": true,
+     "wrong": 0,
+     "wrong_items": [],
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 372,
+     "tool_calls_to_answer": 1
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query services --consumers-of suggest-svc --sites 10",
+       "exit": 0,
+       "output_bytes": 388,
+       "output_lines": 5
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 447,
+     "est_tokens": 112,
+     "found": 3,
+     "expected": 3,
+     "missing": [],
+     "complete": true,
+     "wrong": 0,
+     "wrong_items": [],
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 112,
+     "tool_calls_to_answer": 1
+    }
+   }
+  },
+  {
+   "id": "retest-cs-cross-member-type",
+   "question": "Which files are affected if ITenantStore (declared in identity) changes, including the edge service that injects it?",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -rlw ITenantStore --include='*.cs' .",
+       "exit": 0,
+       "output_bytes": 118,
+       "output_lines": 4
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 160,
+     "est_tokens": 40,
+     "found": 3,
+     "expected": 3,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 40,
+     "tool_calls_to_answer": 1
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query affected ITenantStore",
+       "exit": 0,
+       "output_bytes": 164,
+       "output_lines": 4
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 198,
+     "est_tokens": 50,
+     "found": 2,
+     "expected": 3,
+     "missing": [
+      "src/TenantAdapter.cs"
+     ],
+     "complete": false,
+     "fallback_to_grep": true,
+     "est_tokens_to_answer": 90,
+     "tool_calls_to_answer": 2
+    }
+   }
+  },
+  {
+   "id": "retest-cs-cross-member-callers",
+   "question": "What calls ITenantStore.Find from another service?",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -rn -B 4 -F '.Find(' --include='*.cs' edge",
+       "exit": 0,
+       "output_bytes": 283,
+       "output_lines": 5
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 331,
+     "est_tokens": 83,
+     "found": 1,
+     "expected": 1,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 83,
+     "tool_calls_to_answer": 1
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query affected Find",
+       "exit": 0,
+       "output_bytes": 266,
+       "output_lines": 3
+      },
+      {
+       "command": "{syn} query affected 'repo://identity/src/ITenantStore.cs#method:ITenantStore.Find(string)'",
+       "exit": 0,
+       "output_bytes": 76,
+       "output_lines": 1
+      }
+     ],
+     "tool_calls": 2,
+     "chars_read": 460,
+     "est_tokens": 115,
+     "found": 0,
+     "expected": 1,
+     "missing": [
+      "DisplayName"
+     ],
+     "complete": false,
+     "fallback_to_grep": true,
+     "est_tokens_to_answer": 198,
+     "tool_calls_to_answer": 3
+    }
+   }
+  },
+  {
+   "id": "retest-cs-external-type",
+   "question": "Which files use IPeopleClient, an interface from a NuGet package (injection and DI registration)?",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -rlw IPeopleClient --include='*.cs' .",
+       "exit": 0,
+       "output_bytes": 47,
+       "output_lines": 2
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 90,
+     "est_tokens": 23,
+     "found": 2,
+     "expected": 2,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 23,
+     "tool_calls_to_answer": 1
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query affected IPeopleClient",
+       "exit": 1,
+       "output_bytes": 41,
+       "output_lines": 1
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 76,
+     "est_tokens": 19,
+     "found": 0,
+     "expected": 2,
+     "missing": [
+      "src/PeopleSync.cs",
+      "src/Program.cs"
+     ],
+     "complete": false,
+     "fallback_to_grep": true,
+     "est_tokens_to_answer": 42,
+     "tool_calls_to_answer": 2
+    }
+   }
+  }
+ ],
+ "totals": {
+  "grep": {
+   "est_tokens": 1068,
+   "est_tokens_to_answer": 1068,
+   "tool_calls_to_answer": 8,
+   "tasks_complete": 7,
+   "items_found": 14,
+   "items_expected": 14,
+   "items_wrong": 0
+  },
+  "synapse": {
+   "est_tokens": 644,
+   "est_tokens_to_answer": 790,
+   "tool_calls_to_answer": 11,
+   "tasks_complete": 4,
+   "items_found": 10,
+   "items_expected": 14,
+   "items_wrong": 0
+  }
+ }
+}
