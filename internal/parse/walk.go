@@ -45,6 +45,18 @@ type WalkResult struct {
 // git, files inside an excluded directory cannot be re-included by a later '!'
 // rule.
 func WalkFiles(root string, ignoreDirNames []string, visit func(path string, d fs.DirEntry) error) error {
+	return WalkFilesUnder(root, nil, ignoreDirNames, visit)
+}
+
+// WalkFilesUnder is WalkFiles limited to include: absolute paths (folders or
+// files) at or under root. Directories that are neither inside an include nor
+// on the way to one are pruned, so .gitignore files from root down still
+// apply inside the includes. The caller named each include, so an include that
+// rules from above would ignore is still walked, and inside it only the
+// .gitignore files at or below it apply, as when it is walked as its own root.
+// A nil or empty include walks all of root.
+func WalkFilesUnder(root string, include []string, ignoreDirNames []string, visit func(path string, d fs.DirEntry) error) error {
+	scope := newIncludeScope(include)
 	if ignoreDirNames == nil {
 		ignoreDirNames = DefaultIgnoreDirNames
 	}
@@ -55,18 +67,61 @@ func WalkFiles(root string, ignoreDirNames []string, visit func(path string, d f
 	var (
 		patterns []gitignore.Pattern
 		matcher  gitignore.Matcher
+		// fresh holds named includes that upper rules would ignore; each has
+		// its own matcher built only from .gitignore files at or below it.
+		fresh []*freshRoot
 	)
+	matcherFor := func(path string) gitignore.Matcher {
+		var best *freshRoot
+		for _, f := range fresh {
+			if withinPath(path, f.dir) && (best == nil || len(f.dir) > len(best.dir)) {
+				best = f
+			}
+		}
+		if best != nil {
+			return best.matcher
+		}
+		return matcher
+	}
+	addGitignore := func(dir string, relParts []string) {
+		dirPatterns := readGitignoreFile(filepath.Join(dir, ".gitignore"), relParts)
+		if len(dirPatterns) == 0 {
+			return
+		}
+		patterns = append(patterns, dirPatterns...)
+		matcher = gitignore.NewMatcher(patterns)
+		for _, f := range fresh {
+			if withinPath(dir, f.dir) {
+				f.patterns = append(f.patterns, dirPatterns...)
+				f.matcher = gitignore.NewMatcher(f.patterns)
+			}
+		}
+	}
 	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		relParts := splitRelPath(root, path)
 		if d.IsDir() {
+			if path != root && scope != nil {
+				in, onWay := scope.classify(path)
+				if !in && !onWay {
+					return filepath.SkipDir
+				}
+				if onWay || scope.named(path) {
+					// Named by the caller, or above a named path: keep it.
+					if m := matcherFor(path); scope.named(path) && m != nil && len(relParts) > 0 && m.Match(relParts, true) {
+						fresh = append(fresh, &freshRoot{dir: filepath.Clean(path)})
+					}
+					addGitignore(path, relParts)
+					return nil
+				}
+			}
 			if path != root {
 				if _, skip := ignoreSet[d.Name()]; skip {
 					return filepath.SkipDir
 				}
-				if matcher != nil && len(relParts) > 0 && matcher.Match(relParts, true) {
+				if m := matcherFor(path); m != nil && len(relParts) > 0 && m.Match(relParts, true) {
 					return filepath.SkipDir
 				}
 			}
@@ -76,20 +131,81 @@ func WalkFiles(root string, ignoreDirNames []string, visit func(path string, d f
 					matcher = gitignore.NewMatcher(patterns)
 				}
 			}
-			if dirPatterns := readGitignoreFile(filepath.Join(path, ".gitignore"), relParts); len(dirPatterns) > 0 {
-				patterns = append(patterns, dirPatterns...)
-				matcher = gitignore.NewMatcher(patterns)
-			}
+			addGitignore(path, relParts)
 			return nil
 		}
 		if !d.Type().IsRegular() {
 			return nil
 		}
-		if path != root && matcher != nil && len(relParts) > 0 && matcher.Match(relParts, false) {
+		if scope != nil {
+			if in, _ := scope.classify(path); !in {
+				return nil
+			}
+			if scope.named(path) {
+				return visit(path, d)
+			}
+		}
+		if m := matcherFor(path); path != root && m != nil && len(relParts) > 0 && m.Match(relParts, false) {
 			return nil
 		}
 		return visit(path, d)
 	})
+}
+
+type freshRoot struct {
+	dir      string
+	patterns []gitignore.Pattern
+	matcher  gitignore.Matcher
+}
+
+// withinPath reports whether path is dir or lies under it.
+func withinPath(path, dir string) bool {
+	path, dir = filepath.Clean(path), filepath.Clean(dir)
+	if path == dir {
+		return true
+	}
+	return strings.HasPrefix(path, strings.TrimSuffix(dir, string(filepath.Separator))+string(filepath.Separator))
+}
+
+// includeScope answers whether a walked path is inside one of the included
+// paths, or is a folder on the way down to one.
+type includeScope struct {
+	paths []string // cleaned absolute paths
+}
+
+func newIncludeScope(include []string) *includeScope {
+	if len(include) == 0 {
+		return nil
+	}
+	s := &includeScope{}
+	for _, p := range include {
+		s.paths = append(s.paths, filepath.Clean(p))
+	}
+	return s
+}
+
+func (s *includeScope) classify(path string) (in, onWay bool) {
+	path = filepath.Clean(path)
+	sep := string(filepath.Separator)
+	for _, inc := range s.paths {
+		if path == inc || strings.HasPrefix(path, strings.TrimSuffix(inc, sep)+sep) {
+			return true, false
+		}
+		if strings.HasPrefix(inc, strings.TrimSuffix(path, sep)+sep) {
+			onWay = true
+		}
+	}
+	return false, onWay
+}
+
+func (s *includeScope) named(path string) bool {
+	path = filepath.Clean(path)
+	for _, inc := range s.paths {
+		if path == inc {
+			return true
+		}
+	}
+	return false
 }
 
 func splitRelPath(root, path string) []string {

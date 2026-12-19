@@ -63,14 +63,14 @@ type SkippedLanguage struct {
 
 // ListSourceFilesReport is ListSourceFiles that also counts the files of
 // languages Synapse has no parser for, most files first.
-func ListSourceFilesReport(root string, reg *Registry, ignoreDirNames []string) ([]string, []SkippedLanguage, error) {
+func ListSourceFilesReport(root string, reg *Registry, ignoreDirNames []string, include ...string) ([]string, []SkippedLanguage, error) {
 	if reg == nil {
 		reg = NewRegistry()
 	}
 	var files []string
 	counts := map[string]int{}
 	exts := map[string]map[string]bool{}
-	err := WalkFiles(root, ignoreDirNames, func(path string, d fs.DirEntry) error {
+	err := WalkFilesUnder(root, include, ignoreDirNames, func(path string, d fs.DirEntry) error {
 		if reg.Lookup(path) != nil {
 			files = append(files, path)
 			return nil

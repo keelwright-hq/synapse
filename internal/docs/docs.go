@@ -26,9 +26,9 @@ var (
 )
 
 // ListDocFiles returns absolute paths of Markdown docs under root.
-func ListDocFiles(root string, ignoreDirNames []string) ([]string, error) {
+func ListDocFiles(root string, ignoreDirNames []string, include ...string) ([]string, error) {
 	var files []string
-	err := parse.WalkFiles(root, ignoreDirNames, func(path string, d fs.DirEntry) error {
+	err := parse.WalkFilesUnder(root, include, ignoreDirNames, func(path string, d fs.DirEntry) error {
 		ext := strings.ToLower(filepath.Ext(path))
 		if ext != ".md" && ext != ".markdown" {
 			return nil
@@ -100,6 +100,8 @@ type LinkOptions struct {
 	Store          graph.Store
 	Repo           string
 	IgnoreDirNames []string
+	// Include limits the scan to these absolute paths under Root (empty = all of Root).
+	Include []string
 }
 
 // Link scans indexed markdown file contents and creates documents edges to code.
@@ -110,7 +112,7 @@ func Link(opts LinkOptions) (int, error) {
 	if err := clearDocEdges(opts.Store); err != nil {
 		return 0, err
 	}
-	files, err := ListDocFiles(opts.Root, opts.IgnoreDirNames)
+	files, err := ListDocFiles(opts.Root, opts.IgnoreDirNames, opts.Include...)
 	if err != nil {
 		return 0, err
 	}
