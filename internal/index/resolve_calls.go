@@ -84,6 +84,9 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 	goPkgs := goPackageNames{}
 	var callers, typeUsers []graph.Node
 	existingSymbols := make(map[graph.NodeID]bool)
+	// externals holds the external type stubs (see external_types.go):
+	// C# type names used here that no indexed file declares.
+	externals := make(map[graph.NodeID]bool)
 
 	err := idx.store.ForEachNode(func(n graph.Node) bool {
 		switch n.Kind {
@@ -140,6 +143,9 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 			}
 		case parse.KindSymbol:
 			existingSymbols[n.ID] = true
+		}
+		if IsExternalType(n) {
+			externals[n.ID] = true
 		}
 		if n.Props != nil && n.Props[propCallees] != "" {
 			callers = append(callers, n)
@@ -312,10 +318,48 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 		}
 	}
 
+	// external makes (once) the stub for a C# type name no indexed file
+	// declares, so its users can be listed.
+	external := func(name string) (graph.NodeID, bool, error) {
+		if !externalTypeCandidate(name) {
+			return "", false, nil
+		}
+		id := ExternalTypeID(name)
+		if !externals[id] {
+			if err := idx.store.PutNode(externalTypeNode(idx.repo, name)); err != nil {
+				return "", false, err
+			}
+			externals[id] = true
+		}
+		return id, true, nil
+	}
 	sort.Slice(typeUsers, func(i, j int) bool { return typeUsers[i].ID < typeUsers[j].ID })
 	for _, user := range typeUsers {
 		fam := languageFamily(user.Path)
-		if err := idx.resolveTypeEdges(user, typesByFamily[fam], constsByFamily[fam], constScope{imports: importsByFile[user.Path], goPkgs: goPkgs}); err != nil {
+		ext := external
+		if fam != "cs" {
+			ext = nil
+		}
+		if err := idx.resolveTypeEdges(user, typesByFamily[fam], constsByFamily[fam], constScope{imports: importsByFile[user.Path], goPkgs: goPkgs}, ext); err != nil {
+			return err
+		}
+	}
+
+	// Prune external type stubs nothing uses any more.
+	extIDs := make([]graph.NodeID, 0, len(externals))
+	for id := range externals {
+		extIDs = append(extIDs, id)
+	}
+	sort.Slice(extIDs, func(i, j int) bool { return extIDs[i] < extIDs[j] })
+	for _, id := range extIDs {
+		inEdges, err := idx.store.InEdges(id, "")
+		if err != nil {
+			return err
+		}
+		if len(inEdges) > 0 {
+			continue
+		}
+		if err := idx.store.DeleteNode(id); err != nil && err != graph.ErrNotFound {
 			return err
 		}
 	}
@@ -358,7 +402,10 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 // in the same directory for a bare Go name, in the directory of package
 // pkg for pkg.Name, through pickMemberConstant for C#, Java and Kotlin, and
 // anywhere in the language family otherwise.
-func (idx *Indexer) resolveTypeEdges(user graph.Node, typesByName, constsByName map[string][]graph.Node, scope constScope) error {
+//
+// external, when set (C#), gives the stub for a name no repo type declares;
+// a name declared more than once stays unlinked.
+func (idx *Indexer) resolveTypeEdges(user graph.Node, typesByName, constsByName map[string][]graph.Node, scope constScope, external func(string) (graph.NodeID, bool, error)) error {
 	for _, spec := range []struct {
 		prop string
 		typ  graph.EdgeType
@@ -373,6 +420,16 @@ func (idx *Indexer) resolveTypeEdges(user graph.Node, typesByName, constsByName 
 				continue
 			}
 			types := typesByName[name]
+			if len(types) == 0 && external != nil {
+				id, ok, err := external(name)
+				if err != nil {
+					return err
+				}
+				if ok {
+					desired[id] = parse.ProvenanceInferred
+				}
+				continue
+			}
 			if len(types) != 1 || types[0].ID == user.ID {
 				continue
 			}

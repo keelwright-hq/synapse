@@ -54,6 +54,7 @@ type Options struct {
 // Indexer incrementally parses a repo and upserts into Store.
 type Indexer struct {
 	store Store
+	repo  string     // repo:// name of the run, for nodes made after parsing
 	mu    sync.Mutex // serializes multi-step graph replaces
 }
 
@@ -94,6 +95,7 @@ func (idx *Indexer) Run(root string, opts Options) (Stats, error) {
 	if _, err := uri.NormalizeRepo(repo); err != nil {
 		return Stats{}, fmt.Errorf("index: repo name: %w", err)
 	}
+	idx.repo = repo
 
 	include, err := absIncludes(root, opts.Include)
 	if err != nil {

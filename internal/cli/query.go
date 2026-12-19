@@ -397,10 +397,14 @@ func runImpactQuery(cmd *cobra.Command, symbol string, query func(graph.Store, g
 	if err != nil {
 		return err
 	}
+	res.Note = rank.SeedNote(store, symbol, res)
 	if queryJSON {
 		return writeJSON(cmd, res)
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "seed=%s files=%d symbols=%d%s\n", res.Seed, len(res.Files), res.Symbols, truncatedMark(res.Truncated))
+	if res.Note != "" {
+		fmt.Fprintf(cmd.OutOrStdout(), "note: %s\n", res.Note)
+	}
 	// One line per file keeps the answer small. Every symbol is listed: a
 	// "+N more" tail would hide part of the answer. Symbols are grouped by
 	// edge, in first-seen order, so the edge is written once per group.

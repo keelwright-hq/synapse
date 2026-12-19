@@ -349,6 +349,16 @@ func runWorkspaceIndex(cmd *cobra.Command) error {
 	}
 	logHTTPStats(logger, httpStats)
 
+	wsMembers := make([]index.WorkspaceMember, 0, len(members))
+	for _, m := range members {
+		wsMembers = append(wsMembers, index.WorkspaceMember{Name: m.Name, Store: m.Store})
+	}
+	typeStats, err := index.LinkWorkspaceTypes(wsMembers, overlay)
+	if err != nil {
+		return fmt.Errorf("index workspace types: %w", err)
+	}
+	logger.Info("workspace types linked", "type_edges", typeStats.TypeEdges, "call_edges", typeStats.CallEdges, "shared_external", typeStats.SharedExternal)
+
 	var degraded []string
 	for _, m := range members {
 		if _, err := docs.Link(docs.LinkOptions{Root: m.Root, Store: m.Store, Repo: m.Name}); err != nil {

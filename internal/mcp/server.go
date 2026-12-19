@@ -281,6 +281,7 @@ func registerTools(s *server.MCPServer, opts Options) {
 			if err != nil {
 				return toolErr(err), nil
 			}
+			res.Note = rank.SeedNote(store, sym, res)
 			return jsonResult(map[string]any{"symbol": sym, "result": res, "warnings": mergeWarnings(openWarnings, takeFedWarnings(store))})
 		})
 	}
