@@ -533,7 +533,11 @@ func ResolveSeed(store graph.Store, query string) (graph.NodeID, error) {
 		codeMatches []graph.Node
 		defMatches  []graph.Node
 		symMatches  []graph.Node
+		// memberExact and memberSuffix hold declarations named by a
+		// Type.Member query (see memberQuery).
+		memberExact, memberSuffix []graph.Node
 	)
+	member, isMember := memberQuery(query)
 	// Name lookup scans nodes until we know uniqueness (0/1) or ambiguity (≥2).
 	// Real definition nodes take precedence over unresolved symbol/import placeholders,
 	// and callable/type definitions take precedence over package/file containers.
@@ -547,6 +551,17 @@ func ResolveSeed(store graph.Store, query string) (graph.NodeID, error) {
 				defMatches = append(defMatches, n)
 			default:
 				defMatches = append(defMatches, n)
+			}
+		}
+		if isMember {
+			switch n.Kind {
+			case parse.KindFunction, parse.KindMethod, parse.KindType, parse.KindConstant:
+				frag := declFragment(n.ID)
+				if frag == member {
+					memberExact = append(memberExact, n)
+				} else if strings.HasSuffix(frag, "."+member) {
+					memberSuffix = append(memberSuffix, n)
+				}
 			}
 		}
 		return true
@@ -573,6 +588,16 @@ func ResolveSeed(store graph.Store, query string) (graph.NodeID, error) {
 		// named after its file (Foo.swift). One type declaration wins over those.
 		if decl, ok := uniqueTypeDeclaration(matches); ok {
 			matches = []graph.Node{decl}
+		}
+	}
+	if len(matches) == 0 {
+		// "ITenantStore.Find", "Indexer.resolveTypeEdges", "(*Indexer).index",
+		// "Store::save": a member named by its type. A nested type's member
+		// ("Inner.run" for Outer.Inner.run) matches by suffix when nothing
+		// matches exactly.
+		matches = memberExact
+		if len(matches) == 0 {
+			matches = memberSuffix
 		}
 	}
 	if len(matches) == 0 {
@@ -607,6 +632,45 @@ func ResolveSeed(store graph.Store, query string) (graph.NodeID, error) {
 		return "", fmt.Errorf("%w: symbol %q", graph.ErrNotFound, query)
 	}
 	return "", newAmbiguousError(query, matches)
+}
+
+// memberQuery turns a Type.Member seed into the form node IDs use after
+// '#': "::" becomes ".", a Go method expression "(*T).M" or "(T).M" becomes
+// "T.M", and a trailing "()" is dropped. It reports false for a query with
+// no qualifier or one that looks like a path or URL.
+func memberQuery(query string) (string, bool) {
+	q := strings.TrimSpace(query)
+	if q == "" || strings.ContainsAny(q, "/ #") {
+		return "", false
+	}
+	q = strings.ReplaceAll(q, "::", ".")
+	if strings.HasPrefix(q, "(") {
+		if i := strings.Index(q, ")."); i > 0 {
+			q = strings.TrimPrefix(q[1:i], "*") + q[i+1:]
+		}
+	}
+	q = strings.TrimSuffix(q, "()")
+	i := strings.LastIndexByte(q, '.')
+	if i <= 0 || i == len(q)-1 {
+		return "", false
+	}
+	return q, true
+}
+
+// declFragment returns the declaration part of a node ID, after '#' and
+// without a parameter list: "ITenantStore.Find" for
+// "method:src/ITenantStore.cs#ITenantStore.Find(string)".
+func declFragment(id graph.NodeID) string {
+	s := string(id)
+	i := strings.LastIndexByte(s, '#')
+	if i < 0 {
+		return ""
+	}
+	s = s[i+1:]
+	if j := strings.IndexByte(s, '('); j >= 0 {
+		s = s[:j]
+	}
+	return s
 }
 
 // withoutExternalTypes drops external type stubs (props external=1).

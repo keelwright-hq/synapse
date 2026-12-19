@@ -13,6 +13,39 @@ import (
 type constScope struct {
 	imports []string
 	goPkgs  goPackageNames
+	// goFuncs holds the repository's Go functions by name, for a function
+	// used as a value (pickGoFuncValue).
+	goFuncs map[string][]graph.Node
+}
+
+// pickGoFuncValue resolves a Go const_refs entry that names a function
+// rather than a constant: a function used as a value (`ExtractSource:
+// extractClojure`, `http.HandleFunc("/", handler)`, `run := worker.Start`).
+// A bare name resolves to the one function of that name in the user's
+// directory; pkg.Name to the one in a directory of package pkg. Methods
+// used as values (`idx.handle`) are not resolved.
+func pickGoFuncValue(user graph.Node, ref string, scope constScope) (graph.Node, bool) {
+	if ref == "" || len(scope.goFuncs) == 0 || !strings.EqualFold(filepath.Ext(user.Path), ".go") {
+		return graph.Node{}, false
+	}
+	qualifier, name := "", ref
+	if i := strings.LastIndexByte(ref, '.'); i >= 0 {
+		qualifier, name = ref[:i], ref[i+1:]
+	}
+	if strings.Contains(qualifier, ".") {
+		return graph.Node{}, false
+	}
+	userDir := filepath.ToSlash(filepath.Dir(user.Path))
+	return onlyOne(scope.goFuncs[name], func(c graph.Node) bool {
+		if c.ID == user.ID {
+			return false
+		}
+		dir := filepath.ToSlash(filepath.Dir(c.Path))
+		if qualifier == "" {
+			return dir == userDir
+		}
+		return dir != userDir && scope.goPkgs.named(dir, qualifier)
+	})
 }
 
 // goPackageNames maps a Go directory (slash-separated, repo-relative) to the
