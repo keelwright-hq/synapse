@@ -158,7 +158,7 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 		if n.Props != nil && n.Props[propCallees] != "" {
 			callers = append(callers, n)
 		}
-		if n.Props != nil && (n.Props[parse.PropTypeRefs] != "" || n.Props[parse.PropSupertypes] != "" || n.Props[parse.PropConstRefs] != "") {
+		if n.Props != nil && (n.Props[parse.PropTypeRefs] != "" || n.Props[parse.PropSupertypes] != "" || n.Props[parse.PropConstRefs] != "" || hasCSRepoOnlyRefs(n)) {
 			typeUsers = append(typeUsers, n)
 		}
 		return true
@@ -474,6 +474,20 @@ func (idx *Indexer) resolveTypeEdges(user graph.Node, typesByName, constsByName 
 				prov = parse.ProvenanceExtracted
 			}
 			desired[types[0].ID] = prov
+		}
+		if spec.typ == parse.EdgeReferences && languageFamily(user.Path) == "cs" {
+			// Attributes and nameof(...) link to repo types only.
+			for _, cands := range csRepoOnlyRefs(user) {
+				t, ok := pickCSRepoOnlyType(cands, typesByName)
+				if !ok || t.ID == user.ID || (user.Kind == parse.KindModule && t.Path == user.Path) {
+					continue
+				}
+				prov := parse.ProvenanceInferred
+				if t.Path == user.Path {
+					prov = parse.ProvenanceExtracted
+				}
+				desired[t.ID] = prov
+			}
 		}
 		if spec.typ == parse.EdgeReferences {
 			for _, ref := range strings.Split(user.Props[parse.PropConstRefs], ",") {

@@ -60,6 +60,15 @@ const (
 	// declaration uses or inherits from; the index resolves them to type nodes.
 	PropTypeRefs   = "type_refs"
 	PropSupertypes = "supertypes"
+	// PropAttrRefs holds the C# attribute names a declaration carries, as
+	// written (`Audited` for [Audited]). The index links `Audited` to a repo
+	// type AuditedAttribute first, then Audited; never to an external stub.
+	PropAttrRefs = "attr_refs"
+	// PropNameofRefs holds the C# type names a declaration names in
+	// `nameof(Order)` or `nameof(Order.Total)` (Order). The index links them
+	// only to a repo type, never to an external stub: the argument may as
+	// well be a method, property or namespace.
+	PropNameofRefs = "nameof_refs"
 	// PropConstValue holds a constant node's string value, unquoted.
 	PropConstValue = "value"
 	// PropConstRefs holds comma-separated constant names a declaration uses;

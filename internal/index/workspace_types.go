@@ -103,7 +103,7 @@ func loadCSWorkspaceMember(m WorkspaceMember) (*csWorkspaceMember, error) {
 				cm.globalUsings = append(cm.globalUsings, n.Name)
 			}
 		}
-		if n.Props[parse.PropTypeRefs] != "" || n.Props[parse.PropSupertypes] != "" {
+		if n.Props[parse.PropTypeRefs] != "" || n.Props[parse.PropSupertypes] != "" || hasCSRepoOnlyRefs(n) {
 			cm.users = append(cm.users, n)
 		}
 		if n.Props[propCallees] != "" {
@@ -227,6 +227,30 @@ func LinkWorkspaceTypes(members []WorkspaceMember, overlay graph.Store) (Workspa
 
 	for _, cm := range cms {
 		for _, user := range cm.users {
+			// Attributes and nameof(...): a type another member declares,
+			// never an external stub.
+			for _, cands := range csRepoOnlyRefs(user) {
+				for _, name := range cands {
+					if len(cm.types[name]) > 0 {
+						break // linked by the member's own index
+					}
+					rt, ok := resolve(cm, user.Path, name)
+					if !ok {
+						continue
+					}
+					added, err := w.put(user, rt.node, parse.EdgeReferences, map[string]string{
+						parse.PropProvenance: parse.ProvenanceInferred,
+						"match":              "cs_type",
+					})
+					if err != nil {
+						return stats, err
+					}
+					if added {
+						stats.TypeEdges++
+					}
+					break
+				}
+			}
 			for _, spec := range []struct {
 				prop string
 				typ  graph.EdgeType

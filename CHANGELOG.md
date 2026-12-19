@@ -4,6 +4,33 @@
 
 ### Added
 
+- **C# attributes and `nameof(...)` link to the types they name** (C#).
+  `query affected SecurityHeadersAttribute` on dotnet/eShop returned no files,
+  though seven controllers carry `[SecurityHeaders]`. Now an attribute on a
+  class, property, method, parameter, return value or assembly is a
+  `references` edge from the declaration it decorates, and `nameof(Order)` or
+  `nameof(Order.Total)` is a `references` edge to `Order`:
+
+  ```
+  $ synapse query affected SecurityHeadersAttribute
+  seed=type:src/Identity.API/Quickstart/SecurityHeadersAttribute.cs#SecurityHeadersAttribute files=7 symbols=7
+    src/Identity.API/Quickstart/Account/AccountController.cs: [references] AccountController L6
+    src/Identity.API/Quickstart/Home/HomeController.cs: [references] HomeController L6
+    ...
+  ```
+
+  `[Audited]` links to a repo type `AuditedAttribute` first, then `Audited`,
+  and also to such a type in another workspace member. Attributes and
+  `nameof` names that no repo type declares (`[HttpGet]`, `[Authorize]`,
+  `nameof(GetAll)`) get no external type node. `nameof` is no longer
+  recorded as a call to a `nameof` symbol. Generic constraints
+  (`where T : IEntity, new()`) were already type uses; the constrained
+  parameter (`T`) is no longer recorded as a constant use.
+  Not linked yet: `nameof(Shop.Models.Invoice)` (a fully qualified type is
+  read as Type.Member and links nothing), and a `nameof` argument that names
+  a property or method declared in another file links when a repo type has
+  that name. The first `index` after upgrading re-parses every file.
+
 - **A real-agent token check for the benchmark harness.** `run.py` estimates
   tokens from scripted commands at 4 characters per token; no agent is involved.
   `bench/harness/agent_run.py` asks Claude Code itself. For each task in the
