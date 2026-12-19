@@ -225,9 +225,10 @@ func extractJavaPackageImport(b *builder, n *tree_sitter.Node, parent graph.Node
 	b.edge(parent, iid, EdgeImports)
 }
 
-// javaStaticReceiverRef records the receiver of `Store.helper()` or
-// `Status.PAID` as a type use when it is a bare PascalCase name (fields and
-// locals are camelCase in Java; constants are upper case and skipped).
+// javaStaticReceiverRef records the receiver of a method_invocation
+// (`Store.helper()`) or a field_access (`Status.PAID`) as a type use when
+// it is a bare PascalCase name (fields and locals are camelCase in Java;
+// constants are upper case and skipped).
 func javaStaticReceiverRef(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 	obj := field(n, "object")
 	if obj == nil || obj.Kind() != "identifier" {

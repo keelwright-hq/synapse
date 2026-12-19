@@ -264,4 +264,7 @@ function into a nested function, so "3 hops" is not always three calls.
 - **Events link by name within one repo.** A sender in one workspace member
   does not reach a function in another.
 - **Type edges** (`references`, `inherits`) exist for Swift, JavaScript,
-  TypeScript, Python and C# only.
+  TypeScript, Python, C#, Java and Kotlin only. In Java and Kotlin a name
+  links only to a type in scope (same file, import, same package, wildcard
+  import); Kotlin import aliases, nested types inherited from a supertype,
+  annotations and types in another workspace member are not linked.

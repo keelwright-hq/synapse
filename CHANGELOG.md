@@ -22,9 +22,11 @@
   ```
 
   A name links only to a type in scope: the same file, a single-type import,
-  the same package, a wildcard import, or (Kotlin files without a package) the
-  same folder. A nested type needs its outer name or an import, and an import
-  of a library type (`import java.util.List`) hides a repo type of that name.
+  the same package (files with no package count as one package per folder),
+  or a wildcard import. A nested type needs an import, or a qualified name
+  whose outer type is itself in scope (`Parts.Header` where `Parts` is), and
+  an import of a library type (`import java.util.List`) hides a repo type of
+  that name. The first `index` after upgrading re-parses every file.
   Not linked yet: nested types inherited from a supertype, Kotlin import
   aliases (`import a.Foo as Bar`), annotations, and types across workspace
   members.

@@ -52,19 +52,21 @@ func TestIndexerJVMTypeRefs(t *testing.T) {
 		"type:javaapp/src/shop/orders/Receipt.java#Receipt": "method:" + svc + "#OrderService.place(Order)",
 		// Fully qualified field type.
 		"type:javaapp/src/shop/util/Clock.java#Clock": "method:javaapp/src/shop/util/Clock.java#Clock.system() type:" + svc + "#OrderService",
-		// Static receiver (`Status.PAID`).
-		"type:javaapp/src/shop/model/Status.java#Status": "method:" + svc + "#OrderService.place(Order)",
+		// Static receivers: `Status.PAID` and `Status.valueOf(...)`.
+		"type:javaapp/src/shop/model/Status.java#Status": "method:" + svc + "#OrderService.place(Order) method:" + svc + "#OrderService.warm()",
 		// java.util.List is not other.List; a type parameter is not the
 		// same-package class of that name.
 		"type:javaapp/src/other/List.java#List":             "",
 		"type:javaapp/src/shop/orders/Payload.java#Payload": "",
-		// A nested type by its qualified name only (the bare Header in tagBare
-		// is some other Header).
-		"type:javaapp/src/shop/orders/Parts.java#Header": "method:" + svc + "#OrderService.tagQualified(Parts.Header)",
+		// A nested type by its qualified name only, and only where Parts is in
+		// scope: the bare Header in tagBare, com.acme.Parts.Header in
+		// tagForeign and Parts.Header in Tagger (no import) are other types.
+		"type:javaapp/src/shop/orders/Parts.java#Header": "method:" + svc + "#OrderService.tagFull(shop.orders.Parts.Header) method:" + svc + "#OrderService.tagQualified(Parts.Header) method:javaapp/src/shop/util/ImportingTagger.java#ImportingTagger.tag(Parts.Header)",
 		// An import of a library type shadows the same-package class.
 		"type:javaapp/src/shop/orders/Clock.java#Clock": "",
 		// Kotlin: return type and constructor call; generic argument in the
-		// same file; same directory without a package.
+		// same file; same folder, both without a package (Packaged.kt
+		// declares one, so it does not see Helper).
 		"type:" + inv + "#Invoice":            "func:ktapp/shop/billing/Billing.kt#bill(Order,Store)",
 		"type:" + inv + "#Line":               "method:" + inv + "#Invoice.total(List<Line>)",
 		"type:ktapp/scripts/Helper.kt#Helper": "func:ktapp/scripts/Tool.kt#main()",

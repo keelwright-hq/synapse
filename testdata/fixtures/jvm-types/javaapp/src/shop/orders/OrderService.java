@@ -28,6 +28,16 @@ public class OrderService {
     public void tagBare(Header header) {
     }
 
+    public void tagForeign(com.acme.Parts.Header header) {
+    }
+
+    public void tagFull(shop.orders.Parts.Header header) {
+    }
+
+    public void warm() {
+        Status.valueOf("OPEN");
+    }
+
     public <Payload> Payload first(List<Payload> items) {
         return items.get(0);
     }

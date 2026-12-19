@@ -13,14 +13,17 @@ import (
 // one-name-in-the-repo rule other families use: a Store from java.util or a
 // library must not link to an unrelated repo class named Store.
 //
-// A qualified name (`shop.util.Clock`, `Outer.Inner`) needs a top-level
-// type of that name in package shop.util, or one nested in a type named
-// Outer. A bare name tries, in order: the user's file; a single-type import
-// (`import shop.store.Store`, or a nested `shop.Outer.Store`); the user's
-// package (Java and Kotlin files alike, top-level types only); a wildcard
-// import (`import shop.model.*`, `import shop.Outer.*`); and, for Kotlin,
-// the user's directory when either file declares no package. Each tier
-// must find exactly one type. Nested types inherited from a supertype and
+// A qualified name needs a top-level type in that package
+// (`shop.util.Clock`), or a type nested in Outer where the rest of the
+// qualifier is Outer's package (`shop.orders.Parts.Header`) or Outer is
+// itself in scope for the user, resolved by these same rules (`Parts.Header`
+// from Parts's package or a file that imports Parts). A bare name tries, in
+// order: the user's file; a single-type import (`import shop.store.Store`,
+// or a nested `shop.Outer.Store`); the user's package (Java and Kotlin
+// files alike, top-level types only; two files with no package count as one
+// package when they share a folder); a wildcard import (`import
+// shop.model.*`, `import shop.Outer.*`). Each tier must find exactly one
+// type. Nested types inherited from a supertype and
 // Kotlin import aliases are not resolved.
 func pickJVMType(user graph.Node, ref string, typesByName map[string][]graph.Node, scope constScope) (graph.Node, bool) {
 	qualifier, name := "", strings.TrimSpace(ref)
@@ -36,15 +39,26 @@ func pickJVMType(user graph.Node, ref string, typesByName map[string][]graph.Nod
 	// inPkg reports whether spec names pkg or something inside it.
 	inPkg := func(spec, pkg string) bool { return pkg == "" || strings.HasPrefix(spec, pkg+".") }
 	if qualifier != "" {
-		last := qualifier
-		if i := strings.LastIndexByte(last, '.'); i >= 0 {
-			last = last[i+1:]
+		last, prefix := qualifier, ""
+		if i := strings.LastIndexByte(qualifier, '.'); i >= 0 {
+			prefix, last = qualifier[:i], qualifier[i+1:]
 		}
 		return onlyOne(cands, func(c graph.Node) bool {
-			if outer := outerOf(c); outer != "" {
-				return outer == last && (qualifier == outer || strings.HasSuffix(qualifier, "."+outer))
+			outer := outerOf(c)
+			if outer == "" {
+				return pkgOf(c.Path) == qualifier
 			}
-			return pkgOf(c.Path) == qualifier
+			if outer != last {
+				return false
+			}
+			// pkg.Outer.Inner: the rest is the nested type's package.
+			if prefix != "" && prefix == pkgOf(c.Path) {
+				return true
+			}
+			// Outer.Inner, or A.Outer.Inner: the outer name must itself be
+			// in scope for the user and declared in the nested type's file.
+			o, ok := pickJVMType(user, qualifier, typesByName, scope)
+			return ok && o.Path == c.Path && o.Name == outer
 		})
 	}
 
@@ -95,10 +109,6 @@ func pickJVMType(user graph.Node, ref string, typesByName map[string][]graph.Nod
 				}
 			}
 			return false
-		},
-		// Kotlin files without a package, side by side.
-		func(c graph.Node) bool {
-			return outerOf(c) == "" && isKotlinPath(user.Path) && (userPkg == "" || pkgOf(c.Path) == "") && dirOf(c.Path) == userDir
 		},
 	}
 	for i, in := range tiers {
