@@ -338,6 +338,10 @@ func linkWorkspaceCalls(cm *csWorkspaceMember, resolve func(*csWorkspaceMember, 
 				continue
 			}
 			props := map[string]string{parse.PropProvenance: parse.ProvenanceInferred, "match": "cs_typed_receiver"}
+			// linked turns true once the call has an overlay edge; only then
+			// may the local placeholder go, or a failed write would leave
+			// the call with no edge at all.
+			linked := false
 			for _, target := range named {
 				ok, err := w.put(caller, target, parse.EdgeCalls, props)
 				if err != nil {
@@ -345,6 +349,9 @@ func linkWorkspaceCalls(cm *csWorkspaceMember, resolve func(*csWorkspaceMember, 
 				}
 				if ok {
 					added++
+				}
+				if ok || w.has(caller, target, parse.EdgeCalls) {
+					linked = true
 				}
 				// An interface method or a virtual one also reaches the
 				// implementations in that member.
@@ -378,6 +385,9 @@ func linkWorkspaceCalls(cm *csWorkspaceMember, resolve func(*csWorkspaceMember, 
 						added++
 					}
 				}
+			}
+			if !linked {
+				continue
 			}
 			// The local placeholder for the unresolved call is now answered.
 			symID := graph.NodeID("symbol:" + callee)
@@ -435,6 +445,11 @@ func narrowByArgCount(methods []graph.Node, argLists [][]string) []graph.Node {
 type overlayWriter struct {
 	overlay graph.Store
 	seen    map[[3]string]bool
+}
+
+// has reports whether put already wrote from -> to in this pass.
+func (w *overlayWriter) has(from, to graph.Node, typ graph.EdgeType) bool {
+	return w.seen[[3]string{from.Props[uri.PropKey], to.Props[uri.PropKey], string(typ)}] && from.Props[uri.PropKey] != "" && to.Props[uri.PropKey] != ""
 }
 
 // put writes from -> to; it reports false when either end has no repo://

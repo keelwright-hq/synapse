@@ -23,7 +23,14 @@
   resolved across members; a name declared in two other visible members, or in
   two files (partial types), stays unlinked; methods of an external type
   (`_people.ListAsync`) are not nodes; dispatch reaches implementations in the
-  interface's own member only. On the v0.6.0 retest mesh, Synapse now answers
+  interface's own member only. Accessibility is not recorded on C# types, so
+  an `internal` or `private` type also links across members when its name is
+  unique and its namespace visible (wrong for separate compilations). A file
+  that declares two namespaces makes all its types visible to a `using` of
+  either. A `global using` applies to every file in the member, so two
+  projects in one member share it. A type of the same simple name anywhere in
+  the caller's own member blocks the cross-member link, even from a file that
+  cannot see that local type. On the v0.6.0 retest mesh, Synapse now answers
   7 of 7 tasks (was 4 of 7).
 
 - **`affected` explains an empty answer for a file name** (all languages).

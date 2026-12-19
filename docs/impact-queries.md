@@ -149,6 +149,16 @@ Limits:
   stays unlinked.
 - Methods of an external type (`_people.ListAsync`) are not nodes.
 - Dispatch reaches implementations only in the interface's own member.
+- Accessibility is not recorded on C# types: an `internal` or `private` type
+  links across members too when its name is unique and its namespace visible.
+  Members are separate compilations, so those edges are wrong.
+- A file that declares two namespaces makes every type in it visible to a
+  `using` of either namespace.
+- A `global using` applies to every file in the member; two projects in one
+  member share it.
+- A type of the same simple name declared anywhere in the caller's own member
+  blocks the cross-member link, even from a file that cannot see that local
+  type.
 
 When a name only matches a file's module (`ITenantStore` matching
 `ITenantStore.cs`) and nothing is affected because no declaration of that name
