@@ -20,7 +20,7 @@ your own repos, or on the small synthetic fixture here.
 | `make_mesh_retest_fixture.sh` | Copies `fixture-mesh-retest/` to a new folder and commits it once |
 | `tasks.mesh-retest.json` | 8 tasks against the retest mesh: which code serves or calls a Ruby route, which members and functions call it, C# types used across members or from a package, and which files call a service through a generated client. Two tasks list wrong callers as `unexpected` |
 | `agent_run.py` | Real-agent check: Claude Code answers the mesh and eShop tasks with and without the Synapse MCP server; scores correct answers, wrong items and Synapse-sufficient runs. Python 3 standard library only |
-| `make_eshop_fixture.sh`, `tasks.eshop.json` | dotnet/eShop cloned at f75cb1d with one workspace member per project, and 10 tasks where plain search is easy to get wrong |
+| `make_eshop_fixture.sh`, `tasks.eshop.json` | dotnet/eShop cloned at f75cb1d with one workspace member per project, and 15 tasks where plain search is easy to get wrong or the answer is long |
 | `test_agent_run.py` | Tests for `agent_run.py` (no Claude Code or network needed): `python3 -m unittest test_agent_run.py` |
 | `results/` | Recorded runs, named by fixture and Synapse commit |
 
@@ -170,7 +170,7 @@ user settings, hooks and MCP servers are not loaded) and
 
 Prerequisites: a signed-in Claude Code (`claude`), a `synapse` binary, git,
 bash and Python 3. No API key is read. Every run spends your Claude usage:
-64 runs per pass (32 tasks, two modes). The eShop fixture is a `git clone` of
+74 runs per pass (37 tasks, two modes). The eShop fixture is a `git clone` of
 github.com/dotnet/eShop, so the first step needs network access.
 
 ```bash
@@ -189,7 +189,7 @@ What counts, in order:
    `ANSWER:` block. Beside it: recall (items found over items expected) and
    how many keyed runs (tasks with `unexpected` items) named a wrong item.
    Per task kind (`ambiguous-name`, `cross-service-http`, `cross-service-grpc`,
-   `dispatch`, `mocks`; older tasks by task file).
+   `dispatch`, `mocks`, `breadth`, `chain`; older tasks by task file).
 2. **Synapse-sufficient rate (`on` only):** runs that call Synapse and then no
    Read or Grep, over all `on` runs; a run that never calls Synapse counts
    against it. Also printed: how many of those runs are correct, and how many
@@ -236,7 +236,7 @@ Limits of this check:
   output on their own too.
 - **Small synthetic meshes.** 22 tasks on two fixtures, written by the same
   person as the answer keys and the Synapse fixes; grep answers most of them.
-  The 10 eShop tasks are on a real repo, but the questions and keys were still
+  The 15 eShop tasks are on a real repo, but the questions and keys were still
   written by us, after reading the code, and one repo is one C# codebase.
 - **Precision is only as good as the `unexpected` keys.** A wrong item that is
   not in the key is not caught. Extra items that are neither expected nor
@@ -263,6 +263,8 @@ commit check.
 | `cross-service-grpc` | 1 | Three `BasketService` classes, and `DeleteBasketAsync` is also called by an event handler |
 | `dispatch` | 3 | MediatR `IdentifiedCommand` wrapping, integration events copied into each service |
 | `mocks` | 1 | A test double registered in place of the production service |
+| `breadth` | 3 | 3 to 12 items: every service that handles Ordering.API's events, who publishes the events it consumes, every user of `IBuyerRepository` (not `IOrderRepository`) |
+| `chain` | 2 | Paths across services: the two ways checkout deletes a basket (gRPC and an integration event), and what leads to `Order.SetPaidStatus` back to PaymentProcessor |
 
 Every eShop task has `unexpected` items. The same tasks run with `run.py`:
 

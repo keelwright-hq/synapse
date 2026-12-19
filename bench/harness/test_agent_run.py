@@ -155,7 +155,7 @@ class TaskFiles(unittest.TestCase):
         self.assertGreaterEqual(len(spec["tasks"]), 8)
         for task in spec["tasks"]:
             self.assertTrue(task.get("unexpected"), task["id"])
-            self.assertIn(task.get("kind"), {"ambiguous-name", "cross-service-http", "cross-service-grpc", "dispatch", "mocks"}, task["id"])
+            self.assertIn(task.get("kind"), {"ambiguous-name", "cross-service-http", "cross-service-grpc", "dispatch", "mocks", "breadth", "chain"}, task["id"])
 
     def test_service_names_allowed_in_answer(self):
         # retest-calls-from is keyed by a service name; the prompt must ask for services.

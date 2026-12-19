@@ -4,7 +4,7 @@
 
 ### Added
 
-- **The real-agent bench scores answer quality first, and has 10 tasks on
+- **The real-agent bench scores answer quality first, and has 15 tasks on
   dotnet/eShop** (bench only; no Synapse behaviour changes).
   `bench/harness/agent_run.py` now reports per mode the correct runs (every
   expected item and no wrong one), recall, and how many runs named a wrong
@@ -12,7 +12,8 @@
   and then no Read or Grep. Tokens stay in the table as a guardrail.
   `tasks.eshop.json` asks about dotnet/eShop at f75cb1d (cloned by
   `make_eshop_fixture.sh`, one workspace member per project) where plain
-  search is easy to get wrong, and every task lists wrong items:
+  search is easy to get wrong or the answer is long (up to 12 items, or a
+  path across three services), and every task lists wrong items:
 
   ```
   on: correct C/R runs; recall F/E; named a wrong item in W/K keyed runs (wrong-free P%)
