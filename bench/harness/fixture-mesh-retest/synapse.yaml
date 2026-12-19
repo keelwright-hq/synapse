@@ -1,0 +1,12 @@
+# Workspace for the retest fixture. No member declares base_env, so
+# service-b's calls to suggest-svc can only be linked by path inference.
+version: 1
+repos:
+  - name: suggest-svc
+    path: suggest-svc
+  - name: service-b
+    path: service-b
+  - name: identity
+    path: identity
+  - name: edge
+    path: edge

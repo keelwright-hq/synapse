@@ -9,7 +9,11 @@ deterministic for a given repo commit and tool versions.
 
 An approach "answers" a task when every expected item (any alias) appears in
 its combined output. When it does not, the grep/read approach's cost is added
-as the fallback an agent would need to finish the job.
+as the fallback an agent would need to finish the job. A task may also list
+"unexpected" items (same shape): a wrong answer, such as a caller that does not
+call the route. Any unexpected item in the output makes the answer incomplete,
+and the result records it under "wrong". Tasks without the key are scored as
+before, and their results have no "wrong" fields.
 
 Usage:
   run.py --repo PATH --graph PATH/graphify-out/graph.json \
@@ -47,6 +51,10 @@ def run_step(cmd, cwd):
 def score(expected, text):
     hit = [any(a in text for a in aliases) for aliases in expected]
     return sum(hit), len(hit), [aliases[0] for aliases, ok in zip(expected, hit) if not ok]
+
+
+def wrong_items(unexpected, text):
+    return [aliases[0] for aliases in unexpected if any(a in text for a in aliases)]
 
 
 def check_commit(repo, want):
@@ -124,6 +132,12 @@ def main():
                 "missing": missing,
                 "complete": found == total,
             }
+            if "unexpected" in task:
+                wrong = wrong_items(task["unexpected"], text)
+                a = row["approaches"][appr]
+                a["wrong"] = len(wrong)
+                a["wrong_items"] = wrong
+                a["complete"] = a["complete"] and not wrong
             if args.raw_dir:
                 with open(os.path.join(args.raw_dir, f"{task['id']}.{appr}.txt"), "w") as f:
                     f.write(text)
@@ -146,6 +160,8 @@ def main():
             "items_found": sum(a["found"] for a in rows),
             "items_expected": sum(a["expected"] for a in rows),
         }
+        if any("wrong" in a for a in rows):
+            totals[appr]["items_wrong"] = sum(a.get("wrong", 0) for a in rows)
 
     out = {
         "repo": spec["repo"],
@@ -165,12 +181,14 @@ def main():
         w(f"{r['id']:<{iw}}")
         for appr in approaches:
             a = r["approaches"][appr]
-            mark = "" if a["complete"] else "*"
+            mark = "!" if a.get("wrong") else "" if a["complete"] else "*"
             w(f"{a['est_tokens']:>14,}{str(a['found']) + '/' + str(a['expected']) + mark:>8}")
         w("\n")
     w(f"{'total':<{iw}}" + "".join(f"{totals[a]['est_tokens']:>14,}{str(totals[a]['tasks_complete']) + '/' + str(len(results)):>8}" for a in approaches) + "\n")
     w(f"{'to answer':<{iw}}" + "".join(f"{totals[a]['est_tokens_to_answer']:>14,}{'':>8}" for a in approaches) + "\n")
     w("* incomplete answer; 'to answer' adds the grep/read cost as fallback\n")
+    if any("wrong" in a for r in results for a in r["approaches"].values()):
+        w("! output names an unexpected (wrong) item; counted as incomplete\n")
 
 
 if __name__ == "__main__":

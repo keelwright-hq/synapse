@@ -1,0 +1,46 @@
+{"repo": "mesh-retest", "repo_commit": "f687e5a", "tasks": [
+ {"id": "retest-route-provider",
+  "question": "Which code serves GET /api/v1/widgets/suggest (the Ruby service, mounted at /api)?",
+  "expected": [["app/controllers/widgets.rb"]],
+  "approaches": {
+   "grep": ["grep -rn -E 'mount|map:' --include='*.rb' suggest-svc"],
+   "synapse": ["{syn} query services --endpoint 'GET /api/v1/widgets/suggest'"]}},
+ {"id": "retest-route-callers",
+  "question": "Which functions call GET /api/v1/widgets/suggest, not counting mocks? The generic entity helpers do not.",
+  "expected": [["fetch_suggestions"], ["rank_suggestions"], ["warm_suggest_cache"]],
+  "unexpected": [["fetch_entity"], ["get_widget_content"]],
+  "approaches": {
+   "grep": ["grep -rn -B 4 -E 'widgets/suggest|SUGGEST_PATH' --include='*.py' service-b | grep -v mock_server"],
+   "synapse": ["{syn} query services --endpoint 'GET /api/v1/widgets/suggest'"]}},
+ {"id": "retest-calls-from",
+  "question": "Which other services does service-b call over HTTP?",
+  "expected": [["suggest-svc"]],
+  "approaches": {
+   "grep": ["grep -rn -E 'os\\.environ|getenv' --include='*.py' service-b", "grep -rn SUGGEST_SERVICE_URL service-b"],
+   "synapse": ["{syn} query services --calls-from service-b"]}},
+ {"id": "retest-consumers-of",
+  "question": "Which service-b functions call suggest-svc?",
+  "expected": [["fetch_suggestions"], ["rank_suggestions"], ["warm_suggest_cache"]],
+  "unexpected": [["fetch_entity"], ["get_widget_content"]],
+  "approaches": {
+   "grep": ["grep -rn -B 4 SUGGEST_BASE --include='*.py' service-b"],
+   "synapse": ["{syn} query services --consumers-of suggest-svc --sites 10"]}},
+ {"id": "retest-cs-cross-member-type",
+  "question": "Which files are affected if ITenantStore (declared in identity) changes, including the edge service that injects it?",
+  "expected": [["src/SqlTenantStore.cs"], ["src/Program.cs"], ["src/TenantAdapter.cs"]],
+  "approaches": {
+   "grep": ["grep -rlw ITenantStore --include='*.cs' ."],
+   "synapse": ["{syn} query affected ITenantStore"]}},
+ {"id": "retest-cs-cross-member-callers",
+  "question": "What calls ITenantStore.Find from another service?",
+  "expected": [["DisplayName"]],
+  "approaches": {
+   "grep": ["grep -rn -B 4 -F '.Find(' --include='*.cs' edge"],
+   "synapse": ["{syn} query affected Find", "{syn} query affected 'repo://identity/src/ITenantStore.cs#method:ITenantStore.Find(string)'"]}},
+ {"id": "retest-cs-external-type",
+  "question": "Which files use IPeopleClient, an interface from a NuGet package (injection and DI registration)?",
+  "expected": [["src/PeopleSync.cs"], ["src/Program.cs"]],
+  "approaches": {
+   "grep": ["grep -rlw IPeopleClient --include='*.cs' ."],
+   "synapse": ["{syn} query affected IPeopleClient"]}}
+]}
