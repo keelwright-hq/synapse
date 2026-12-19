@@ -56,6 +56,9 @@ type httpRoute struct {
 	segs    []string
 	handler string
 	key     string // file and declared route: the same route under several mounts
+	// test marks a route in test or mock code, kept only with
+	// IncludeTestRoutes. It never stops a call from being inferred.
+	test bool
 }
 
 type httpMember struct {
@@ -117,6 +120,7 @@ func bindHTTP(opts Options, routes map[string][]graph.Node, write edgeWriter) (H
 				segs:    pathSegments(op.Props["path"]),
 				handler: op.Props["handler"],
 				key:     op.Path + "#" + op.Props["route"],
+				test:    op.Props["test"] == "1",
 			})
 		}
 		hm.common = commonPrefixes(hm.routes)
@@ -283,12 +287,18 @@ func pathSegments(p string) []string {
 // inferRoutes links a call with no declared target when exactly one other
 // member has a best match, and the path has at least two literal segments.
 // A call that also matches its own member's routes (a test calling its own
-// API, which a sibling service happens to mirror) is not linked.
+// API, which a sibling service happens to mirror) is not linked. Its own
+// member's mock routes (kept with IncludeTestRoutes) don't count: a mock of
+// a service sits next to the code that calls the real one.
 func inferRoutes(members []*httpMember, self, method string, tail []string) []httpRoute {
 	var found []httpRoute
 	owners := 0
 	for _, hm := range members {
-		hits := matchRoutes(hm.routes, hm.common, method, tail, 2)
+		routes := hm.routes
+		if hm.m.Name == self {
+			routes = nonTest(routes)
+		}
+		hits := matchRoutes(routes, hm.common, method, tail, 2)
 		if len(hits) == 0 {
 			continue
 		}
@@ -345,6 +355,9 @@ func inferWholePath(members []*httpMember, self, method string, tail []string) [
 	for _, hm := range members {
 		var whole []httpRoute
 		for _, r := range hm.routes {
+			if hm.m.Name == self && r.test {
+				continue
+			}
 			if len(r.segs) == len(tail) {
 				whole = append(whole, r)
 			}
@@ -368,23 +381,17 @@ func inferWholePath(members []*httpMember, self, method string, tail []string) [
 // matchSameOrigin links a root-relative call ('/api/users/{}') to its own
 // member's route at exactly that path: the URL has no base, so nothing before
 // the tail is supplied and no prefix is skipped. Generic segments count, so
-// '/api/health' links. Ties follow matchRoutes. served reports that some
-// route matches the call at all, so a tie (no hits, served) is told apart
-// from a path the member doesn't serve.
+// '/api/health' links. Segments pair as in segmentsMatch. Mock routes (kept
+// with IncludeTestRoutes) are not its own member's routes. Ties follow
+// matchRoutes. served reports that some route matches the call at all, so a
+// tie (no hits, served) is told apart from a path the member doesn't serve.
 func matchSameOrigin(routes []httpRoute, method string, tail []string) (hits []httpRoute, served bool) {
 	var full []httpRoute
 	for _, r := range routes {
-		if len(r.segs) != len(tail) || !methodsAgree(method, r.method) {
+		if r.test || len(r.segs) != len(tail) || !methodsAgree(method, r.method) {
 			continue
 		}
-		ok := true
-		for i, t := range tail {
-			if t != "{}" && r.segs[i] != "{}" && t != r.segs[i] {
-				ok = false
-				break
-			}
-		}
-		if ok {
+		if _, _, ok := segmentsMatch(r.segs, tail); ok {
 			full = append(full, r)
 		}
 	}
@@ -392,10 +399,10 @@ func matchSameOrigin(routes []httpRoute, method string, tail []string) (hits []h
 }
 
 // matchRoutes returns the routes whose path ends with tail (segment by
-// segment, {} matching anything) with the most literal segments in common,
-// then the fewest segments before the tail (the part a base URL supplies),
-// then the most parameters lined up with the call's dynamic segments
-// ('/orders/{}' prefers '/orders/{id}' to '/orders/summary').
+// segment, see segmentsMatch) with the most literal segments in common,
+// then the fewest segments before the tail (the part a base URL supplies).
+// A call's dynamic segment matches only a route parameter, so '/orders/{}'
+// never reaches '/orders/summary'.
 // With common set (inference, any member), the part before the tail must
 // also be one of the member's common prefixes, so /athletes matches
 // /api/v1/athletes but not /api/v1/teams/{}/athletes; with common nil (the
@@ -406,7 +413,7 @@ func matchRoutes(routes []httpRoute, common map[string]bool, method string, tail
 	if len(tail) == 0 {
 		return nil
 	}
-	bestLit, bestOff, bestPar := -1, 0, 0
+	bestLit, bestOff := -1, 0
 	var hits []httpRoute
 	for _, r := range routes {
 		if !methodsAgree(method, r.method) || len(tail) > len(r.segs) {
@@ -416,33 +423,14 @@ func matchRoutes(routes []httpRoute, common map[string]bool, method string, tail
 		if common != nil && off > 0 && !common[strings.Join(r.segs[:off], "/")] {
 			continue
 		}
-		lit, specific, par := 0, 0, 0
-		ok := true
-		for i, t := range tail {
-			s := r.segs[off+i]
-			if t == "{}" && s == "{}" {
-				par++
-			}
-			if t == "{}" || s == "{}" {
-				continue
-			}
-			if t != s {
-				ok = false
-				break
-			}
-			lit++
-			if !genericSegment(t) {
-				specific++
-			}
-		}
+		lit, specific, ok := segmentsMatch(r.segs[off:], tail)
 		if !ok || specific < minLiteral {
 			continue
 		}
 		switch {
-		case lit > bestLit || lit == bestLit && off < bestOff ||
-			lit == bestLit && off == bestOff && par > bestPar:
-			bestLit, bestOff, bestPar, hits = lit, off, par, []httpRoute{r}
-		case lit == bestLit && off == bestOff && par == bestPar:
+		case lit > bestLit || lit == bestLit && off < bestOff:
+			bestLit, bestOff, hits = lit, off, []httpRoute{r}
+		case lit == bestLit && off == bestOff:
 			hits = append(hits, r)
 		}
 	}
@@ -455,6 +443,68 @@ func matchRoutes(routes []httpRoute, common map[string]bool, method string, tail
 		}
 	}
 	return hits
+}
+
+// segmentsMatch pairs a call's path segments with a route's, one to one: a
+// literal matches the same literal or a route parameter ('/orders/42' is
+// '/orders/{id}'), and a call's dynamic segment ({}) matches only a route
+// parameter. A value known only at run time is not taken to be one specific
+// literal: '/widgets/{id}' is not '/widgets/suggest', and a generic helper
+// calling '/api/v1/{type}/{id}' links nowhere. lit counts literal pairs, and
+// specific those that are not generic segments (api, v1, health).
+func segmentsMatch(route, call []string) (lit, specific int, ok bool) {
+	if len(route) != len(call) {
+		return 0, 0, false
+	}
+	for i, t := range call {
+		s := route[i]
+		switch {
+		case t == "{}":
+			if s != "{}" {
+				return 0, 0, false
+			}
+		case s == "{}":
+		case t != s:
+			return 0, 0, false
+		default:
+			lit++
+			if !genericSegment(t) {
+				specific++
+			}
+		}
+	}
+	return lit, specific, true
+}
+
+// CallMatchesRoute reports a call path that a route serves under the binder's
+// segment rules (see segmentsMatch): the call's path is the route's whole
+// path with at least one specific literal, or a suffix of it with at least
+// two (the base URL supplies the rest). Queries use it to find calls that
+// match an endpoint but were not linked to it.
+func CallMatchesRoute(routePath, callPath string) bool {
+	route, call := pathSegments(parse.NormalizeHTTPPath(routePath)), pathSegments(parse.NormalizeHTTPPath(callPath))
+	if len(call) == 0 || len(call) > len(route) {
+		return false
+	}
+	off := len(route) - len(call)
+	_, specific, ok := segmentsMatch(route[off:], call)
+	if !ok {
+		return false
+	}
+	if off == 0 {
+		return specific >= 1
+	}
+	return specific >= 2
+}
+
+func nonTest(routes []httpRoute) []httpRoute {
+	var out []httpRoute
+	for _, r := range routes {
+		if !r.test {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 func methodsAgree(a, b string) bool {

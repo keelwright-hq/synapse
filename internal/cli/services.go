@@ -29,7 +29,11 @@ members that reach it through those callers. --calls-from lists the members a
 member calls. --endpoint 'GET /api/orders/{id}' lists the code that serves
 one endpoint and the call sites linked to it, in every member; a path without
 a method matches every method, and routes in test or mock code are listed as
-mocks, not providers. --sites prints up to that many call sites per member.`,
+mocks, not providers. Call sites whose path matches but that are linked to no
+route (no provider indexed, only a mock serves it, or ambiguous) are listed
+as unlinked callers. --consumers-of and --calls-from leave out calls within
+one member and say how many there are. --sites prints up to that many call
+sites per member.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if workspacePath == "" {
@@ -92,8 +96,21 @@ mocks, not providers. --sites prints up to that many call sites per member.`,
 		for _, l := range res.Services {
 			writeServiceLink(out, res.Member, l, servicesSites)
 		}
+		writeServiceNotes(out, res)
 		return nil
 	},
+}
+
+// writeServiceNotes prints what a member summary leaves out, so it is not
+// read as the whole answer: calls within the member, and calls that only a
+// mock serves.
+func writeServiceNotes(out io.Writer, res rank.ServiceResult) {
+	if res.SameMember > 0 {
+		fmt.Fprintf(out, "plus %d same-member call(s), not listed (query services --endpoint lists them)\n", res.SameMember)
+	}
+	if res.MockOnly > 0 {
+		fmt.Fprintf(out, "%d unlinked call(s) match only a mock route\n", res.MockOnly)
+	}
 }
 
 // writeServiceLink prints one linked member and its call sites. A site's
@@ -194,6 +211,20 @@ func writeEndpoint(out io.Writer, res rank.EndpointResult, sites int) {
 				where = fmt.Sprintf("%s:%d", r.Path, r.Line)
 			}
 			fmt.Fprintf(out, "  %s %s (%s)\n", r.Repo, r.Route, where)
+		}
+	}
+	if len(res.Unlinked) > 0 {
+		fmt.Fprintf(out, "unlinked callers (path matches, linked to no route): %d site(s)\n", len(res.Unlinked))
+		for i, s := range res.Unlinked {
+			if i == sites {
+				fmt.Fprintf(out, "  +%d more\n", len(res.Unlinked)-sites)
+				break
+			}
+			sw := fmt.Sprintf("%s:%s", s.Repo, s.Path)
+			if s.Line > 0 {
+				sw += fmt.Sprintf(":%d", s.Line)
+			}
+			fmt.Fprintf(out, "  %s %s\n", sw, s.Symbol)
 		}
 	}
 }

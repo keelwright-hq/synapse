@@ -261,3 +261,73 @@ func TestMatchUndeclaredAbsoluteWholePath(t *testing.T) {
 		t.Errorf("method: linked %q", names(hits))
 	}
 }
+
+// A call's dynamic segment is a value known only at run time: it matches a
+// route parameter, never a literal segment.
+func TestCallParameterDoesNotMatchLiteral(t *testing.T) {
+	routes := testRoutes("GET /api/v1/widgets/suggest s#1", "GET /api/v1/gadgets/{} g#1")
+	for _, tail := range []string{"/api/v1/widgets/{}", "/api/v1/{}/{}", "/api/v1/{}/suggest"} {
+		if got := matchRoutes(routes, nil, "GET", pathSegments(tail), 0); len(got) != 0 {
+			t.Errorf("matchRoutes(%s) linked %q", tail, names(got))
+		}
+		if got, served := matchSameOrigin(routes, "GET", pathSegments(tail)); len(got) != 0 || served {
+			t.Errorf("matchSameOrigin(%s) linked %q served=%v", tail, names(got), served)
+		}
+	}
+	// A literal still fills a route parameter.
+	if got := names(matchRoutes(routes, nil, "GET", pathSegments("/api/v1/gadgets/42"), 0)); got != "GET /api/v1/gadgets/{}" {
+		t.Errorf("literal into parameter = %q", got)
+	}
+	if got := names(matchRoutes(routes, nil, "GET", pathSegments("/api/v1/gadgets/{}"), 0)); got != "GET /api/v1/gadgets/{}" {
+		t.Errorf("parameter into parameter = %q", got)
+	}
+}
+
+// A mock of a service, kept with IncludeTestRoutes, in the caller's own
+// member does not stop the call from reaching the real service.
+func TestOwnMockDoesNotBlockInference(t *testing.T) {
+	mk := func(name string, test bool, specs ...string) *httpMember {
+		hm := &httpMember{m: Member{Name: name}, routes: testRoutes(specs...)}
+		for i := range hm.routes {
+			hm.routes[i].repo = name
+			hm.routes[i].test = test
+		}
+		hm.common = commonPrefixes(hm.routes)
+		return hm
+	}
+	caller := mk("service-b", true, "GET /api/v1/widgets/suggest mock#1")
+	real := mk("suggest-svc", false, "GET /api/v1/widgets/suggest real#1")
+	tail := pathSegments("/api/v1/widgets/suggest")
+	if got := names(inferRoutes([]*httpMember{caller, real}, "service-b", "GET", tail)); got != "GET /api/v1/widgets/suggest" {
+		t.Errorf("own mock: inferRoutes = %q", got)
+	}
+	hits, match, _, amb := matchUndeclared([]*httpMember{caller, real}, caller, "GET", tail, true, false)
+	if amb || match != MatchPathSuffix || len(hits) != 1 || hits[0].repo != "suggest-svc" {
+		t.Errorf("same-origin call with own mock: %q %s ambiguous=%v", names(hits), match, amb)
+	}
+	if got := inferWholePath([]*httpMember{caller, real}, "service-b", "GET", tail); len(got) != 1 || got[0].repo != "suggest-svc" {
+		t.Errorf("own mock: inferWholePath = %q", names(got))
+	}
+}
+
+func TestCallMatchesRoute(t *testing.T) {
+	for _, c := range []struct {
+		route, call string
+		want        bool
+	}{
+		{"/api/v1/widgets/suggest", "/api/v1/widgets/suggest", true},
+		{"/api/v1/widgets/suggest", "/widgets/suggest", true},
+		{"/api/v1/widgets/suggest", "/suggest", false}, // one literal is not enough for a suffix
+		{"/api/v1/widgets/suggest", "/api/v1/widgets/{}", false},
+		{"/api/v1/widgets/suggest", "/api/v1/{}/{}", false},
+		{"/api/v1/widgets/{id}", "/api/v1/widgets/42", true},
+		{"/api/v1/widgets/{id}", "/api/v1/widgets/{}", true},
+		{"/api/health", "/api/health", false}, // generic only
+		{"/orders/{id}", "/orders/{}", true},
+		{"/a/b", "/x/a/b", false},
+	} {
+		if got := CallMatchesRoute(c.route, c.call); got != c.want {
+			t.Errorf("CallMatchesRoute(%s, %s) = %v, want %v", c.route, c.call, got, c.want)
+		}
+	}
+}
