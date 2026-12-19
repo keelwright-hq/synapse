@@ -15,7 +15,9 @@ import (
 // Go type usages become references edges: fields, embedded types, params,
 // returns, composite literals and conversions. A pkg.T resolves only to the
 // directory the file imports (third/model declares the same names and is
-// not imported); a bare T only to the user's own directory.
+// not imported); a bare T only to the user's own directory. An import
+// path names the longest repo directory it ends in (internal/model, not
+// model/).
 func TestIndexerGoTypeReferences(t *testing.T) {
 	root := filepath.Join("..", "..", "testdata", "fixtures", "go-typerefs")
 	store := memory.New()
@@ -44,6 +46,10 @@ func TestIndexerGoTypeReferences(t *testing.T) {
 		"func:app/app.go#Generic":         "",
 		"func:app/app.go#toStatus":        "type:app/app.go#status",
 		"func:app/alias.go#useAlias":      "type:model/order.go#Status",
+		// example.com/shop/internal/model names internal/model, never the
+		// root model/ that is also a suffix of the import path.
+		"func:nested/nested.go#Bill": "type:internal/model/model.go#Invoice",
+		"func:nested/nested.go#Ship": "",
 	} {
 		if got := refs(from); got != want {
 			t.Errorf("references from %s:\n got  %s\n want %s", from, got, want)

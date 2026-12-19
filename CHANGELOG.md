@@ -12,9 +12,12 @@
   link the declaration that uses them to the type. On this repo the same
   query returns 5 files and 9 symbols, the same uses `grep` finds.
   A bare `T` links only to a type in the same directory, and `pkg.T` only to
-  a directory the file imports by path, so a same-named type in another
+  the repo directory the file imports by path (the longest directory the
+  import path ends in, so `example.com/shop/internal/model` is
+  `internal/model`, not a root `model/`). A same-named type in another
   package never matches. Not linked yet: a method's own receiver type (left
-  out on purpose), dot imports (`import . "pkg"`), type aliases
+  out on purpose), a package-level `var s Service` using a type of its own
+  package (cross-package package-level uses do link), dot imports (`import . "pkg"`), type aliases
   (`type A = B`), and packages outside the indexed repo.
 
 ## v0.6.1

@@ -193,31 +193,44 @@ func pickGoType(user graph.Node, ref string, typesByName map[string][]graph.Node
 		if qualifier == "" {
 			return dir == userDir
 		}
-		return dir != userDir && scope.goPkgs.named(dir, qualifier) && goImportsDir(scope.imports, dir)
+		return dir != userDir && scope.goPkgs.named(dir, qualifier) && goImportsDir(scope.imports, dir, scope.goPkgs)
 	})
 }
 
-// goImportsDir reports whether one of a Go file's import paths ends in the
-// repository directory dir (github.com/acme/app/internal/graph imports
-// internal/graph). A major-version suffix on the import path is ignored.
-func goImportsDir(imports []string, dir string) bool {
+// goImportsDir reports whether one of a Go file's import paths names the
+// repository directory dir. An import path names the longest Go directory
+// of the repository (goPkgs) that is a suffix of it, so
+// example.com/shop/internal/model names internal/model and not a model/
+// folder at the root. A major-version suffix on the import path is ignored.
+func goImportsDir(imports []string, dir string, goPkgs goPackageNames) bool {
 	if dir == "." || dir == "" {
 		return false
 	}
 	for _, imp := range imports {
-		imp = strings.Trim(strings.TrimSpace(imp), "\"`")
-		for {
-			if imp == dir || strings.HasSuffix(imp, "/"+dir) {
-				return true
-			}
-			i := strings.LastIndexByte(imp, '/')
-			if i < 0 || !isGoMajorVersionSeg(imp[i+1:]) {
-				break
-			}
-			imp = imp[:i]
+		if goImportedDir(imp, goPkgs) == dir {
+			return true
 		}
 	}
 	return false
+}
+
+// goImportedDir returns the longest Go directory of the repository that an
+// import path ends in, or "" when none does.
+func goImportedDir(imp string, goPkgs goPackageNames) string {
+	imp = strings.Trim(strings.TrimSpace(imp), "\"`")
+	for {
+		segs := strings.Split(imp, "/")
+		for k := 0; k < len(segs); k++ {
+			if cand := strings.Join(segs[k:], "/"); goPkgs[cand] != nil {
+				return cand
+			}
+		}
+		i := strings.LastIndexByte(imp, '/')
+		if i < 0 || !isGoMajorVersionSeg(imp[i+1:]) {
+			return ""
+		}
+		imp = imp[:i]
+	}
 }
 
 func isGoMajorVersionSeg(s string) bool {
