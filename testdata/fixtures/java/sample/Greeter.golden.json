@@ -21,7 +21,8 @@
       "path": "java/sample/Greeter.java",
       "props": {
         "end_line": "9",
-        "start_line": "6"
+        "start_line": "6",
+        "type_refs": "String,System"
       }
     },
     {

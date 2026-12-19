@@ -15,7 +15,8 @@
       "path": "kotlin/sample/Overloads.kt",
       "props": {
         "end_line": "14",
-        "start_line": "14"
+        "start_line": "14",
+        "type_refs": "Int"
       }
     },
     {
@@ -25,7 +26,8 @@
       "path": "kotlin/sample/Overloads.kt",
       "props": {
         "end_line": "15",
-        "start_line": "15"
+        "start_line": "15",
+        "type_refs": "String"
       }
     },
     {
@@ -45,7 +47,8 @@
       "path": "kotlin/sample/Overloads.kt",
       "props": {
         "end_line": "5",
-        "start_line": "5"
+        "start_line": "5",
+        "type_refs": "String"
       }
     },
     {
@@ -55,7 +58,8 @@
       "path": "kotlin/sample/Overloads.kt",
       "props": {
         "end_line": "9",
-        "start_line": "7"
+        "start_line": "7",
+        "type_refs": "Int"
       }
     },
     {
@@ -65,7 +69,8 @@
       "path": "kotlin/sample/Overloads.kt",
       "props": {
         "end_line": "11",
-        "start_line": "11"
+        "start_line": "11",
+        "type_refs": "String"
       }
     },
     {

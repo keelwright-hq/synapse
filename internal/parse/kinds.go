@@ -69,6 +69,10 @@ const (
 	// constant (Topics for Topics.OrderCreated; the outer class for a Kotlin
 	// companion object). Empty for a Kotlin top-level constant.
 	PropConstContainer = "container"
+	// PropOuterType names the type a Java or Kotlin nested type is declared
+	// in (Outer for Outer.Inner). A nested type is not visible by its bare
+	// name from the rest of its package.
+	PropOuterType = "outer"
 	// PropVarTypes holds "name:Type" pairs for the parameters, locals and
 	// stored properties a declaration gives a type, so a call through one
 	// (`store.save()`) can be resolved against that type's methods.

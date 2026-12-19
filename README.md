@@ -21,7 +21,7 @@ Synapse indexes your repositories with tree-sitter, stores a code graph in an em
 - The author wrote the questions, the answer keys and the fixes, and wrote the fixes after seeing the results. An independent task set would be a better test.
 - The test repos are private, so the original runs cannot be reproduced. The harness in `bench/harness` ships with a small synthetic fixture.
 - Tokens are estimated as characters divided by 4. No live agent ran.
-- Type edges exist for Swift, JavaScript, TypeScript, Python, C# and Go. Go, Java, Kotlin, Ruby, PHP, C, C++, C# and Clojure are not benchmarked.
+- Type edges exist for Swift, JavaScript, TypeScript, Python, C#, Go, Java and Kotlin. Go, Java, Kotlin, Ruby, PHP, C, C++, C# and Clojure are not benchmarked.
 - Numbers were measured on `main` before the v0.5.0 tag.
 
 It also indexes **OpenAPI 3.x**, **GraphQL SDL**, and **Protobuf / gRPC** specs into the
@@ -48,7 +48,8 @@ Supported source languages: **Go**, **JavaScript/JSX**, **TypeScript/TSX**, **Py
 | C# | See [docs/tree-sitter.md](docs/tree-sitter.md) | Yes, from type positions and base lists, also to a type in another workspace member whose namespace the file imports; a type no file declares (a NuGet interface) gets one external node; `Foo.Bar()` receivers are a guess; not attributes, generic constraints or `nameof` | ASP.NET Core attribute, minimal-API and conventional (`MapControllerRoute`) routes, matched case-insensitively; `HttpClient` calls with a `BaseAddress` set in the same file. Not read: a `BaseAddress` set in another file (typed clients registered in `Program.cs`), the base path under a wrapper's URL parameter, Refit, RestSharp and Flurl. Conventional routes need `*Controller` and a `public` action; class visibility is not checked and a partial class is judged per file |
 | Ruby | See [docs/tree-sitter.md](docs/tree-sitter.md) | Not yet | Sinatra, Padrino, Grape routes under `config.ru`, `Padrino.mount` and `mount` prefixes, and Rails `routes.rb` (verbs, `namespace`/`scope`, `resources`), with each Rails route linked to its controller method; Faraday, Net::HTTP, HTTParty clients (same-file connections only) |
 | Go | See [docs/tree-sitter.md](docs/tree-sitter.md) | `references` from field, embedded, parameter and result types, composite literals, type assertions, generic arguments and conversions, to a type in the same directory or in a repo directory the file imports by path; not the method's own receiver type, dot imports, type aliases, a package-level `var` using a type of its own package, or types outside the repo; no `inherits` | Not yet |
-| Java, Kotlin, PHP, C, C++ | See [docs/tree-sitter.md](docs/tree-sitter.md) | Not yet | Not yet |
+| Java, Kotlin | See [docs/tree-sitter.md](docs/tree-sitter.md) | Yes, from type positions, `new` and Kotlin constructor calls, generic arguments, static receivers (`Status.PAID`) and `extends` / `implements` / `: Base()`; Java and Kotlin link to each other. A name links only to a type in scope: same file, import, same package, wildcard import. Not Kotlin import aliases, nested types inherited from a supertype, annotations, or types in another workspace member | Not yet |
+| PHP, C, C++ | See [docs/tree-sitter.md](docs/tree-sitter.md) | Not yet | Not yet |
 | Clojure | Yes; `alias/name`, `:refer` and `:refer :all` calls resolve by namespace, and requires resolve to files. Read by a built-in reader, not tree-sitter. Macros other than the `def` forms are not expanded | Record and protocol names only | Not yet |
 
 Benchmarked so far: Swift, JavaScript, TypeScript, React, Python and Next.js. Not

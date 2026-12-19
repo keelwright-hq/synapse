@@ -16,6 +16,8 @@ type constScope struct {
 	// goFuncs holds the repository's Go functions by name, for a function
 	// used as a value (pickGoFuncValue).
 	goFuncs map[string][]graph.Node
+	// jvmPkgs holds the package each Java or Kotlin file declares, by path.
+	jvmPkgs map[string]string
 }
 
 // pickGoFuncValue resolves a Go const_refs entry that names a function

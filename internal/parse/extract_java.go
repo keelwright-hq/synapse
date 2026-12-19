@@ -43,9 +43,15 @@ func walkJava(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 			id := typeID(b.path, name)
 			b.putSpan(n, graph.Node{ID: id, Kind: KindType, Name: name, Path: b.path})
 			b.edge(module, id, EdgeContains)
+			if outer := containingJavaType(b, n); outer != "" {
+				b.setProp(id, PropOuterType, outer)
+			}
+			javaSupertypes(b, n, id)
 		}
 		for i := uint(0); i < n.NamedChildCount(); i++ {
-			walkJava(b, n.NamedChild(i), module, current)
+			if c := n.NamedChild(i); c != nil && !(nameNode != nil && isJavaSupertypeClause(c)) {
+				walkJava(b, c, module, current)
+			}
 		}
 		return
 
@@ -89,8 +95,22 @@ func walkJava(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 		}
 
 	case "field_access":
-		// `Topics.ORDER_CREATED` may be a constant of type Topics.
+		// `Topics.ORDER_CREATED` may be a constant of type Topics, and
+		// `Status.PAID` uses type Status.
 		javaQualifiedConstRef(b, n, ownerOr(current, module))
+		javaStaticReceiverRef(b, n, module, current)
+
+	case "type_identifier":
+		// A type_parameter's own name is a declaration, not a use.
+		if p := n.Parent(); p == nil || p.Kind() != "type_parameter" {
+			recordJVMTypeRef(b, n, jvmTypeOwner(b, n, module, current, containingJavaType), b.text(n))
+		}
+		return
+
+	case "scoped_type_identifier":
+		// `shop.util.Clock`, `Outer.Inner`: kept qualified for the index.
+		recordJVMTypeRef(b, n, jvmTypeOwner(b, n, module, current, containingJavaType), compactType(b.text(n)))
+		return
 
 	case "identifier":
 		if javaConstRefIdentifier(b, n) {
@@ -107,6 +127,8 @@ func walkJava(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 				b.edge(current, sid, EdgeCalls)
 			}
 		}
+		// `Store.helper()`: a static call uses type Store.
+		javaStaticReceiverRef(b, n, module, current)
 		for i := uint(0); i < n.NamedChildCount(); i++ {
 			walkJava(b, n.NamedChild(i), module, current)
 		}
@@ -201,4 +223,18 @@ func extractJavaPackageImport(b *builder, n *tree_sitter.Node, parent graph.Node
 	iid := importID(b.path, spec)
 	b.put(graph.Node{ID: iid, Kind: KindImport, Name: spec, Path: b.path})
 	b.edge(parent, iid, EdgeImports)
+}
+
+// javaStaticReceiverRef records the receiver of a method_invocation
+// (`Store.helper()`) or a field_access (`Status.PAID`) as a type use when
+// it is a bare PascalCase name (fields and locals are camelCase in Java;
+// constants are upper case and skipped).
+func javaStaticReceiverRef(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
+	obj := field(n, "object")
+	if obj == nil || obj.Kind() != "identifier" {
+		return
+	}
+	if name := b.text(obj); looksLikeTypeName(name) {
+		recordJVMTypeRef(b, n, jvmTypeOwner(b, n, module, current, containingJavaType), name)
+	}
 }

@@ -4,6 +4,33 @@
 
 ### Added
 
+- **Java and Kotlin record the types they use** (Java, Kotlin). `query affected Store`
+  on a Java interface returned no files; Java and Kotlin set no type references.
+  Now field, property and parameter types, return types, locals, `new Store()`
+  and Kotlin `Store()`, casts, `instanceof` / `is`, `throws`, generic arguments
+  (`Map<String, List<Order>>`) and static receivers (`Status.PAID`) become
+  `references` edges, and `extends` / `implements` / Kotlin `: Base()` become
+  `inherits` edges. Java and Kotlin link to each other:
+
+  ```
+  $ synapse query affected Store
+  seed=type:javaapp/src/shop/store/Store.java#Store files=4 symbols=5
+    javaapp/src/shop/orders/OrderService.java: [references] OrderService L8, .OrderService L13
+    javaapp/src/shop/store/MemoryStore.java: [inherits] MemoryStore L3
+    ktapp/shop/billing/Billing.kt: [references] bill L6
+    ktapp/shop/billing/Invoice.kt: [references] Invoice L6
+  ```
+
+  A name links only to a type in scope: the same file, a single-type import,
+  the same package (files with no package count as one package per folder),
+  or a wildcard import. A nested type needs an import, or a qualified name
+  whose outer type is itself in scope (`Parts.Header` where `Parts` is), and
+  an import of a library type (`import java.util.List`) hides a repo type of
+  that name. The first `index` after upgrading re-parses every file.
+  Not linked yet: nested types inherited from a supertype, Kotlin import
+  aliases (`import a.Foo as Bar`), annotations, and types across workspace
+  members.
+
 - **C# `HttpClient` calls link to the routes they call** (C#). A C# service
   calling another member through `HttpClient` had no `consumes` edge, so
   `query services --calls-from storefront` listed nothing. Now
