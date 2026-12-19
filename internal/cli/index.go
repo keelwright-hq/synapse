@@ -300,6 +300,9 @@ func logGitReport(logger *slog.Logger, repo string, r synapsegit.Report) {
 	attrs := []any{"status", r.Status, "edges", r.Edges, "scanned", r.Scanned,
 		"multi_file", r.MultiFile, "single_file", r.Solo, "bulk", r.Bulk,
 		"merges", r.Merges, "shallow_boundary", r.Boundary, "unreadable", r.Unreadable, "truncated", r.Truncated}
+	if r.Subdir != "" {
+		attrs = append(attrs, "git_root", r.GitRoot, "subdir", r.Subdir, "outside_root", r.Outside)
+	}
 	if repo != "" {
 		attrs = append([]any{"repo", repo}, attrs...)
 	}

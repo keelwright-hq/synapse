@@ -55,6 +55,7 @@ type WalkStats struct {
 	Merges     int
 	Boundary   int // shallow-clone boundary commits (parent missing, not diffed)
 	Unreadable int
+	Outside    int  // commits that touched only files outside the index root (subdirectory indexes)
 	Truncated  bool // stopped at MaxCommits, MaxScanCommits or Since
 	Shallow    bool
 	PerFile    map[string]*FileStats
@@ -71,7 +72,12 @@ type Report struct {
 	Merges     int    `json:"merges"`
 	Boundary   int    `json:"boundary"`
 	Unreadable int    `json:"unreadable"`
+	Outside    int    `json:"outside_root"`
 	Truncated  bool   `json:"truncated"`
+	// GitRoot is the worktree root of the repository that holds the index
+	// root; Subdir is the index root relative to it ("" when they match).
+	GitRoot    string `json:"git_root,omitempty"`
+	Subdir     string `json:"subdir,omitempty"`
 	Edges      int    `json:"edges"`
 	MinSupport int    `json:"min_support"`
 	MaxFiles   int    `json:"max_files_per_commit"`
@@ -87,7 +93,7 @@ func (r Report) Degraded() string {
 		}
 		return fmt.Sprintf("co-change partial (shallow clone: %s of history); run `git fetch --unshallow` and re-index for full history", plural(r.Scanned, "commit"))
 	case StatusNotGit:
-		return "co-change skipped (no git repository at the index root)"
+		return "co-change skipped (no git repository at or above the index root)"
 	case StatusNoCommits:
 		return "co-change skipped (repository has no commits)"
 	case StatusError:
@@ -186,7 +192,7 @@ func Explain(file graph.Node, found int) Explanation {
 	}
 	switch e.History {
 	case StatusNotGit:
-		e.Reasons = append(e.Reasons, "there was no git repository at the index root when it was indexed")
+		e.Reasons = append(e.Reasons, "there was no git repository at or above the index root when it was indexed")
 		return e
 	case StatusNoCommits:
 		e.Reasons = append(e.Reasons, "the repository had no commits when it was indexed")

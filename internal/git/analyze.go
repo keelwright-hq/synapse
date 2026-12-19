@@ -34,10 +34,66 @@ var errStopWalk = errors.New("git: stop")
 // (empty or unborn HEAD), so callers can warn instead of silently skipping.
 var ErrNoCommits = errors.New("git: repository has no commits")
 
-// openRepo opens repoRoot, resolving linked worktrees (whose refs live in the
-// main repository's common .git directory).
-func openRepo(repoRoot string) (*git.Repository, error) {
-	return git.PlainOpenWithOptions(repoRoot, &git.PlainOpenOptions{EnableDotGitCommonDir: true})
+// outsideScanFactor bounds how many commits that do not touch the index root
+// a walk may skip, as a multiple of the scan budget, so a subdirectory index
+// in a large monorepo stays bounded.
+const outsideScanFactor = 10
+
+// scope is the git repository that holds an index root, and where the index
+// root sits inside its worktree.
+type scope struct {
+	repo    *git.Repository
+	gitRoot string // worktree root (absolute, symlinks resolved)
+	prefix  string // index root relative to gitRoot, slash form; "" when they are the same
+}
+
+// errOutsideWorktree means the index root is not inside the worktree that git
+// detection found (for example a symlink that leaves it).
+var errOutsideWorktree = errors.New("git: index root is outside the repository worktree")
+
+// openScope opens the git repository at indexRoot or the nearest parent that
+// has one, resolving linked worktrees (whose refs live in the main
+// repository's common .git directory). Bare repositories have no worktree and
+// are reported as errors.
+func openScope(indexRoot string) (scope, error) {
+	// Resolve symlinks first: go-git walks up the path as written, so a
+	// symlink to a subdirectory would otherwise never reach its .git.
+	idx, err := realPath(indexRoot)
+	if err != nil {
+		return scope{}, err
+	}
+	r, err := git.PlainOpenWithOptions(idx, &git.PlainOpenOptions{DetectDotGit: true, EnableDotGitCommonDir: true})
+	if err != nil {
+		return scope{}, err
+	}
+	wt, err := r.Worktree()
+	if err != nil {
+		return scope{}, err
+	}
+	gitRoot, err := realPath(wt.Filesystem.Root())
+	if err != nil {
+		return scope{}, err
+	}
+	rel, err := filepath.Rel(gitRoot, idx)
+	if err != nil {
+		return scope{}, err
+	}
+	rel = filepath.ToSlash(rel)
+	if rel == ".." || strings.HasPrefix(rel, "../") {
+		return scope{}, errOutsideWorktree
+	}
+	if rel == "." {
+		rel = ""
+	}
+	return scope{repo: r, gitRoot: gitRoot, prefix: rel}, nil
+}
+
+func realPath(p string) (string, error) {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(abs)
 }
 
 // Options configure history walking and co-change aggregation.
@@ -69,16 +125,24 @@ type Pair struct {
 	LastHash string
 }
 
-// Walk returns commit file sets via go-git (no git CLI).
+// Walk returns commit file sets via go-git (no git CLI). When repoRoot is a
+// subdirectory of a git worktree, only commits touching it are returned, with
+// paths relative to repoRoot.
 func Walk(repoRoot string, opts Options) ([]CommitFiles, error) {
-	out, _, err := walk(repoRoot, opts)
+	sc, err := openScope(repoRoot)
+	if err != nil {
+		return nil, fmt.Errorf("git walk: %w", err)
+	}
+	out, _, err := walk(sc, opts)
 	return out, err
 }
 
 // walk is Walk plus the counts that explain what was skipped and why. In a
 // shallow clone it stops at the shallow boundary instead of failing on the
 // missing parent objects, so co-change uses the history that is present.
-func walk(repoRoot string, opts Options) ([]CommitFiles, WalkStats, error) {
+// With a non-empty sc.prefix, commits that do not touch the prefix subtree are
+// skipped (counted in Outside) and do not use the scan budget.
+func walk(sc scope, opts Options) ([]CommitFiles, WalkStats, error) {
 	st := WalkStats{PerFile: map[string]*FileStats{}}
 	if opts.MaxCommits <= 0 {
 		opts.MaxCommits = 500
@@ -94,10 +158,7 @@ func walk(repoRoot string, opts Options) ([]CommitFiles, WalkStats, error) {
 	if maxFiles <= 0 {
 		maxFiles = DefaultMaxFilesPerCommit
 	}
-	r, err := openRepo(repoRoot)
-	if err != nil {
-		return nil, st, fmt.Errorf("git walk: %w", err)
-	}
+	r := sc.repo
 	head, err := r.Head()
 	if err != nil {
 		if errors.Is(err, plumbing.ErrReferenceNotFound) {
@@ -131,29 +192,37 @@ func walk(repoRoot string, opts Options) ([]CommitFiles, WalkStats, error) {
 			st.Truncated = true
 			return errStopWalk
 		}
-		if st.Scanned >= maxScan {
+		if st.Scanned >= maxScan || st.Outside >= maxScan*outsideScanFactor {
 			st.Truncated = true
 			return errStopWalk
 		}
-		st.Scanned++
 		// Merge commits replay changes already counted on the merged branch's
 		// own commits; counting them too would double co-change support.
 		if c.NumParents() > 1 {
+			st.Scanned++
 			st.Merges++
 			return nil
 		}
 		// A shallow boundary commit has no parent to diff against; diffing it
 		// against the empty tree would make one bogus all-files commit.
 		if boundary[c.Hash] && c.NumParents() > 0 {
+			st.Scanned++
 			st.Boundary++
 			return nil
 		}
-		names, err := changedPaths(c)
+		names, total, err := changedPaths(c, sc.prefix)
 		if err != nil {
 			// Empty trees / unreadable diffs — counted, otherwise skipped.
+			st.Scanned++
 			st.Unreadable++
 			return nil
 		}
+		if len(names) == 0 && sc.prefix != "" {
+			// Touches only files outside the index root.
+			st.Outside++
+			return nil
+		}
+		st.Scanned++
 		paths := make([]string, 0, len(names))
 		seen := map[string]struct{}{}
 		for _, name := range names {
@@ -175,7 +244,9 @@ func walk(repoRoot string, opts Options) ([]CommitFiles, WalkStats, error) {
 		case len(paths) == 1:
 			kind = commitSolo
 			st.Solo++
-		case len(paths) > maxFiles:
+		case len(paths) > maxFiles || total > maxFiles:
+			// A repo-wide change (formatting, renames) stays bulk even when
+			// only a few of its files are under the index root.
 			kind = commitBulk
 			st.Bulk++
 		default:
@@ -330,7 +401,7 @@ func AnalyzeReport(store graph.Store, repoRoot string, opts Options) Report {
 		opts.MaxFilesPerCommit = DefaultMaxFilesPerCommit
 	}
 	rep := Report{Status: StatusOK, MinSupport: opts.MinSupport, MaxFiles: opts.MaxFilesPerCommit}
-	r, err := openRepo(repoRoot)
+	sc, err := openScope(repoRoot)
 	if err != nil {
 		rep.Status = StatusNotGit
 		rep.Err = writeFileStats(store, rep, WalkStats{}, nil, nil)
@@ -339,21 +410,22 @@ func AnalyzeReport(store graph.Store, repoRoot string, opts Options) Report {
 		}
 		return rep
 	}
-	if _, err := r.Head(); errors.Is(err, plumbing.ErrReferenceNotFound) {
+	rep.GitRoot, rep.Subdir = sc.gitRoot, sc.prefix
+	if _, err := sc.repo.Head(); errors.Is(err, plumbing.ErrReferenceNotFound) {
 		rep.Status = StatusNoCommits
 		if err := writeFileStats(store, rep, WalkStats{}, nil, nil); err != nil {
 			rep.Status, rep.Err = StatusError, err
 		}
 		return rep
 	}
-	commits, ws, err := walk(repoRoot, opts)
+	commits, ws, err := walk(sc, opts)
 	if err != nil {
 		rep.Status, rep.Err = StatusError, err
 		return rep
 	}
 	rep.Scanned, rep.MultiFile, rep.Solo, rep.Bulk = ws.Scanned, ws.MultiFile, ws.Solo, ws.Bulk
 	rep.Merges, rep.Boundary, rep.Truncated = ws.Merges, ws.Boundary, ws.Truncated
-	rep.Unreadable = ws.Unreadable
+	rep.Unreadable, rep.Outside = ws.Unreadable, ws.Outside
 	if ws.Shallow {
 		rep.Status = StatusShallow
 	}
@@ -459,22 +531,69 @@ func TopCoChanges(store graph.Store, pathOrID string, limit int) ([]graph.Edge, 
 // parent's (or the empty tree for a root commit). It compares tree entries only;
 // unlike Commit.Stats it never computes line-level patches, which made commits
 // touching thousands of files cost seconds each before the size cap applied.
-func changedPaths(c *object.Commit) ([]string, error) {
+//
+// With a non-empty prefix it diffs only that subtree and returns paths relative
+// to it; total is then the number of files the whole commit touched (computed
+// only when the subtree changed). With an empty prefix total == len(paths).
+func changedPaths(c *object.Commit, prefix string) (paths []string, total int, err error) {
 	tree, err := c.Tree()
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	var parentTree *object.Tree
 	if c.NumParents() > 0 {
 		parent, err := c.Parent(0)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		if parentTree, err = parent.Tree(); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 	}
-	changes, err := object.DiffTree(parentTree, tree)
+	if prefix == "" {
+		names, err := diffNames(parentTree, tree)
+		return names, len(names), err
+	}
+	sub, err := subtree(tree, prefix)
+	if err != nil {
+		return nil, 0, err
+	}
+	parentSub, err := subtree(parentTree, prefix)
+	if err != nil {
+		return nil, 0, err
+	}
+	if sub == nil && parentSub == nil {
+		return nil, 0, nil
+	}
+	if sub != nil && parentSub != nil && sub.Hash == parentSub.Hash {
+		return nil, 0, nil
+	}
+	paths, err = diffNames(parentSub, sub)
+	if err != nil || len(paths) == 0 {
+		return nil, 0, err
+	}
+	all, err := diffNames(parentTree, tree)
+	if err != nil {
+		return nil, 0, err
+	}
+	return paths, len(all), nil
+}
+
+// subtree returns the tree at dir inside t, or nil when t is nil or has no
+// such directory (the index root did not exist yet at that commit).
+func subtree(t *object.Tree, dir string) (*object.Tree, error) {
+	if t == nil {
+		return nil, nil
+	}
+	st, err := t.Tree(dir)
+	if errors.Is(err, object.ErrDirectoryNotFound) || errors.Is(err, object.ErrEntryNotFound) {
+		return nil, nil
+	}
+	return st, err
+}
+
+func diffNames(from, to *object.Tree) ([]string, error) {
+	changes, err := object.DiffTree(from, to)
 	if err != nil {
 		return nil, err
 	}
