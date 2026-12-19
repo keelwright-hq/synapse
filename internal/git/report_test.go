@@ -200,3 +200,25 @@ func TestAnalyzeReportRecordsBulkThresholdAndSkipsUnchangedWrites(t *testing.T) 
 		t.Fatalf("unchanged re-run wrote %d file nodes, want 0", s.puts)
 	}
 }
+
+func TestAnalyzeReportRecordsCoChangeWindow(t *testing.T) {
+	root, _ := cliRepo(t)
+	s := storeWithFiles(t, "a.py", "b.py", "c.py")
+	rep := synapsegit.AnalyzeReport(s, root, synapsegit.Options{MaxCommits: 2})
+	if !rep.Truncated || rep.MaxCommits != 2 || rep.MultiFile != 2 {
+		t.Fatalf("report = %+v", rep)
+	}
+	b := synapsegit.Explain(fileNode(t, s, "b.py"), 0)
+	if b.Window != "truncated" || b.MaxCommits != 2 {
+		t.Fatalf("b.py explain = %+v", b)
+	}
+	if joined := strings.Join(b.Reasons, "\n"); !strings.Contains(joined, "the window is the newest 2 multi-file commits") ||
+		!strings.Contains(joined, "--cochange-commits") {
+		t.Fatalf("b.py reasons do not name the window:\n%s", joined)
+	}
+
+	full := storeWithFiles(t, "a.py", "b.py", "c.py")
+	if rep := synapsegit.AnalyzeReport(full, root, synapsegit.Options{}); rep.MaxCommits != synapsegit.DefaultMaxCommits || rep.Truncated {
+		t.Fatalf("default report = %+v", rep)
+	}
+}
