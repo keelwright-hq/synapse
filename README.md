@@ -192,7 +192,7 @@ Beyond static AST edges (`calls`, `imports`, `implements`, `contains`), Synapse 
 | Signal family | How it is populated | CLI command | MCP tool |
 |---|---|---|---|
 | **Git co-change** (`co_committed`) | Automatically computed from git history during `synapse index` | `synapse query co-changes <path> --json` | `co_changes` |
-| **Documentation** (`props.doc` + `documents`) | Extracted inline doc comments (Go, TS/JS, Python, Swift, Java, Kotlin, Ruby, PHP, C/C++, C#) + Markdown/ADR links during `synapse index` | `synapse query docs <symbol> --json` | `docs_for_symbol` |
+| **Documentation** (`props.doc` + `documents`) | Extracted inline doc comments (Go, TS/JS, Python, Swift, Java, Kotlin, Ruby, PHP, C/C++, C#) + Markdown/ADR links during `synapse index`, including Markdown that quotes a string constant's value or a route path (value 5+ characters, no spaces, with one of `/ . : @ -`; whole-token match) | `synapse query docs <symbol\|path\|value> --json` | `docs_for_symbol` |
 | **Runtime traces** (`observed_calls`) | Ingested from OTLP/JSON traces via `synapse otel ingest <traces.json>` | `synapse query hot-paths <symbol> --json` | `hot_paths` |
 
 Inspect per-family score contributions on any neighborhood query with `--explain`:
