@@ -17,8 +17,7 @@
 
 ### Added
 
-- **Files that call a service through a generated client link to it** (C#;
-  `http.clients` works for any language with type references). A service
+- **Files that call a service through a generated client link to it** (C#). A service
   reached only through a client package (`edge` injects `IPeopleClient` and
   calls `services.AddPeopleClient()`, both from NuGet) had no link, so
   `query services --calls-from edge` did not list `people`. Now a member can
@@ -44,7 +43,8 @@
   `affected` from a handler do not reach these files; names are bare and
   written by hand; a different type with the same simple name links too
   unless the file's own member declares it; the no-config rule is C# only and
-  skips members with no routes. Generated clients are not parsed and no
+  skips members with no routes; `http.clients` reads the type and call names
+  every extractor records, but only C# is tested. Generated clients are not parsed and no
   OpenAPI spec is read for them.
 
 - **C# types from another workspace member or a package have users** (C#).
