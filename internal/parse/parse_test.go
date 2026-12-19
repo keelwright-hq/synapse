@@ -48,6 +48,10 @@ func TestRegistryRouting(t *testing.T) {
 		"r4.hh":   "cpp",
 		"r5.hxx":  "cpp",
 		"s.cs":    "csharp",
+		"u.clj":   "clojure",
+		"v.cljc":  "clojure",
+		"w.cljs":  "clojure",
+		"x.edn":   "",
 		"t.txt":   "",
 		"noext":   "",
 	}
@@ -277,6 +281,7 @@ func TestGoldenFixtures(t *testing.T) {
 		{filepath.Join(root, "c", "sample", "greet.c"), filepath.Join(root, "c", "sample", "greet.golden.json")},
 		{filepath.Join(root, "cpp", "sample", "greet.cpp"), filepath.Join(root, "cpp", "sample", "greet.golden.json")},
 		{filepath.Join(root, "csharp", "sample", "Greeter.cs"), filepath.Join(root, "csharp", "sample", "Greeter.golden.json")},
+		{filepath.Join(root, "clojure", "sample", "session.clj"), filepath.Join(root, "clojure", "sample", "session.golden.json")},
 	}
 
 	for _, tc := range cases {

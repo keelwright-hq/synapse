@@ -224,7 +224,16 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 					}
 				}
 			}
-			targetID, prov, ok := pickCalleeTarget(caller, calleeName, nameDefs, fileImports, goPkgs)
+			var (
+				targetID graph.NodeID
+				prov     string
+				ok       bool
+			)
+			if languageFamily(caller.Path) == "clj" {
+				targetID, prov, ok = pickClojureTarget(caller, calleeName, typedDefs, fileImports)
+			} else {
+				targetID, prov, ok = pickCalleeTarget(caller, calleeName, nameDefs, fileImports, goPkgs)
+			}
 			if !ok && isSwiftPath(caller.Path) {
 				targetID, prov, ok = pickSwiftModuleTarget(caller, calleeName, nameDefs, swiftTypesByName)
 			}
@@ -977,6 +986,8 @@ func languageFamily(p string) string {
 		// Java and Kotlin share one family: Kotlin code reads Java constants
 		// and the other way round.
 		return "jvm"
+	case ".clj", ".cljc", ".cljs":
+		return "clj"
 	}
 	return ""
 }

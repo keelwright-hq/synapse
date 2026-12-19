@@ -26,6 +26,14 @@ func ParseSource(reg *Registry, path string, src []byte) (Result, error) {
 	if lang == nil {
 		return Result{Path: path, Skipped: true}, nil
 	}
+	if lang.ExtractSource != nil {
+		rel := filepath.ToSlash(path)
+		res := lang.ExtractSource(rel, src)
+		res.Path = rel
+		res.Lang = lang.Name
+		res.Normalize()
+		return res, nil
+	}
 	parser, err := newParserFor(lang)
 	if err != nil {
 		return Result{}, err

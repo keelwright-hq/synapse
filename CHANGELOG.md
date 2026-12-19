@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+### Added
+
+- **Clojure is indexed** (Clojure). `.clj`, `.cljc` and `.cljs` files used to
+  be skipped without a message, so `query neighborhood post-feature` in a
+  Clojure service answered `graph: not found`. Now each `ns` is a module,
+  `defn`, `defn-`, `defmacro`, `defmulti`, `def` and other `def*` forms are
+  function nodes under their own names (hyphens, `?` and `!` included), and
+  `defprotocol`, `defrecord` and `deftype` are types. Calls through an alias
+  (`users/find-user`), a `:refer` list or `:refer :all` resolve to the var in
+  that namespace, and requires link module to module. Example:
+  `synapse query affected find-user` lists the handlers and tests that call it
+  from other namespaces. Limits: the files are read by a built-in reader, not
+  a tree-sitter grammar; macros other than the `def` forms are not expanded,
+  so names bound inside a custom macro may show up as calls; calls into
+  libraries stay unresolved; Java interop is not linked; Clojure has no HTTP
+  route linking; not benchmarked.
+
+- **Index runs name the languages they skip** (all languages). Source files
+  with no parser (Rust, Scala, Elixir, Vue and others) used to be left out
+  with no message. `synapse index` now logs a warning per language and prints
+  a summary line, e.g. `not indexed (no parser): rust (812 .rs files)`. The
+  counts are also in the index stats (`unsupported`). Files that are not
+  source code (`.txt`, `.edn`, `.sql`) are not counted.
+
 ## v0.6.0
 
 ### Added
