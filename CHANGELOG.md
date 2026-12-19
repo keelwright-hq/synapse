@@ -122,8 +122,8 @@
   ```
 
   Before, the same query matched only the file and returned `files=0`. No
-  other Kotlin output changes on that repo. Re-index Kotlin repos to pick it
-  up. The grammar is otherwise still v0.3.2: syntax upstream added later,
+  other Kotlin output changes on that repo. The first `index` after upgrading
+  re-parses every file, so an existing index picks this up. The grammar is otherwise still v0.3.2: syntax upstream added later,
   such as context parameters, is not in it, and files that use it rely on
   tree-sitter's error recovery.
 
