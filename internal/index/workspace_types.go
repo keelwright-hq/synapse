@@ -27,6 +27,10 @@ type WorkspaceTypeStats struct {
 	// SharedExternal counts external types used by more than one member,
 	// kept as one node in the first member that uses them.
 	SharedExternal int
+	// ClientEdges link a file to a member's service node because the file
+	// uses a *Client type that member declares and the member serves HTTP
+	// routes.
+	ClientEdges int
 }
 
 // csWorkspaceMember holds what the workspace pass reads from one member.
@@ -42,6 +46,8 @@ type csWorkspaceMember struct {
 	methods      map[string][]graph.Node // receiver type name -> methods
 	propTypes    map[string]map[string][]string
 	hier         *typeHierarchy
+	// routes counts the member's own HTTP routes (not test or mock ones).
+	routes int
 }
 
 func loadCSWorkspaceMember(m WorkspaceMember) (*csWorkspaceMember, error) {
@@ -59,6 +65,9 @@ func loadCSWorkspaceMember(m WorkspaceMember) (*csWorkspaceMember, error) {
 		if IsExternalType(n) {
 			cm.externals[n.Name] = true
 			return true
+		}
+		if n.Kind == parse.KindOperation && n.Props["source"] == "code" && n.Props["test"] != "1" {
+			cm.routes++
 		}
 		if languageFamily(n.Path) != "cs" {
 			return true
@@ -214,6 +223,7 @@ func LinkWorkspaceTypes(members []WorkspaceMember, overlay graph.Store) (Workspa
 		stale[cm][name] = true
 	}
 	shared := map[string]bool{}
+	clients := clientUses{}
 
 	for _, cm := range cms {
 		for _, user := range cm.users {
@@ -241,6 +251,9 @@ func LinkWorkspaceTypes(members []WorkspaceMember, overlay graph.Store) (Workspa
 							stats.TypeEdges++
 						}
 						markStale(cm, name)
+						if isClientTypeName(name) && rt.member.routes > 0 {
+							clients.add(cm, user, rt.member, name)
+						}
 						continue
 					}
 					if !externalTypeCandidate(name) {
@@ -286,6 +299,12 @@ func LinkWorkspaceTypes(members []WorkspaceMember, overlay graph.Store) (Workspa
 		}
 		stats.CallEdges += n
 	}
+
+	n, err := clients.link(overlay, &w)
+	if err != nil {
+		return stats, err
+	}
+	stats.ClientEdges = n
 
 	for cm, names := range stale {
 		for name := range names {

@@ -16,9 +16,9 @@ your own repos, or on the small synthetic fixture here.
 | `make_mesh_fixture.sh` | Copies `fixture-mesh/` to a new folder and commits it once |
 | `tasks.mesh.json` | 11 tasks against the mesh: C# type and interface questions, and which code serves or calls an HTTP route |
 | `tasks.mesh-endpoint.json` | 3 more mesh tasks that ask HTTP questions with `query services --endpoint`: two repeat `http-route-by-path` and `http-consumers`, and one asks for both the handler and the client of `GET /api/orders/{id}` (added after `tasks.mesh.json`, kept separate so its totals stay comparable across runs) |
-| `fixture-mesh-retest/` | A second mesh from the v0.6.0 retest: a Padrino-style Ruby `suggest-svc`, a Python `service-b` with f-string clients, a generic helper and `mock_server.py`, and C# `identity` and `edge` members (an interface shared across members, and one from a NuGet package) |
+| `fixture-mesh-retest/` | A second mesh from the v0.6.0 retest: a Padrino-style Ruby `suggest-svc`, a Python `service-b` with f-string clients, a generic helper and `mock_server.py`, C# `identity` and `edge` members (an interface shared across members, and one from a NuGet package), and a C# `people` service that `edge` reaches only through that package's client |
 | `make_mesh_retest_fixture.sh` | Copies `fixture-mesh-retest/` to a new folder and commits it once |
-| `tasks.mesh-retest.json` | 7 tasks against the retest mesh: which code serves or calls a Ruby route, which members and functions call it, and C# types used across members or from a package. Two tasks list wrong callers as `unexpected` |
+| `tasks.mesh-retest.json` | 8 tasks against the retest mesh: which code serves or calls a Ruby route, which members and functions call it, C# types used across members or from a package, and which files call a service through a generated client. Two tasks list wrong callers as `unexpected` |
 | `results/` | Recorded runs, named by fixture and Synapse commit |
 
 ## Run it on the fixture
@@ -120,7 +120,7 @@ serves or calls a route when client repos also hold mock servers.
 
 ```bash
 cd bench/harness
-./make_mesh_retest_fixture.sh /tmp/bench/retest    # HEAD is f687e5a on every machine
+./make_mesh_retest_fixture.sh /tmp/bench/retest    # HEAD is 2aac307 on every machine
 (cd /tmp/bench/retest && synapse index --workspace synapse.yaml --data-dir /tmp/bench/rws)
 
 python3 run.py --repo /tmp/bench/retest --workspace /tmp/bench/retest/synapse.yaml \
@@ -141,6 +141,10 @@ scratch: no code comes from their repos.
   (`/api/v1/widgets/{widget_id}`) do not call the suggest route. They are
   listed as `unexpected` in the two caller tasks.
 - `IPeopleClient` is declared in no member: it stands for a NuGet package type.
+- `people` serves the routes that `IPeopleClient` calls. Its `http.clients` in
+  `synapse.yaml` names the client, since no URL is in `edge`'s code. Before
+  `2aac307` the fixture had no `people` member (HEAD `f687e5a`); results
+  recorded at `f687e5a` have 7 tasks.
 
 ## Protocol
 

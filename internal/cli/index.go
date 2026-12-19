@@ -343,7 +343,7 @@ func runWorkspaceIndex(cmd *cobra.Command) error {
 			Store: store,
 		}
 		if member.HTTP != nil {
-			bm.HTTP = &bind.HTTPConfig{BaseEnv: member.HTTP.BaseEnv, GatewayPrefix: member.HTTP.GatewayPrefix}
+			bm.HTTP = &bind.HTTPConfig{BaseEnv: member.HTTP.BaseEnv, GatewayPrefix: member.HTTP.GatewayPrefix, Clients: member.HTTP.Clients}
 		}
 		members = append(members, bm)
 	}
@@ -368,7 +368,7 @@ func runWorkspaceIndex(cmd *cobra.Command) error {
 	if err != nil {
 		return fmt.Errorf("index workspace types: %w", err)
 	}
-	logger.Info("workspace types linked", "type_edges", typeStats.TypeEdges, "call_edges", typeStats.CallEdges, "shared_external", typeStats.SharedExternal)
+	logger.Info("workspace types linked", "type_edges", typeStats.TypeEdges, "call_edges", typeStats.CallEdges, "shared_external", typeStats.SharedExternal, "client_edges", typeStats.ClientEdges)
 
 	var degraded []string
 	for _, m := range members {
@@ -410,14 +410,14 @@ func printFileErrors(w io.Writer, errs []index.FileError) {
 }
 
 func logHTTPStats(logger *slog.Logger, st bind.HTTPStats) {
-	if st.Routes == 0 && st.Clients == 0 {
+	if st.Routes == 0 && st.Clients == 0 && st.ClientEdges == 0 {
 		return
 	}
 	logger.Info("http bind",
 		"routes", st.Routes, "client_calls", st.Clients,
 		"declared", st.Declared, "inferred", st.Inferred, "same_origin", st.SameOrigin,
 		"ambiguous", st.Ambiguous, "unmatched", st.Unmatched,
-		"service_edges", st.ServiceEdges, "test_routes_skipped", st.TestRoutes)
+		"service_edges", st.ServiceEdges, "client_edges", st.ClientEdges, "test_routes_skipped", st.TestRoutes)
 	if len(st.EnvClashes) > 0 {
 		logger.Warn("http bind: base_env declared by more than one member; calls reading it are matched by path only",
 			"count", len(st.EnvClashes), "names", strings.Join(st.EnvClashes, ","))

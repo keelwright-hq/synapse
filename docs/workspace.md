@@ -27,7 +27,12 @@ calls link to its routes without a spec file (see
     http:
       base_env: [API_URL]       # env vars other members read to reach api
       gateway_prefix: /api-svc  # optional: stripped from client paths
+      clients: [IApiClient, AddApiClient]  # optional: generated client names other members use
 ```
+
+`clients` is for a service other members reach through a generated client
+package, with no URL in their code: files that use one of the names link to
+this member in `query services`.
 
 Git co-change aggregates the newest 500 multi-file commits of each member by
 default. Set a different window for every member, or for one member:

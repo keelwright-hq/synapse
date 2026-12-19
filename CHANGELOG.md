@@ -17,6 +17,36 @@
 
 ### Added
 
+- **Files that call a service through a generated client link to it** (C#). A service
+  reached only through a client package (`edge` injects `IPeopleClient` and
+  calls `services.AddPeopleClient()`, both from NuGet) had no link, so
+  `query services --calls-from edge` did not list `people`. Now a member can
+  list the names other members use to reach it, and every file that uses one
+  links to it:
+
+  ```yaml
+  - name: people
+    path: ./people
+    http:
+      clients: [IPeopleClient, AddPeopleClient]
+  ```
+
+  `synapse query services --calls-from edge --sites 10` lists
+  `people clients=AddPeopleClient,IPeopleClient` with each file
+  (`match=client_type`). With no config, a C# `*Client` type declared in a
+  member that serves HTTP routes (a client built from the service's own repo)
+  links the same way. C# calls in top-level statements (`Program.cs` with
+  minimal hosting) are now recorded as calls from the file, so
+  `builder.Services.AddPeopleClient()` counts. On the v0.6.0 retest mesh, with
+  a new task for this question, Synapse answers 8 of 8 tasks (was 7 of 8).
+  Limits: the link is to the service, not to a route, so `--endpoint` and
+  `affected` from a handler do not reach these files; names are bare and
+  written by hand; a different type with the same simple name links too
+  unless the file's own member declares it; the no-config rule is C# only and
+  skips members with no routes; `http.clients` reads the type and call names
+  every extractor records, but only C# is tested. Generated clients are not parsed and no
+  OpenAPI spec is read for them.
+
 - **Rails `routes.rb` routes link to their callers and controllers** (Ruby).
   Only `mount` was read in a Rails routes file, so a call to a Rails service
   had no provider. Now `Rails.application.routes.draw`, an engine's

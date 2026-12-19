@@ -138,6 +138,39 @@ Members that read another member's declared variable also get an
 `env_read` edge from the reading file to that member's service node. That way
 `query services` lists the dependency even where no call site matched a route.
 
+## Generated clients
+
+A service that other services call through a generated client package
+(NSwag, Kiota, Refit, AutoRest or hand-written) leaves no URL in the calling
+code: `edge` injects `IPeopleClient` and calls `services.AddPeopleClient()`,
+both from a NuGet package. Two rules link such a file to the service, as a
+member-level dependency:
+
+1. **Listed:** a member lists the names other members use to reach it under
+   `http.clients` (see Configuration). A file in another member that uses one
+   of them as a type (parameter, field, base type, generic argument) or calls a
+   method of that name gets an edge to that member's service node,
+   `provenance=EXTRACTED`, `match=client_type`, with the names in `client`.
+   A name the file's own member declares as a type is its own, not the
+   client: `billing`'s own `IPeopleClient` does not link to `people`.
+2. **Declared in the service (C# only, no config):** a C# type named
+   `*Client` (`IOrdersClient`, not `Client` or `IClient`) that one member
+   declares and that member serves HTTP routes, used from another member that
+   imports its namespace, links the same way with `provenance=INFERRED`. This
+   covers a client package built from the service's own repo. A member that
+   serves no routes (a shared contracts library) is not a service and gets no
+   link.
+
+`query services --calls-from edge` then lists `people` with
+`clients=AddPeopleClient,IPeopleClient` and one site per file:
+
+```
+edge calls 1 member(s)
+  people calls=0 clients=AddPeopleClient,IPeopleClient
+    src/PeopleRepository.cs:6 PeopleRepository -> via IPeopleClient [client_type]
+    src/Program.cs Program -> via AddPeopleClient [client_type]
+```
+
 ## Configuration
 
 ```yaml
@@ -148,6 +181,7 @@ repos:
     http:
       base_env: [API_URL, API_BASE_URL]  # env vars other members read to reach api
       gateway_prefix: /api-svc           # stripped from client paths (a gateway in front of api)
+      clients: [IApiClient, AddApiClient] # client types or methods other members use to reach api
   - name: web
     path: ./web
 ```
@@ -198,7 +232,8 @@ ASP.NET Core routes have their own limits:
 - Conventional routes (`MapControllerRoute("{controller}/{action}")`) are not
   read, nor templates built from constants or interpolated strings.
 - C# client calls (`HttpClient.GetAsync`, Refit) are not recorded, so a C#
-  service is linked as a provider only.
+  service is linked as a provider only. A generated client links only at
+  member and file level (see Generated clients).
 - Route matching is case-sensitive, while ASP.NET is not. `[controller]`,
   `[action]` and `[area]` values are lower-cased (`OrdersController` gives
   `orders`); other route text keeps its case.
@@ -214,6 +249,23 @@ Ruby routes have their own limits:
 - App classes are matched by constant name across the repo. A short name
   (`App`) that fits two classes (`Api::App`, `Admin::App`) is not resolved;
   write the full name in the mount.
+
+Generated clients have their own limits:
+
+- The link is to the service, not to a route: `query services --endpoint`
+  does not list these files, and `affected` from a route handler does not
+  reach them.
+- `http.clients` names are written by hand, so a renamed client needs the
+  list updated. A name listed by two members is a config error.
+- Names are matched as bare names (`Acme.People.IPeopleClient` and
+  `IPeopleClient` are the same), so a different type with the same simple
+  name in another package links too, unless the file's own member declares
+  it.
+- A method name such as `AddPeopleClient` matches any call of that name.
+- Top-level C# statements (`Program.cs` with minimal hosting) have no line
+  number on the site.
+- The no-config rule is C# only and needs the type to be declared in an
+  indexed member.
 
 Two other limits apply:
 

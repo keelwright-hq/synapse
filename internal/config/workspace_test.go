@@ -279,3 +279,62 @@ repos:
 		t.Fatalf("negative max_commits: err = %v", err)
 	}
 }
+
+func TestLoadHTTPClients(t *testing.T) {
+	root := t.TempDir()
+	for _, d := range []string{"people", "edge"} {
+		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeWorkspace(t, root, `
+version: 1
+repos:
+  - name: people
+    path: people
+    http:
+      clients: [" IPeopleClient ", AddPeopleClient]
+  - name: edge
+    path: edge
+`)
+	ws, err := config.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := ws.Repos[0].HTTP.Clients
+	if len(got) != 2 || got[0] != "IPeopleClient" || got[1] != "AddPeopleClient" {
+		t.Fatalf("clients = %q", got)
+	}
+
+	for name, body := range map[string]string{
+		"two owners": `
+version: 1
+repos:
+  - name: people
+    path: people
+    http: {clients: [IPeopleClient]}
+  - name: edge
+    path: edge
+    http: {clients: [IPeopleClient]}
+`,
+		"qualified": `
+version: 1
+repos:
+  - name: people
+    path: people
+    http: {clients: [Acme.People.IPeopleClient]}
+`,
+		"empty": `
+version: 1
+repos:
+  - name: people
+    path: people
+    http: {clients: [""]}
+`,
+	} {
+		writeWorkspace(t, root, body)
+		if _, err := config.Load(root); err == nil || !strings.Contains(err.Error(), "clients") {
+			t.Errorf("%s: err = %v, want a clients error", name, err)
+		}
+	}
+}

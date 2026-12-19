@@ -65,9 +65,16 @@ func (ws *Workspace) CoChangeMaxCommits(member string) int {
 // URL reads one of BaseEnv belongs to this member, and its path is matched
 // against this member's routes after GatewayPrefix (a path prefix a gateway
 // strips before the request reaches the service) is removed.
+//
+// Clients are names that code in other members uses to reach this one when
+// no URL is in that code: a generated client's type (IPeopleClient,
+// PeopleClient) or its registration method (AddPeopleClient), typically from
+// a package. A file in another member that uses one of them depends on this
+// member.
 type HTTP struct {
 	BaseEnv       []string `yaml:"base_env"`
 	GatewayPrefix string   `yaml:"gateway_prefix,omitempty"`
+	Clients       []string `yaml:"clients,omitempty"`
 }
 
 // Load reads a synapse.yaml file or a directory containing one.
@@ -112,6 +119,7 @@ func (ws *Workspace) validate() error {
 		return fmt.Errorf("config: cochange.max_commits must be 0 or more in %s", ws.ConfigPath)
 	}
 	seen := make(map[string]int, len(ws.Repos))
+	clientOwner := map[string]string{}
 	for i := range ws.Repos {
 		r := &ws.Repos[i]
 		if r.Name == "" {
@@ -161,6 +169,20 @@ func (ws *Workspace) validate() error {
 					return fmt.Errorf("config: repos[%d] (%s) http.gateway_prefix %q must start with /", i, name, p)
 				}
 				r.HTTP.GatewayPrefix = strings.TrimRight(p, "/")
+			}
+			for j, c := range r.HTTP.Clients {
+				c = strings.TrimSpace(c)
+				if c == "" {
+					return fmt.Errorf("config: repos[%d] (%s) http.clients[%d] is empty", i, name, j)
+				}
+				if strings.ContainsAny(c, " .<>,") {
+					return fmt.Errorf("config: repos[%d] (%s) http.clients[%d] %q must be a bare type or method name (IPeopleClient, AddPeopleClient)", i, name, j, c)
+				}
+				if prev, ok := clientOwner[c]; ok && prev != name {
+					return fmt.Errorf("config: http.clients name %q is listed by both %s and %s; a client name must belong to one member", c, prev, name)
+				}
+				clientOwner[c] = name
+				r.HTTP.Clients[j] = c
 			}
 		}
 	}

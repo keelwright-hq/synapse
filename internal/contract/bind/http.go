@@ -15,6 +15,9 @@ type HTTPConfig struct {
 	BaseEnv []string
 	// GatewayPrefix is stripped from client paths before route matching.
 	GatewayPrefix string
+	// Clients are type or method names other members use to reach this one
+	// (IPeopleClient, AddPeopleClient), e.g. from a generated client package.
+	Clients []string
 }
 
 // Match reasons for HTTP edges.
@@ -41,6 +44,9 @@ func ServiceNodeID(member string) graph.NodeID {
 // HTTPStats counts the HTTP binding outcome.
 type HTTPStats struct {
 	Routes, Clients, Declared, Inferred, SameOrigin, Ambiguous, Unmatched, ServiceEdges int
+	// ClientEdges link a file using a name in another member's
+	// http.clients to that member's service node.
+	ClientEdges int
 	// TestRoutes are routes in test or mock code left out as providers.
 	TestRoutes int
 	// EnvClashes are base_env names declared by more than one member; calls
@@ -241,6 +247,11 @@ func bindHTTP(opts Options, routes map[string][]graph.Node, write edgeWriter) (H
 			}
 		}
 	}
+	n, err := bindClients(members, byName, write)
+	if err != nil {
+		return st, err
+	}
+	st.ClientEdges = n
 	return st, nil
 }
 
@@ -512,6 +523,14 @@ func methodsAgree(a, b string) bool {
 }
 
 func putServiceNode(m Member) (graph.Node, error) {
+	return PutServiceNode(m.Name, m.Store)
+}
+
+// PutServiceNode writes the node standing for a whole member into its store.
+// Bind removes every service node at its start, so one written by a later
+// pass is rebuilt on each index.
+func PutServiceNode(member string, store graph.Store) (graph.Node, error) {
+	m := Member{Name: member, Store: store}
 	id := ServiceNodeID(m.Name)
 	n := graph.Node{
 		ID: id, Kind: parse.KindService, Name: m.Name, Path: servicePath,
