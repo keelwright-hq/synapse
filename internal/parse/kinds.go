@@ -97,6 +97,13 @@ const (
 	// PropVarCalls holds "x=Callee" ("x=await:Callee") for `var x = Callee(...)`.
 	PropCallArgs = "call_args"
 	PropVarCalls = "var_calls"
+	// PropExternal is "1" on a type node made for a C# type the code uses but
+	// no indexed file declares (an interface from a NuGet package), so
+	// `affected IPeopleClient` lists its users. It has no path.
+	PropExternal = "external"
+	// PropGlobal is "1" on a C# `global using` import: it applies to every
+	// file of the project.
+	PropGlobal = "global"
 
 	// DispatchImplementation: the target overrides or implements the method
 	// the call names on the receiver's declared type.

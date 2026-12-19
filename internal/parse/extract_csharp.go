@@ -354,6 +354,9 @@ func extractCSharpUsing(b *builder, n *tree_sitter.Node, parent graph.NodeID) {
 	}
 	iid := importID(b.path, spec)
 	b.put(graph.Node{ID: iid, Kind: KindImport, Name: spec, Path: b.path})
+	if strings.HasPrefix(strings.TrimSpace(b.text(n)), "global ") {
+		b.setProp(iid, PropGlobal, "1")
+	}
 	b.edge(parent, iid, EdgeImports)
 }
 
