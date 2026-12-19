@@ -22,6 +22,7 @@ type cljFile struct {
 	nsSet   map[string]bool   // namespaces the file requires
 	defs    map[string]bool   // vars defined at top level in this file
 	consts  map[string]bool   // top-level defs bound to a string literal
+	types   map[string]bool   // protocols, records and types defined here
 }
 
 // extractClojure reads .clj, .cljc and .cljs source into graph IR: the ns
@@ -41,6 +42,7 @@ func extractClojure(path string, src []byte) Result {
 		nsSet:   map[string]bool{},
 		defs:    map[string]bool{},
 		consts:  map[string]bool{},
+		types:   map[string]bool{},
 	}
 
 	fid := fileID(path)
@@ -67,8 +69,11 @@ func extractClojure(path string, src []byte) Result {
 		}
 		if name, kind := c.defName(f); name != "" {
 			c.defs[name] = true
-			if kind == cljDefConst {
+			switch kind {
+			case cljDefConst:
 				c.consts[name] = true
+			case cljDefType:
+				c.types[name] = true
 			}
 			if cljLocal(head) == "defrecord" {
 				c.defs["->"+name] = true
@@ -418,8 +423,11 @@ func (c *cljFile) implMethod(recv string, k *cljForm, outer map[string]bool) {
 	n := cljSpan(c.withNS(graph.Node{ID: id, Kind: KindMethod, Name: mname, Path: b.path}), k)
 	n.Props["receiver"] = recv
 	b.put(n)
-	b.edge(typeID(b.path, recv), id, EdgeContains)
-	if _, ok := b.nodes[typeID(b.path, recv)]; !ok {
+	// extend-type on a type declared elsewhere (or a Java class): the
+	// namespace holds the method.
+	if _, ok := b.nodes[typeID(b.path, recv)]; ok {
+		b.edge(typeID(b.path, recv), id, EdgeContains)
+	} else {
 		b.edge(c.mid, id, EdgeContains)
 	}
 	body := k.kids[1:]
@@ -656,7 +664,7 @@ func (c *cljFile) callRef(sym *cljForm, caller graph.NodeID, locals map[string]b
 		if ns == "" || member == "" {
 			return
 		}
-		if ns == "clojure.core" && !c.defs[member] {
+		if (ns == "clojure.core" && !c.defs[member]) || cljTestNS(ns) {
 			return
 		}
 		c.emitCall(caller, ns+"."+member)
@@ -674,7 +682,9 @@ func (c *cljFile) callRef(sym *cljForm, caller graph.NodeID, locals map[string]b
 		}
 	}
 	if ns, ok := c.refers[name]; ok {
-		c.emitCall(caller, ns+"."+name)
+		if !cljTestNS(ns) {
+			c.emitCall(caller, ns+"."+name)
+		}
 		return
 	}
 	if c.consts[name] {
@@ -700,7 +710,7 @@ func (c *cljFile) valueRef(sym *cljForm, caller graph.NodeID, locals map[string]
 			return // s/Str, schema types
 		}
 		ns := c.resolveQualifier(q)
-		if ns == "" || ns == "clojure.core" {
+		if ns == "" || ns == "clojure.core" || cljTestNS(ns) {
 			return
 		}
 		// Only namespaces this file requires (or its own): Math/PI is Java.
@@ -713,6 +723,8 @@ func (c *cljFile) valueRef(sym *cljForm, caller graph.NodeID, locals map[string]
 	switch {
 	case c.consts[name]:
 		c.b.addListProp(caller, PropConstRefs, name)
+	case c.types[name]: // (satisfies? Store x), (instance? Order o)
+		c.b.addListProp(caller, PropTypeRefs, name)
 	case c.defs[name]:
 		c.emitCall(caller, name)
 	case c.refers[name] != "":
@@ -749,6 +761,12 @@ func (c *cljFile) resolveQualifier(q string) string {
 		return "" // Math/abs, java.util.UUID/randomUUID
 	}
 	return q
+}
+
+// cljTestNS reports the test frameworks whose macros (is, testing, are)
+// fill test bodies; calls to them say nothing about the code under test.
+func cljTestNS(ns string) bool {
+	return ns == "clojure.test" || ns == "cljs.test"
 }
 
 // cljSplit splits ns/name. A lone "/" is division, not a qualified name.
@@ -862,6 +880,8 @@ find-ns create-ns resolve ns-resolve requiring-resolve the-ns ns-name
 satisfies? extends? reify proxy extend implements? defmethod defmulti
 max-key min-key not-empty char-escape-string keys vals mapcat pmap pcalls pvalues
 tree-seq file-seq xml-seq iteration halt-when cat reduced reduced? unreduced ensure-reduced
+with-out-str with-in-str record? exists? var? special-symbol? sorted? counted? reversible?
+is are testing thrown? thrown-with-msg? use-fixtures run-tests defproject
 `)
 	m := make(map[string]struct{}, len(names))
 	for _, n := range names {

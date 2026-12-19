@@ -120,6 +120,9 @@ func TestIndexerClojureCalls(t *testing.T) {
 	// A var named as a value inside a vector: the handler.
 	wantTargets(t, callTargets(t, store, graph.NodeID(fn(routes, "routes"))), fn(routes, "route"), fn(routes, "flags-handler"))
 
+	// extend-protocol on a Java class: the method is kept and its calls link.
+	wantTargets(t, callTargets(t, store, graph.NodeID("method:"+users+"#java.util.Map.key-of")), fn(users, "find-user"))
+
 	for _, from := range []string{fn(routes, "routes"), fn(features, "feature-flags")} {
 		for _, to := range callTargets(t, store, graph.NodeID(from)) {
 			if strings.HasSuffix(to, ".rb#route") {
