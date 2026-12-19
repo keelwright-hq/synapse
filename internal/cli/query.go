@@ -12,6 +12,7 @@ import (
 	"github.com/keelwright-hq/synapse/internal/graph"
 	"github.com/keelwright-hq/synapse/internal/rank"
 	"github.com/keelwright-hq/synapse/internal/store/badger"
+	"github.com/keelwright-hq/synapse/internal/uri"
 	"github.com/spf13/cobra"
 )
 
@@ -143,9 +144,16 @@ var queryHotPathsCmd = &cobra.Command{
 }
 
 var queryDocsCmd = &cobra.Command{
-	Use:   "docs <symbol>",
-	Short: "Documentation tied to a symbol",
-	Args:  cobra.ExactArgs(1),
+	Use:   "docs <symbol|path|value>",
+	Short: "Documentation tied to a symbol, a route path, or a constant's string value",
+	Long: `Documentation tied to a symbol, a route path, or a constant's string value.
+
+The argument may be a symbol name, node id or repo:// URI; a route path
+("/api/v1/orders/{id}", "GET /api/v1/orders", or a full URL); or a string
+value such as "orders.created". For a constant, Markdown that quotes its
+value counts as well as Markdown that names it. Sources: prop (doc comment),
+edge (linked at index time), text (Markdown that contains the value).`,
+	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		store, repoRoots, cleanup, err := openMemberQueryStoreWithRoots(cmd)
 		if err != nil {
@@ -160,7 +168,16 @@ var queryDocsCmd = &cobra.Command{
 			return writeJSON(cmd, hits)
 		}
 		for _, h := range hits {
-			fmt.Fprintf(cmd.OutOrStdout(), "  [%s] %s %s\n", h.Source, h.ID, truncateOneLine(h.Snippet, 100))
+			where := string(h.ID)
+			if h.Line > 0 && h.Path != "" {
+				where = fmt.Sprintf("%s:%d", h.Path, h.Line)
+				if workspacePath != "" && h.RepoURI != "" {
+					if u, err := uri.Parse(h.RepoURI); err == nil && u.Repo != "" {
+						where = u.Repo + "/" + where
+					}
+				}
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "  [%s] %s %s\n", h.Source, where, truncateOneLine(h.Snippet, 100))
 		}
 		return nil
 	},

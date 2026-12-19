@@ -127,6 +127,10 @@ func Link(opts LinkOptions) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	literals, err := buildLiteralIndex(opts.Store)
+	if err != nil {
+		return 0, err
+	}
 	n := 0
 	for _, abs := range files {
 		rel, err := filepath.Rel(opts.Root, abs)
@@ -166,6 +170,14 @@ func Link(opts LinkOptions) (int, error) {
 			for _, m := range bareTypeRe.FindAllStringSubmatch(lineText, -1) {
 				if ids := typesByName[m[1]]; len(ids) == 1 && isCamelCaseTypeName(m[1]) {
 					id := ids[0]
+					recordTarget(id, lineNo)
+				}
+			}
+			// A constant's string value or a route path written in prose:
+			// "POST /api/v1/ai/assistant-service/run" links the constant
+			// holding that path and the route serving it.
+			for _, tok := range LiteralTokens(lineText) {
+				for _, id := range literalMatches(literals, tok) {
 					recordTarget(id, lineNo)
 				}
 			}
