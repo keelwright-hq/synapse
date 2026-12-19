@@ -45,6 +45,10 @@ type Options struct {
 	Registry       *parse.Registry
 	Logger         *slog.Logger
 	Repo           string // repo:// name; required for URI assignment (caller supplies default)
+	// Include limits the walk to these paths (absolute, or relative to the
+	// working directory) at or under root. File paths stay relative to root.
+	// Files indexed earlier outside Include are deleted. Empty = all of root.
+	Include []string
 }
 
 // Indexer incrementally parses a repo and upserts into Store.
@@ -91,26 +95,30 @@ func (idx *Indexer) Run(root string, opts Options) (Stats, error) {
 		return Stats{}, fmt.Errorf("index: repo name: %w", err)
 	}
 
-	files, unsupported, err := parse.ListSourceFilesReport(root, reg, opts.IgnoreDirNames)
+	include, err := absIncludes(root, opts.Include)
+	if err != nil {
+		return Stats{}, err
+	}
+	files, unsupported, err := parse.ListSourceFilesReport(root, reg, opts.IgnoreDirNames, include...)
 	if err != nil {
 		return Stats{}, err
 	}
 	for _, u := range unsupported {
 		log.Warn("index skipped language (no parser)", "lang", u.Lang, "files", u.Files, "extensions", strings.Join(u.Extensions, ","))
 	}
-	oasSpecs, err := openapi.ListSpecFiles(root, opts.IgnoreDirNames)
+	oasSpecs, err := openapi.ListSpecFiles(root, opts.IgnoreDirNames, include...)
 	if err != nil {
 		return Stats{}, err
 	}
-	gqlSpecs, err := graphql.ListSpecFiles(root, opts.IgnoreDirNames)
+	gqlSpecs, err := graphql.ListSpecFiles(root, opts.IgnoreDirNames, include...)
 	if err != nil {
 		return Stats{}, err
 	}
-	protoSpecs, err := protobuf.ListSpecFiles(root, opts.IgnoreDirNames)
+	protoSpecs, err := protobuf.ListSpecFiles(root, opts.IgnoreDirNames, include...)
 	if err != nil {
 		return Stats{}, err
 	}
-	docFiles, err := docs.ListDocFiles(root, opts.IgnoreDirNames)
+	docFiles, err := docs.ListDocFiles(root, opts.IgnoreDirNames, include...)
 	if err != nil {
 		return Stats{}, err
 	}
@@ -342,6 +350,30 @@ func (idx *Indexer) Run(root string, opts Options) (Stats, error) {
 		return stats, errs[0]
 	}
 	return stats, nil
+}
+
+// absIncludes makes each include absolute and checks that it exists and lies
+// at or under root.
+func absIncludes(root string, include []string) ([]string, error) {
+	if len(include) == 0 {
+		return nil, nil
+	}
+	out := make([]string, 0, len(include))
+	for _, p := range include {
+		abs, err := filepath.Abs(p)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := os.Stat(abs); err != nil {
+			return nil, fmt.Errorf("index: path %s: %w", p, err)
+		}
+		rel, err := filepath.Rel(root, abs)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return nil, fmt.Errorf("index: path %s is outside root %s", p, root)
+		}
+		out = append(out, abs)
+	}
+	return out, nil
 }
 
 type fileBatchStore interface {

@@ -18,9 +18,9 @@ var candidateExts = map[string]struct{}{
 
 // ListSpecFiles walks root and returns absolute paths of OpenAPI 3.x docs.
 // Directories named in ignoreDirNames are skipped (defaults match parse.DefaultIgnoreDirNames).
-func ListSpecFiles(root string, ignoreDirNames []string) ([]string, error) {
+func ListSpecFiles(root string, ignoreDirNames []string, include ...string) ([]string, error) {
 	var files []string
-	err := parse.WalkFiles(root, ignoreDirNames, func(path string, d fs.DirEntry) error {
+	err := parse.WalkFilesUnder(root, include, ignoreDirNames, func(path string, d fs.DirEntry) error {
 		ext := strings.ToLower(filepath.Ext(path))
 		if _, ok := candidateExts[ext]; !ok {
 			return nil

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -25,7 +26,7 @@ var (
 )
 
 var indexCmd = &cobra.Command{
-	Use:   "index [path]",
+	Use:   "index [path...]",
 	Short: "Index a repository into the local code graph",
 	Long: `Index walks source files, parses ASTs via tree-sitter, and persists
 nodes and edges into the embedded graph store. Unchanged files are skipped
@@ -47,8 +48,15 @@ With --workspace, indexes every member listed in synapse.yaml into
 <data-dir>/repos/<name>/graph, then binds cross-repo contract edges into
 <data-dir>/overlay. Do not pass a positional path in workspace mode.
 Workspace mode keeps the --data-dir / CWD default unchanged.
---report is not supported with --workspace yet.`,
-	Args: cobra.MaximumNArgs(1),
+--report is not supported with --workspace yet.
+
+Several paths (synapse index services/api services/worker) build ONE graph,
+so calls, imports, HTTP routes and events resolve between them. The graph
+root is the nearest folder above all paths that holds .git, or else their
+deepest common folder. File paths are stored relative to that root, and
+--data-dir defaults to <root>/.synapse. Use this for folders of one repo; use
+--workspace for separate repos. One path keeps its own folder as the root.`,
+	Args: cobra.ArbitraryArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if workspacePath != "" {
 			if indexReport {
@@ -61,8 +69,15 @@ Workspace mode keeps the --data-dir / CWD default unchanged.
 		}
 
 		path := "."
-		if len(args) > 0 {
+		var include []string
+		if len(args) == 1 {
 			path = args[0]
+		} else if len(args) > 1 {
+			root, err := resolveMultiPathRoot(args)
+			if err != nil {
+				return err
+			}
+			path, include = root, args
 		}
 		repo, err := resolveRepoName(path)
 		if err != nil {
@@ -82,7 +97,10 @@ Workspace mode keeps the --data-dir / CWD default unchanged.
 			Level: slog.LevelInfo,
 		}))
 		idx := index.New(store)
-		stats, err := idx.Run(path, index.Options{Logger: logger, Repo: repo})
+		if len(include) > 0 {
+			logger.Info("index several paths into one graph", "root", path, "paths", strings.Join(include, ","))
+		}
+		stats, err := idx.Run(path, index.Options{Logger: logger, Repo: repo, Include: include})
 		if err != nil {
 			return err
 		}
@@ -98,7 +116,7 @@ Workspace mode keeps the --data-dir / CWD default unchanged.
 		// Phase 3 post-index pipeline (member shard only — never overlay):
 		// index.Run → bind.Bind → docs.Link → git.Analyze
 		var degraded []string
-		if _, err := docs.Link(docs.LinkOptions{Root: path, Store: store, Repo: repo}); err != nil {
+		if _, err := docs.Link(docs.LinkOptions{Root: path, Store: store, Repo: repo, Include: absPaths(include)}); err != nil {
 			logger.Warn("docs link", "err", err)
 			degraded = append(degraded, fmt.Sprintf("doc links failed (%v)", err))
 		}
@@ -110,6 +128,9 @@ Workspace mode keeps the --data-dir / CWD default unchanged.
 		fmt.Fprintf(cmd.OutOrStdout(),
 			"index complete: processed=%d skipped=%d deleted=%d errors=%d (data-dir=%s repo=%s)\n",
 			stats.Processed, stats.Skipped, stats.Deleted, stats.Errors, resolvedDataDir, repo)
+		if len(include) > 0 {
+			fmt.Fprintf(cmd.OutOrStdout(), "graph root: %s (%d paths; file paths are relative to this root)\n", path, len(include))
+		}
 		if len(stats.Unsupported) > 0 {
 			fmt.Fprintf(cmd.OutOrStdout(), "not indexed (no parser): %s\n", parse.FormatSkippedLanguages(stats.Unsupported))
 		}
@@ -132,6 +153,71 @@ func init() {
 	indexCmd.Flags().BoolVar(&indexReport, "report", false, "Write readable artifacts under --report-dir (single-repo only)")
 	indexCmd.Flags().BoolVar(&indexIncludeTestRoutes, "include-test-routes", false, "Let routes in test, mock and fixture code (MSW handlers, test servers) serve client calls")
 	indexCmd.Flags().StringVar(&indexReportDir, "report-dir", ".synapse-out", "Readable artifact directory relative to the target repo (or absolute)")
+}
+
+// resolveMultiPathRoot picks the graph root for several index paths: the
+// nearest folder at or above their deepest common folder that holds .git
+// (a directory, or a file for worktrees and submodules), else that common
+// folder. It refuses when the paths share only the filesystem root.
+func resolveMultiPathRoot(paths []string) (string, error) {
+	abs := absPaths(paths)
+	for i, p := range abs {
+		fi, err := os.Stat(p)
+		if err != nil {
+			return "", fmt.Errorf("index: path %s: %w", paths[i], err)
+		}
+		if !fi.IsDir() {
+			abs[i] = filepath.Dir(p)
+		}
+	}
+	common := abs[0]
+	for _, p := range abs[1:] {
+		for !within(p, common) {
+			parent := filepath.Dir(common)
+			if parent == common {
+				break
+			}
+			common = parent
+		}
+	}
+	if filepath.Dir(common) == common {
+		return "", fmt.Errorf("index: paths %s share no folder below %s; index separate repos with --workspace", strings.Join(paths, ", "), common)
+	}
+	for dir := common; ; {
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+			return dir, nil
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return common, nil
+}
+
+// within reports whether path is dir or lies under it.
+func within(path, dir string) bool {
+	if path == dir {
+		return true
+	}
+	return strings.HasPrefix(path, strings.TrimSuffix(dir, string(filepath.Separator))+string(filepath.Separator))
+}
+
+// absPaths returns cleaned absolute forms of paths (unresolvable ones kept as given).
+func absPaths(paths []string) []string {
+	if len(paths) == 0 {
+		return nil
+	}
+	out := make([]string, len(paths))
+	for i, p := range paths {
+		a, err := filepath.Abs(p)
+		if err != nil {
+			a = p
+		}
+		out[i] = filepath.Clean(a)
+	}
+	return out
 }
 
 // resolveSingleRepoDataDir returns the Badger root for a single-repo index.

@@ -4,6 +4,21 @@
 
 ### Added
 
+- **`synapse index` takes several paths into one graph** (all languages).
+  It used to accept one path, so two folders of one repo needed two indexes
+  and calls between them were never linked. Now
+  `synapse index services/api services/worker` builds one graph, and
+  `synapse query affected ProcessOrder` lists callers in both folders. The
+  graph root is the nearest folder above the paths that holds `.git` (else
+  their common folder); file paths are stored relative to it and the graph
+  goes to `<root>/.synapse`, so run queries from that root. `.gitignore` rules
+  from the root down still apply, and a folder you name is indexed even if a
+  rule above it ignores it. Folders dropped from the list on a later run are
+  removed from the graph. Limits: with one path nothing changes (that folder
+  stays the root), so switching between one and several paths on the same
+  `--data-dir` re-indexes every file; paths with no common folder below the
+  filesystem root are refused; separate repos still need `--workspace`.
+
 - **Clojure is indexed** (Clojure). `.clj`, `.cljc` and `.cljs` files used to
   be skipped without a message, so `query neighborhood post-feature` in a
   Clojure service answered `graph: not found`. Now each `ns` is a module,
