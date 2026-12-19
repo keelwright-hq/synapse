@@ -91,6 +91,80 @@ class Score(unittest.TestCase):
         self.assertNotIn("wrong", r)
 
 
+class Sufficiency(unittest.TestCase):
+    def test_no_file_tools_after_synapse(self):
+        r = agent_run.sufficiency(["Glob", "Grep", "mcp__synapse__affected", "mcp__synapse__resolve_api", "Glob"])
+        self.assertEqual(r, {"synapse_sufficient": True, "file_calls_after_synapse": 0, "file_calls_before_synapse": 1})
+
+    def test_read_after_synapse(self):
+        r = agent_run.sufficiency(["mcp__synapse__affected", "Read", "Grep"])
+        self.assertFalse(r["synapse_sufficient"])
+        self.assertEqual(r["file_calls_after_synapse"], 2)
+
+    def test_never_called_synapse(self):
+        self.assertIsNone(agent_run.sufficiency(["Grep", "Read"])["synapse_sufficient"])
+
+    def test_parse_stream_records_it(self):
+        r = agent_run.parse_stream(stream(tools=("Grep", "mcp__synapse__affected", "Read")))
+        self.assertFalse(r["synapse_sufficient"])
+        self.assertEqual((r["file_calls_before_synapse"], r["file_calls_after_synapse"]), (1, 1))
+
+    def test_totals(self):
+        runs = [
+            {"synapse_sufficient": True, "file_calls_after_synapse": 0, "complete": True},
+            {"synapse_sufficient": True, "file_calls_after_synapse": 0, "complete": False},
+            {"synapse_sufficient": False, "file_calls_after_synapse": 3, "complete": True},
+            {"synapse_sufficient": None, "file_calls_after_synapse": 0, "complete": True},
+        ]
+        t = agent_run.sufficient_totals(runs)
+        self.assertEqual((t["synapse_runs"], t["synapse_sufficient_runs"], t["synapse_sufficient_correct_runs"]), (3, 2, 1))
+        self.assertEqual(t["synapse_sufficient_rate"], 0.5)
+        self.assertEqual(t["file_calls_after_synapse"], 3)
+
+
+class Precision(unittest.TestCase):
+    def test_wrong_free_rate_over_keyed_runs(self):
+        runs = [{"found": 2, "expected": 2, "wrong": 0}, {"found": 2, "expected": 2, "wrong": 1},
+                {"found": 1, "expected": 2}]
+        p = agent_run.precision(runs)
+        self.assertEqual((p["keyed_runs"], p["wrong_runs"], p["wrong_free_rate"]), (2, 1, 0.5))
+        self.assertEqual(p["recall"], round(5 / 6, 4))
+
+
+def load(name):
+    with open(os.path.join(agent_run.HERE, name)) as f:
+        return json.load(f)
+
+
+class TaskFiles(unittest.TestCase):
+    """Every task file: an answer that lists the first alias of each expected
+    item is complete and names no unexpected item, so the keys do not contradict
+    each other (an expected alias must not contain an unexpected one)."""
+
+    def test_keys_are_consistent(self):
+        for name in agent_run.DEFAULT_TASKS:
+            spec = load(name)
+            self.assertIn(spec["repo"], agent_run.FIXTURES, name)
+            for task in spec["tasks"]:
+                answer = "ANSWER:\n" + "\n".join(aliases[0] for aliases in task["expected"])
+                r = agent_run.score_answer(task, answer)
+                self.assertTrue(r["complete"], (name, task["id"], r))
+
+    def test_eshop_tasks_are_keyed_for_precision(self):
+        spec = load("tasks.eshop.json")
+        self.assertGreaterEqual(len(spec["tasks"]), 8)
+        for task in spec["tasks"]:
+            self.assertTrue(task.get("unexpected"), task["id"])
+            self.assertIn(task.get("kind"), {"ambiguous-name", "cross-service-http", "cross-service-grpc", "dispatch", "mocks"}, task["id"])
+
+    def test_service_names_allowed_in_answer(self):
+        # retest-calls-from is keyed by a service name; the prompt must ask for services.
+        self.assertIn("every service", agent_run.PROMPT)
+        spec = load("tasks.mesh-retest.json")
+        task = next(t for t in spec["tasks"] if t["id"] == "retest-calls-from")
+        self.assertTrue(agent_run.score_answer(task, "service-b calls it over HTTP.\nANSWER:\nsuggest-svc\n")["complete"])
+
+
 class Command(unittest.TestCase):
     def test_modes_differ_only_in_mcp(self):
         off = agent_run.claude_cmd("claude", "sonnet", "q", "off", "/x/mcp.json")
@@ -139,6 +213,16 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual(out.count("-p "), 2)
             self.assertFalse(os.path.exists(work))
 
+    def test_dry_run_eshop_clones(self):
+        with tempfile.TemporaryDirectory() as d:
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                agent_run.main(["--model", "sonnet", "--dry-run", "--work-dir", os.path.join(d, "w"),
+                                "--tasks", "tasks.eshop.json", "--only", "eshop-mock-grant-url"])
+            out = buf.getvalue()
+            self.assertIn("make_eshop_fixture.sh", out)
+            self.assertEqual(out.count("-p "), 2)
+
     def test_relative_synapse_becomes_absolute(self):
         with tempfile.TemporaryDirectory() as d:
             buf = io.StringIO()
@@ -166,6 +250,9 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual(t["on"]["total_tokens"], 220)
             self.assertEqual((t["off"]["complete_runs"], t["on"]["complete_runs"]), (0, 2))
             self.assertEqual(t["on"]["synapse_calls"], 2)
+            self.assertEqual((t["on"]["synapse_sufficient_runs"], t["on"]["synapse_sufficient_rate"]), (2, 1.0))
+            self.assertEqual(t["off"]["synapse_runs"], 0)
+            self.assertIn("Synapse-sufficient 2/2", buf.getvalue())
             self.assertEqual(doc["claude_version"], "9.9.9 (fake)")
             self.assertNotIn("answer", doc["tasks"][0]["modes"]["on"][0])
             self.assertIn("cs-interface-impact", buf.getvalue())

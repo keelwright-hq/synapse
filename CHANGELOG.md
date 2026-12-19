@@ -4,6 +4,27 @@
 
 ### Added
 
+- **The real-agent bench scores answer quality first, and has 10 tasks on
+  dotnet/eShop** (bench only; no Synapse behaviour changes).
+  `bench/harness/agent_run.py` now reports per mode the correct runs (every
+  expected item and no wrong one), recall, and how many runs named a wrong
+  item; and for `on` runs the Synapse-sufficient rate: runs that call Synapse
+  and then no Read or Grep. Tokens stay in the table as a guardrail.
+  `tasks.eshop.json` asks about dotnet/eShop at f75cb1d (cloned by
+  `make_eshop_fixture.sh`, one workspace member per project) where plain
+  search is easy to get wrong, and every task lists wrong items:
+
+  ```
+  on: correct C/R runs; recall F/E; named a wrong item in W/K keyed runs (wrong-free P%)
+  on: Synapse-sufficient S/R runs (called Synapse in U; sufficient and correct SC; ...)
+  ```
+
+  No agent run on the new tasks has been published yet.
+  The prompt now asks for service names too, so `retest-calls-from` (keyed
+  by the service `suggest-svc`) can be answered. Limits: one real repo, one
+  language (C#); questions and keys are ours; a wrong item that is not in a
+  task's `unexpected` list is not caught.
+
 - **C# attributes and `nameof(...)` link to the types they name** (C#).
   `query affected SecurityHeadersAttribute` on dotnet/eShop returned no files,
   though seven controllers carry `[SecurityHeaders]`. Now an attribute on a
