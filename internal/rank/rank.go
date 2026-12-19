@@ -601,6 +601,13 @@ func ResolveSeed(store graph.Store, query string) (graph.NodeID, error) {
 		}
 	}
 	if len(matches) == 0 {
+		// "eShop.WebAppComponents.Services.ICatalogService": a declaration
+		// named with its namespace or package.
+		if matches, err = qualifiedMatches(store, query); err != nil {
+			return "", err
+		}
+	}
+	if len(matches) == 0 {
 		// "/api/orders", "post /api/orders/{id}", or a full URL: code routes.
 		if matches, err = routeMatches(store, query); err != nil {
 			return "", err
@@ -629,7 +636,7 @@ func ResolveSeed(store graph.Store, query string) (graph.NodeID, error) {
 		return matches[0].ID, nil
 	}
 	if len(matches) == 0 {
-		return "", fmt.Errorf("%w: symbol %q", graph.ErrNotFound, query)
+		return "", newNotFoundError(store, query)
 	}
 	return "", newAmbiguousError(query, matches)
 }
@@ -699,26 +706,108 @@ func rootForNode(opts Options, node graph.Node) string {
 	return opts.RootDir
 }
 
-// Search returns nodes whose name or id contains query (case-sensitive), capped.
+// Search returns nodes whose name or id contains query, best match first,
+// capped at limit (default 20). See SearchRanked.
 func Search(store graph.Store, query string, limit int) ([]graph.Node, error) {
+	nodes, _, err := SearchRanked(store, query, limit)
+	return nodes, err
+}
+
+// SearchRanked returns nodes whose name or id contains query, best match
+// first, capped at limit (default 20), and the number of matches before the
+// cap. Order: a declaration named by a qualified query
+// ("Ns.Type", "Type.Method"), an exact name, the same name in another case,
+// a name that starts with query, a name that contains it (in any case), then
+// an id that contains it. Within a tier, definitions come before members and
+// containers, declarations before external type stubs, production code
+// before tests and mocks, then by id.
+func SearchRanked(store graph.Store, query string, limit int) ([]graph.Node, int, error) {
 	if limit <= 0 {
 		limit = 20
 	}
-	var out []graph.Node
+	lower := strings.ToLower(query)
+	type scored struct {
+		n    graph.Node
+		tier int
+	}
+	var out []scored
+	seen := map[graph.NodeID]bool{}
+	if query != "" {
+		qual, err := qualifiedMatches(store, query)
+		if err != nil {
+			return nil, 0, err
+		}
+		if member, ok := memberQuery(query); ok {
+			_ = store.ForEachNode(func(n graph.Node) bool {
+				switch n.Kind {
+				case parse.KindFunction, parse.KindMethod, parse.KindType, parse.KindConstant:
+					if declFragment(n.ID) == member {
+						qual = append(qual, n)
+					}
+				}
+				return true
+			})
+		}
+		for _, n := range qual {
+			if !seen[n.ID] {
+				seen[n.ID] = true
+				out = append(out, scored{n, 0})
+			}
+		}
+	}
 	err := store.ForEachNode(func(n graph.Node) bool {
-		if query == "" || strings.Contains(string(n.ID), query) || strings.Contains(n.Name, query) {
-			out = append(out, n)
+		if seen[n.ID] {
+			return true
+		}
+		tier := -1
+		switch {
+		case query == "":
+			tier = 6
+		case n.Name == query:
+			tier = 1
+		case strings.EqualFold(n.Name, query):
+			tier = 2
+		case strings.HasPrefix(strings.ToLower(n.Name), lower):
+			tier = 3
+		case strings.Contains(strings.ToLower(n.Name), lower):
+			tier = 4
+		case strings.Contains(string(n.ID), query):
+			tier = 5
+		}
+		if tier >= 0 {
+			out = append(out, scored{n, tier})
 		}
 		return true
 	})
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	sort.SliceStable(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if a.tier != b.tier {
+			return a.tier < b.tier
+		}
+		if ra, rb := kindRank(a.n.Kind), kindRank(b.n.Kind); ra != rb {
+			return ra < rb
+		}
+		// A declaration in the code before an external type stub.
+		if ea, eb := a.n.Props[parse.PropExternal] == "1", b.n.Props[parse.PropExternal] == "1"; ea != eb {
+			return !ea
+		}
+		if ta, tb := isTestNode(a.n), isTestNode(b.n); ta != tb {
+			return !ta
+		}
+		return a.n.ID < b.n.ID
+	})
+	total := len(out)
 	if len(out) > limit {
 		out = out[:limit]
 	}
-	return out, nil
+	nodes := make([]graph.Node, len(out))
+	for i, s := range out {
+		nodes[i] = s.n
+	}
+	return nodes, total, nil
 }
 
 // FindReferences returns nodes with an incoming edge of the given type (default calls).

@@ -376,6 +376,7 @@ func runImpactQuery(cmd *cobra.Command, symbol string, query func(graph.Store, g
 		store   graph.Store
 		cleanup func()
 		err     error
+		paths   rank.PathMapper
 	)
 	if workspacePath != "" {
 		// The whole workspace, so the walk can cross API contracts into other
@@ -385,6 +386,11 @@ func runImpactQuery(cmd *cobra.Command, symbol string, query func(graph.Store, g
 			return oerr
 		}
 		store, cleanup = opened.Store, func() { _ = opened.Closer.Close() }
+		if opened.Workspace != nil {
+			// Text output prints paths from the current directory, which an
+			// agent can open; --json keeps member-relative paths with repo.
+			paths = rank.WorkspacePaths(".", opened.Workspace.RepoRoots())
+		}
 	} else if store, cleanup, err = openMemberQueryStore(cmd); err != nil {
 		return err
 	}
@@ -434,7 +440,7 @@ func runImpactQuery(cmd *cobra.Command, symbol string, query func(graph.Store, g
 			fmt.Fprintf(cmd.OutOrStdout(), "%s:\n", g.Repo)
 			lastRepo = g.Repo
 		}
-		fmt.Fprintf(cmd.OutOrStdout(), "  %s: %s\n", g.Path, strings.Join(groups, "; "))
+		fmt.Fprintf(cmd.OutOrStdout(), "  %s: %s\n", paths.Map(g.Repo, g.Path), strings.Join(groups, "; "))
 	}
 	return nil
 }

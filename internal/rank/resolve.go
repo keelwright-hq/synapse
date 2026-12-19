@@ -34,18 +34,10 @@ func (c Candidate) Ref() string {
 // maxCandidates caps the list an AmbiguousError prints.
 const maxCandidates = 10
 
-// AmbiguousError reports a seed that matches more than one node, with the
-// matches ranked best first so a caller can pick one.
-type AmbiguousError struct {
-	Query      string      `json:"query"`
-	Total      int         `json:"total"`
-	Candidates []Candidate `json:"candidates"`
-}
-
-func (e *AmbiguousError) Error() string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "rank: ambiguous symbol %q (%d matches, best first); pass one of these as the symbol, or --repo to scope:", e.Query, e.Total)
-	for i, c := range e.Candidates {
+// WriteCandidates writes one numbered line per candidate: the ref to pass
+// back, then kind, path and line.
+func WriteCandidates(b *strings.Builder, cands []Candidate) {
+	for i, c := range cands {
 		where := c.Path
 		if c.Line > 0 {
 			where = fmt.Sprintf("%s:%d", c.Path, c.Line)
@@ -61,11 +53,25 @@ func (e *AmbiguousError) Error() string {
 			if c.Line > 0 {
 				where = fmt.Sprintf(" L%d", c.Line)
 			}
-			fmt.Fprintf(&b, "\n  %d. %s%s%s", i+1, ref, where, flag)
+			fmt.Fprintf(b, "\n  %d. %s%s%s", i+1, ref, where, flag)
 			continue
 		}
-		fmt.Fprintf(&b, "\n  %d. %s  (%s %s%s)", i+1, ref, c.Kind, where, flag)
+		fmt.Fprintf(b, "\n  %d. %s  (%s %s%s)", i+1, ref, c.Kind, where, flag)
 	}
+}
+
+// AmbiguousError reports a seed that matches more than one node, with the
+// matches ranked best first so a caller can pick one.
+type AmbiguousError struct {
+	Query      string      `json:"query"`
+	Total      int         `json:"total"`
+	Candidates []Candidate `json:"candidates"`
+}
+
+func (e *AmbiguousError) Error() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "rank: ambiguous symbol %q (%d matches, best first); pass one of these as the symbol, or --repo to scope:", e.Query, e.Total)
+	WriteCandidates(&b, e.Candidates)
 	if e.Total > len(e.Candidates) {
 		fmt.Fprintf(&b, "\n  +%d more", e.Total-len(e.Candidates))
 	}
@@ -208,4 +214,71 @@ func constantValueMatches(store graph.Store, query string) ([]graph.Node, error)
 		return true
 	})
 	return out, err
+}
+
+// NotFoundError reports a seed that matches no node. Suggestions lists the
+// declarations a mistyped or over-qualified name most likely meant: the same
+// name in another case, or the last part of a qualified name
+// ("Wrong.Ns.ICatalogService" suggests every ICatalogService). It wraps
+// graph.ErrNotFound.
+type NotFoundError struct {
+	Query       string      `json:"query"`
+	Suggestions []Candidate `json:"suggestions,omitempty"`
+}
+
+func (e *NotFoundError) Error() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%v: symbol %q", graph.ErrNotFound, e.Query)
+	if len(e.Suggestions) > 0 {
+		b.WriteString("; similar declarations (pass one as the symbol):")
+		WriteCandidates(&b, e.Suggestions)
+	}
+	return b.String()
+}
+
+func (e *NotFoundError) Unwrap() error { return graph.ErrNotFound }
+
+// MapPaths rewrites every suggestion path in e with m.
+func (e *NotFoundError) MapPaths(m PathMapper) {
+	if m == nil {
+		return
+	}
+	for i := range e.Suggestions {
+		e.Suggestions[i].Path = m.Map(repoOfURI(e.Suggestions[i].URI), e.Suggestions[i].Path)
+	}
+}
+
+// newNotFoundError builds a NotFoundError with up to maxCandidates
+// suggestions.
+func newNotFoundError(store graph.Store, query string) *NotFoundError {
+	e := &NotFoundError{Query: query}
+	q := strings.TrimSuffix(strings.TrimSpace(query), "()")
+	if q == "" || strings.Contains(q, "://") || strings.HasPrefix(q, "/") {
+		return e
+	}
+	last := q
+	if i := strings.LastIndexAny(q, ".:\\"); i >= 0 && i < len(q)-1 {
+		last = q[i+1:]
+	}
+	var matches []graph.Node
+	_ = store.ForEachNode(func(n graph.Node) bool {
+		switch n.Kind {
+		case parse.KindFunction, parse.KindMethod, parse.KindType, parse.KindConstant, parse.KindOperation:
+		default:
+			return true
+		}
+		if n.Name == "" || n.Props[parse.PropExternal] == "1" {
+			return true
+		}
+		if strings.EqualFold(n.Name, q) || (last != q && strings.EqualFold(n.Name, last)) {
+			matches = append(matches, n)
+		}
+		return true
+	})
+	if len(matches) == 0 {
+		return e
+	}
+	amb := newAmbiguousError(query, matches)
+	e.Suggestions = amb.Candidates
+	return e
 }

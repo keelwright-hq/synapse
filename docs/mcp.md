@@ -86,8 +86,8 @@ read-only.
 | `dependencies` | What a symbol or route calls (also over HTTP), sends events to, references, inherits or implements, grouped by file (a function includes its nested functions and closures) |
 | `shortest_path` | Fewest-hop chain from one symbol to another |
 | `get_neighborhood` | Ranked callers, callees and related code with optional depth/budget/`explain`. Unresolved calls (builtins, library calls) are named in `external`, not listed as hits, unless `include_external` is true |
-| `resolve_api` | Handlers (`providers`) and callers (`consumers`) of an API operation: HTTP routes found in code, OpenAPI, GraphQL, gRPC |
-| `search_graph` | Substring search over node ids/names |
+| `resolve_api` | Handlers (`providers`) and callers (`consumers`) of an API operation: HTTP routes found in code, OpenAPI, GraphQL, gRPC. Nodes come in the short form below |
+| `search_graph` | Nodes whose name (any case) or id contains a substring, best match first: `{results, total, truncated}`. Nodes come in the short form below |
 | `get_symbol` | One node by name, `repo://` URI or id |
 | `docs_for_symbol` | Doc edges + `props.doc` snippets for a symbol, route path or constant value; Markdown that quotes the value counts (`source: "text"` when found by text search, which also covers other workspace members) |
 | `co_changes` | Top git `co_committed` neighbors for a file/symbol (Phase 3) |
@@ -105,8 +105,32 @@ What these three walk, and how Swift calls through typed values resolve:
 Every `symbol`, `from` and `to` argument also takes a route (`/api/orders`,
 `GET /api/orders/{id}`, a full URL) or a string constant's value. When a name
 matches several nodes and none is the only production match, the tool returns
-an error listing up to 10 ranked candidates with their `repo://` IDs; pass one
-back. See [impact-queries.md](impact-queries.md#what-a-seed-stands-for).
+an error listing up to 10 ranked candidates with their `repo://` IDs and the
+call to make again ("Call affected again with symbol set to one of these
+refs"); `resolve_api` lists operations the same way. A name that matches
+nothing lists declarations with the same name in another case, or with the
+last part of a qualified name; with none, the error points to `search_graph`.
+A name can carry its namespace or package (`eShop.Services.ICatalogService`,
+or the end of it, `Services.ICatalogService`): it matches a declaration whose
+file declares that namespace (C#, Java, Kotlin, Go, PHP; a namespace split
+over nested blocks matches by its innermost part only). See
+[impact-queries.md](impact-queries.md#what-a-seed-stands-for).
+
+**Paths.** With `--workspace`, every `path` in `affected`, `dependencies`,
+`get_neighborhood`, `search_graph`, `resolve_api`, `get_symbol` and in error
+candidates is relative to `--root` (default: the server's working
+directory), so `Services/CatalogService.cs` in member `webapp` at
+`src/WebApp` prints as `src/WebApp/Services/CatalogService.cs`. A member
+outside `--root` prints its absolute directory. `repo` still names the
+member; node IDs and `repo://` URIs keep member-relative paths.
+`shortest_path` steps still print member-relative paths.
+
+**Short nodes.** `search_graph` and `resolve_api` return each node as `ref`
+(the `repo://` URI or ID to pass back), `kind`, `name`, `repo`, `path`,
+`line`, `end_line`, `test`, and only these props when set: `method`, `path`,
+`route`, `handler`, `operation_id`, `grpc_path`, `type_kind`, `external`,
+`unmounted`, `test_reason`, `value` (first 120 bytes) and `doc` (first line,
+160 bytes). Use `get_symbol` for every prop.
 
 ### Reviewer workflow (Phase 3)
 
@@ -126,7 +150,7 @@ Cross-repo tools also accept operation queries such as `GET /users`, an `operati
 1. Index the workspace (`synapse index --workspace …`) so OpenAPI / GraphQL / gRPC ops and binder edges exist.
 2. Start MCP with `--workspace` pointing at that `synapse.yaml`.
 3. Call `resolve_api` with a disambiguating query (prefer `repo://` or `GET /path` when names collide across specs).
-4. Read `providers` / `consumers`: each hit includes `repo_uri`, `match` (`operation_id` or `path_literal`), and a human `note`.
+4. Read `providers` / `consumers`: each hit includes `ref`, `path` and `match` (`operation_id` or `path_literal`: how the link was found).
 
 Example (fixture workspace):
 
