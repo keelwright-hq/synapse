@@ -20,6 +20,7 @@ func extractCSharp(path string, src []byte, root *tree_sitter.Node) Result {
 	b.edge(fid, mid, EdgeContains)
 
 	b.csMembers = csharpMemberNames(b, root)
+	b.csMethods = csharpMethodNames(b, root)
 	walkCSharp(b, root, mid, "")
 	extractHTTPCSharp(b, root, mid)
 	return b.result("csharp")
@@ -125,7 +126,9 @@ func walkCSharp(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 			}
 			// A parameter, local or lambda parameter shadows a constant of the
 			// same name anywhere in the member, so it is not a constant use.
-			b.dropListValues(id, PropConstRefs, csharpDeclaredNames(b, n))
+			declared := csharpDeclaredNames(b, n)
+			b.dropListValues(id, PropConstRefs, declared)
+			b.dropListValues(id, PropNameofRefs, declared)
 			return
 		}
 
@@ -177,7 +180,46 @@ func walkCSharp(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 		// `Topics.OrderCreated` may be a constant of type Topics.
 		csharpQualifiedConstRef(b, n, ownerOr(current, module))
 
+	case "attribute":
+		// `[Audited]`, `[Shop.Meta.Tagged("x")]`, `[Validator<Order>]`: the
+		// attribute's type is a use by the declaration it decorates (the
+		// walk's owner: a type for class and property attributes, a method
+		// for method, parameter and return attributes, the module for
+		// `[assembly: ...]`). Arguments (`typeof(X)`, `nameof(Y)`) are
+		// walked as usual.
+		nameNode := field(n, "name")
+		owner := ownerOr(current, module)
+		for _, name := range csharpTypeNames(b, nameNode) {
+			b.addListProp(owner, PropAttrRefs, name)
+		}
+		recordCSharpTypeArgs(b, nameNode, owner)
+		for i := uint(0); i < n.NamedChildCount(); i++ {
+			if c := n.NamedChild(i); c != nil && !sameNode(c, nameNode) {
+				walkCSharp(b, c, module, current)
+			}
+		}
+		return
+
+	case "type_parameter_constraints_clause":
+		// `where T : class, IEntity, new()`: the constraint types are uses
+		// (recorded by the generic walk below); the constrained parameter
+		// (`T`) is neither a type use nor a constant.
+		for i := uint(0); i < n.NamedChildCount(); i++ {
+			if c := n.NamedChild(i); c != nil && c.Kind() != "identifier" {
+				walkCSharp(b, c, module, current)
+			}
+		}
+		return
+
 	case "invocation_expression":
+		if arg, ok := csharpNameofArg(b, n); ok {
+			// `nameof(X)` is a compile-time operator, not a call.
+			if name := csharpNameofType(b, arg); name != "" {
+				b.addListProp(ownerOr(current, module), PropNameofRefs, name)
+			}
+			walkCSharp(b, arg, module, current)
+			return
+		}
 		// A call in top-level statements (Program.cs with minimal hosting:
 		// builder.Services.AddPeopleClient()) belongs to the module.
 		if caller := ownerOr(current, module); caller != "" {
@@ -320,6 +362,96 @@ func csharpMemberNames(b *builder, root *tree_sitter.Node) map[string]bool {
 	}
 	walk(root)
 	return out
+}
+
+// csharpMethodNames returns the names of every method and local function
+// declared in the file.
+func csharpMethodNames(b *builder, root *tree_sitter.Node) map[string]bool {
+	out := map[string]bool{}
+	var walk func(*tree_sitter.Node)
+	walk = func(n *tree_sitter.Node) {
+		if n == nil {
+			return
+		}
+		switch n.Kind() {
+		case "method_declaration", "local_function_statement":
+			if name := field(n, "name"); name != nil {
+				out[b.text(name)] = true
+			}
+		}
+		for i := uint(0); i < n.NamedChildCount(); i++ {
+			walk(n.NamedChild(i))
+		}
+	}
+	walk(root)
+	return out
+}
+
+// csharpNameofArg returns the argument expression of `nameof(x)`. A file
+// that declares its own method named nameof calls that method instead.
+func csharpNameofArg(b *builder, inv *tree_sitter.Node) (*tree_sitter.Node, bool) {
+	fn := field(inv, "function")
+	if fn == nil || fn.Kind() != "identifier" || b.text(fn) != "nameof" || b.csMethods["nameof"] {
+		return nil, false
+	}
+	args := field(inv, "arguments")
+	if args == nil || args.NamedChildCount() != 1 {
+		return nil, false
+	}
+	arg := args.NamedChild(0)
+	if arg == nil || arg.Kind() != "argument" || arg.NamedChildCount() != 1 {
+		return nil, false
+	}
+	return arg.NamedChild(0), true
+}
+
+// csharpNameofType returns the type that `nameof(e)` names, or "":
+// `nameof(Order)` and `nameof(List<Order>)` give Order and List,
+// `nameof(Order.Total)` and `nameof(Shop.Order.Total)` give Order (the part
+// before the member). A name declared in the file as a property, field or
+// method is not a type; locals and parameters are dropped by the caller.
+// `nameof(Shop.Models.Invoice)` gives Models, which resolves to no type:
+// a qualified type name is read as Type.Member.
+func csharpNameofType(b *builder, e *tree_sitter.Node) string {
+	pick := func(n *tree_sitter.Node) string {
+		if n == nil {
+			return ""
+		}
+		if n.Kind() == "generic_name" {
+			for i := uint(0); i < n.NamedChildCount(); i++ {
+				if c := n.NamedChild(i); c != nil && c.Kind() == "identifier" {
+					n = c
+					break
+				}
+			}
+		}
+		if n.Kind() != "identifier" {
+			return ""
+		}
+		name := b.text(n)
+		if !looksLikeTypeName(name) || b.csMembers[name] || b.csMethods[name] {
+			return ""
+		}
+		return name
+	}
+	if e == nil {
+		return ""
+	}
+	switch e.Kind() {
+	case "identifier", "generic_name":
+		return pick(e)
+	case "member_access_expression":
+		recv := field(e, "expression")
+		if recv == nil {
+			return ""
+		}
+		if recv.Kind() == "member_access_expression" {
+			// Shop.Order.Total: the type is the last part of the receiver.
+			return pick(field(recv, "name"))
+		}
+		return pick(recv)
+	}
+	return ""
 }
 
 func containingCSharpType(b *builder, n *tree_sitter.Node) string {
