@@ -1,4 +1,4 @@
-{"repo": "mesh-retest", "repo_commit": "f687e5a", "tasks": [
+{"repo": "mesh-retest", "repo_commit": "2aac307", "tasks": [
  {"id": "retest-route-provider",
   "question": "Which code serves GET /api/v1/widgets/suggest (the Ruby service, mounted at /api)?",
   "expected": [["app/controllers/widgets.rb"]],
@@ -42,5 +42,11 @@
   "expected": [["src/PeopleSync.cs"], ["src/Program.cs"]],
   "approaches": {
    "grep": ["grep -rlw IPeopleClient --include='*.cs' ."],
-   "synapse": ["{syn} query affected IPeopleClient"]}}
+   "synapse": ["{syn} query affected IPeopleClient"]}},
+ {"id": "retest-cs-client-service",
+  "question": "Which files in edge call the people service? edge reaches it only through IPeopleClient, a generated client from a NuGet package; no URL is in edge's code.",
+  "expected": [["src/PeopleSync.cs"], ["src/Program.cs"]],
+  "approaches": {
+   "grep": ["grep -rlwE 'IPeopleClient|AddPeopleClient' --include='*.cs' edge"],
+   "synapse": ["{syn} query services --calls-from edge --sites 10"]}}
 ]}

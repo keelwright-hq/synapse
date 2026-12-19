@@ -15,3 +15,6 @@ outside tester asked about v0.6.0. No code here comes from the tester's repos.
 - `edge`: a C# service that injects `ITenantStore` from `identity` and uses
   `IPeopleClient`, which comes from a NuGet package and is declared nowhere in
   the workspace.
+- `people`: a C# service with an ASP.NET controller. `edge` reaches it only
+  through the `IPeopleClient` package, so `synapse.yaml` lists
+  `http.clients: [IPeopleClient, AddPeopleClient]` on `people`.

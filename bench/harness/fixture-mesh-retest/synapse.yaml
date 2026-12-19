@@ -10,3 +10,9 @@ repos:
     path: identity
   - name: edge
     path: edge
+  # people's client comes from a package (no URL in edge's code), so people
+  # lists the client names other members use to reach it.
+  - name: people
+    path: people
+    http:
+      clients: [IPeopleClient, AddPeopleClient]
