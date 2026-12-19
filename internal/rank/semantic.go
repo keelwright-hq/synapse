@@ -2,6 +2,7 @@ package rank
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -224,8 +225,8 @@ type DocHit struct {
 	Name    string       `json:"name,omitempty"`
 	Path    string       `json:"path,omitempty"`
 	Snippet string       `json:"snippet,omitempty"`
-	Line    int          `json:"line,omitempty"`
-	Source  string       `json:"source"` // edge|prop|text
+	Line    int          `json:"line,omitempty"` // 1-based line in Path; text output prints path:line instead of the id
+	Source  string       `json:"source"`         // edge|prop|text
 }
 
 // DocsForSymbol returns documenting nodes and/or PropDoc text for a symbol.
@@ -254,7 +255,7 @@ func DocsForSymbolWithRoots(store graph.Store, seed string, root string, repoRoo
 		if err != nil {
 			return nil, err
 		}
-		consts, err := constantValueMatches(store, literal)
+		consts, err := docConstantMatches(store, literal)
 		if err != nil {
 			return nil, err
 		}
@@ -267,7 +268,9 @@ func DocsForSymbolWithRoots(store graph.Store, seed string, root string, repoRoo
 		switch {
 		case err == nil:
 			ids = append(ids, id)
-		case literal == "":
+		case literal == "" || !errors.Is(err, graph.ErrNotFound):
+			// An ambiguous name ("Foo.Bar", "my-service") keeps its ranked
+			// candidates, and a store error stays an error.
 			return nil, err
 		}
 		// A literal nothing in the graph carries: search Markdown text only.
@@ -282,7 +285,11 @@ func DocsForSymbolWithRoots(store graph.Store, seed string, root string, repoRoo
 		if literal == "" && node.Kind == parse.KindConstant && docs.LinkableLiteral(node.Props[parse.PropConstValue]) {
 			literal = node.Props[parse.PropConstValue]
 		}
-		for _, h := range docHitsFor(store, opts, id, node) {
+		found, err := docHitsFor(store, opts, id, node)
+		if err != nil {
+			return nil, err
+		}
+		for _, h := range found {
 			if h.Source == "edge" {
 				if seen[h.ID] {
 					continue
@@ -315,7 +322,7 @@ func DocsForSymbolWithRoots(store graph.Store, seed string, root string, repoRoo
 
 // docHitsFor returns the PropDoc text on node and the docs linked to it by
 // documents edges.
-func docHitsFor(store graph.Store, opts Options, id graph.NodeID, node graph.Node) []DocHit {
+func docHitsFor(store graph.Store, opts Options, id graph.NodeID, node graph.Node) ([]DocHit, error) {
 	var hits []DocHit
 	if doc := node.Props[parse.PropDoc]; doc != "" {
 		hits = append(hits, DocHit{
@@ -326,7 +333,7 @@ func docHitsFor(store graph.Store, opts Options, id graph.NodeID, node graph.Nod
 	rss, hasRSS := store.(repoScopedStore)
 	in, err := store.InEdges(id, parse.EdgeDocuments)
 	if err != nil {
-		return hits
+		return nil, err
 	}
 	for _, e := range in {
 		var n graph.Node
@@ -354,7 +361,21 @@ func docHitsFor(store graph.Store, opts Options, id graph.NodeID, node graph.Nod
 			RepoURI: propURI(n), Snippet: snippet, Line: startLine, Source: "edge",
 		})
 	}
-	return hits
+	return hits, nil
+}
+
+// docConstantMatches finds constants holding literal: the same string, or
+// for a path the same route after normalizing parameters, as index-time
+// linking does ("/api/widgets/{id}" finds a constant "/api/widgets/<int:id>").
+func docConstantMatches(store graph.Store, literal string) ([]graph.Node, error) {
+	var out []graph.Node
+	err := store.ForEachNode(func(n graph.Node) bool {
+		if n.Kind == parse.KindConstant && docs.MatchLiteral(n.Props[parse.PropConstValue], literal) {
+			out = append(out, n)
+		}
+		return true
+	})
+	return out, err
 }
 
 // docLiteral returns the value a docs seed names by value: a route path

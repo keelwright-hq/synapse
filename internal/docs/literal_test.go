@@ -55,10 +55,11 @@ func TestDocsByConstantValueAndPath(t *testing.T) {
 	}
 	write("docs/assistant.md", "# Assistant\n\nRequests go to `POST /api/v1/ai/assistant-service/run`.\n")
 	write("docs/events.md", "# Events\n\nNot this: /api/v1/ai/assistant-service/run/v2 or orders.created.v2.\nPublishes \"orders.created\".\n")
+	write("docs/items.md", "# Items\n\nThe client reads `ITEM_PATH` for item lookups.\n")
 	write("docs/widgets.md", "# Widgets\n\nGET https://example.com/api/v1/widgets/{id}?full=true\nLegacy: /api/v0/legacy-export.\nAll enabled.\n")
 
 	store := memory.New()
-	for _, rel := range []string{"docs/assistant.md", "docs/events.md", "docs/widgets.md"} {
+	for _, rel := range []string{"docs/assistant.md", "docs/events.md", "docs/items.md", "docs/widgets.md"} {
 		res, err := docs.ParseFile(filepath.Join(root, rel), rel)
 		if err != nil {
 			t.Fatal(err)
@@ -78,6 +79,7 @@ func TestDocsByConstantValueAndPath(t *testing.T) {
 		"ASSISTANT_ENDPOINT": "/api/v1/ai/assistant-service/run",
 		"ORDERS_TOPIC":       "orders.created",
 		"LABEL":              "enabled",
+		"ITEM_PATH":          "/api/v2/items/<int:item_id>",
 	}
 	for name, v := range consts {
 		_ = store.PutNode(graph.Node{ID: graph.NodeID("const:src/client.ts#" + name), Kind: parse.KindConstant, Name: name, Path: "src/client.ts",
@@ -105,6 +107,8 @@ func TestDocsByConstantValueAndPath(t *testing.T) {
 		{"orders.created", []want{{"docs/events.md", "edge", 4}}},
 		// Route written with another parameter style, inside a full URL.
 		{"/api/v1/widgets/:id", []want{{"docs/widgets.md", "edge", 3}}},
+		// A constant written with another parameter style, documented by name.
+		{"/api/v2/items/{id}", []want{{"docs/items.md", "edge", 3}}},
 		// No route or constant holds it: Markdown text only.
 		{"/api/v0/legacy-export", []want{{"docs/widgets.md", "text", 4}}},
 	}
@@ -128,4 +132,36 @@ func TestDocsByConstantValueAndPath(t *testing.T) {
 			t.Errorf("%s: err = %v, want not found", seed, err)
 		}
 	}
+}
+
+// TestDocsValueSeedKeepsAmbiguityAndStoreErrors: a dotted or dashed name
+// looks like a value, but an ambiguous match must still list its candidates,
+// and a store failure must not read as "no docs".
+func TestDocsValueSeedKeepsAmbiguityAndStoreErrors(t *testing.T) {
+	store := memory.New()
+	for _, p := range []string{"a.go", "b.go"} {
+		_ = store.PutNode(graph.Node{ID: graph.NodeID("func:" + p + "#Foo.Bar"), Kind: parse.KindFunction, Name: "Foo.Bar", Path: p})
+	}
+	var amb *rank.AmbiguousError
+	if _, err := rank.DocsForSymbolWithRoots(store, "Foo.Bar", t.TempDir(), nil, 10); !errors.As(err, &amb) {
+		t.Fatalf("Foo.Bar: err = %v, want ambiguous candidates", err)
+	}
+
+	_ = store.PutNode(graph.Node{ID: "const:c.ts#TOPIC", Kind: parse.KindConstant, Name: "TOPIC", Path: "c.ts",
+		Props: map[string]string{parse.PropConstValue: "orders.created"}})
+	failing := inEdgesFails{Store: store}
+	for _, seed := range []string{"TOPIC", "orders.created"} {
+		_, err := rank.DocsForSymbolWithRoots(failing, seed, t.TempDir(), nil, 10)
+		if !errors.Is(err, errStoreDown) {
+			t.Errorf("%s: err = %v, want the store error", seed, err)
+		}
+	}
+}
+
+var errStoreDown = errors.New("store down")
+
+type inEdgesFails struct{ graph.Store }
+
+func (inEdgesFails) InEdges(graph.NodeID, graph.EdgeType) ([]graph.Edge, error) {
+	return nil, errStoreDown
 }

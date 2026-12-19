@@ -31,7 +31,9 @@
   `docs_for_symbol`) accepts a path, `GET /path`, a URL or a value such as
   `orders.created`. A value or path that no route or constant holds is searched
   as text in indexed Markdown (source `text`), which also finds docs in another
-  workspace member. Hits now carry a `line`. Example: with
+  workspace member. Hits now carry a `line`, and the text output prints
+  `path:line` (with the member name under `--workspace`) where it used to
+  print the node id; `--json` still has `id`, so scrape that instead. Example: with
   `const ASSISTANT_ENDPOINT = "/api/v1/ai/assistant-service/run"` and a doc
   line ``Requests go to `POST /api/v1/ai/assistant-service/run` ``, both
   `query docs ASSISTANT_ENDPOINT` and `query docs /api/v1/ai/assistant-service/run`
