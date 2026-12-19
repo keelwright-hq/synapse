@@ -21,6 +21,27 @@
   matched by constant name, so two apps with the same unqualified name in
   different modules mount only when referenced by their full name.
 
+- **`query docs` finds Markdown by a constant's value or a route path** (all
+  languages). Docs used to link only when they named a symbol, so
+  `query docs ASSISTANT_ENDPOINT` and `query docs /api/v1/ai/assistant-service/run`
+  were "not found" when the Markdown quoted only the path. Now `synapse index`
+  links a Markdown line to a string constant whose value it quotes and to a
+  route whose path it quotes (`{id}`, `:id` and `<int:id>` count as the same
+  parameter; a full URL counts by its path), and `query docs` (and MCP
+  `docs_for_symbol`) accepts a path, `GET /path`, a URL or a value such as
+  `orders.created`. A value or path that no route or constant holds is searched
+  as text in indexed Markdown (source `text`), which also finds docs in another
+  workspace member. Hits now carry a `line`. Example: with
+  `const ASSISTANT_ENDPOINT = "/api/v1/ai/assistant-service/run"` and a doc
+  line ``Requests go to `POST /api/v1/ai/assistant-service/run` ``, both
+  `query docs ASSISTANT_ENDPOINT` and `query docs /api/v1/ai/assistant-service/run`
+  print `[edge] docs/assistant.md:3 ...`. Limits: a value must be 5+ characters,
+  without spaces, and contain one of `/ . : @ -`, so plain words (`"enabled"`)
+  never link; a value shared by more than 5 constants does not link at index
+  time; matching is by whole token, so a prefix (`/api/v1/run` inside
+  `/api/v1/run/v2`) does not count; index-time links stay within one member;
+  a path built at runtime (`base + "/run"`) is not a value.
+
 - **Benchmark harness: route and C# tasks from the v0.6.0 retest** (Ruby,
   Python, C#). `bench/harness/fixture-mesh-retest` is a synthetic workspace: a
   Padrino-style Ruby `suggest-svc` mounted at `/api`, a Python `service-b`
