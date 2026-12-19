@@ -145,6 +145,27 @@
 
 ### Changed
 
+- **MCP tool definitions are shorter and say when to use Synapse instead of
+  Grep.** In a local `bench/harness/agent_run.py` pass, Claude Code with the
+  Synapse server loaded called it in only half the runs and still paid for
+  the tool definitions in every run. The server now sends instructions at
+  `initialize` that map questions to tools:
+
+  ```
+  - who calls, uses or breaks if X changes: affected
+  - what X calls or needs: dependencies
+  - how A reaches B: shortest_path
+  ```
+
+  Tool and argument descriptions were rewritten to name the question each
+  tool answers. What the model loads per run (instructions plus tool names,
+  descriptions and schemas, as JSON) went from 6,241 to 4,438 characters,
+  about 1,560 to 1,110 tokens at 4 characters per token; a test caps it at
+  4,600. All tools are now annotated read-only and not destructive (mcp-go
+  defaulted them to destructive). Not measured yet: whether agents call
+  Synapse more often or spend fewer tokens; that needs an `agent_run.py`
+  rerun.
+
 - **ASP.NET Core routes match paths case-insensitively** (C#). A route
   declared as `[Route("api/Inventory")]` did not match a call to
   `/api/inventory/{sku}`. Literal segments of routes in `.cs` files now
@@ -152,6 +173,13 @@
   framework still compare exactly. A C# controller with no `[Route]` whose
   action has a verb without a template (`[HttpGet] Index()`) is now read as
   conventionally routed instead of a route at `/`.
+
+### Removed
+
+- **MCP tools `find_references`, `list_providers` and `list_consumers`.**
+  Each duplicated a tool that stays: use `affected` (depth 1 returns the same
+  callers, plus other uses, grouped by file) and `resolve_api` (returns
+  providers and consumers together). The CLI is unchanged.
 
 ### Fixed
 

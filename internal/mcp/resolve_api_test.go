@@ -58,10 +58,8 @@ func TestMCPResolveAPIWorkspaceOpenAPIandGRPC(t *testing.T) {
 
 	list := s.HandleMessage(context.Background(), []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
 	listBody, _ := json.Marshal(list)
-	for _, tool := range []string{"resolve_api", "list_providers", "list_consumers"} {
-		if !strings.Contains(string(listBody), tool) {
-			t.Fatalf("missing tool %q: %s", tool, listBody)
-		}
+	if !strings.Contains(string(listBody), "resolve_api") {
+		t.Fatalf("missing tool resolve_api: %s", listBody)
 	}
 
 	// OpenAPI resolve_api
@@ -108,36 +106,5 @@ func TestMCPResolveAPIWorkspaceOpenAPIandGRPC(t *testing.T) {
 	}
 	if !strings.Contains(text, "repo://") {
 		t.Fatalf("grpc resolve missing repo://: %s", text)
-	}
-
-	call = s.HandleMessage(context.Background(), []byte(mustJSON(t, map[string]any{
-		"jsonrpc": "2.0",
-		"id":      12,
-		"method":  "tools/call",
-		"params": map[string]any{
-			"name":      "list_providers",
-			"arguments": map[string]any{"operation": "GET /users"},
-		},
-	})))
-	body, _ = json.Marshal(call)
-	if !strings.Contains(string(body), "providers") {
-		t.Fatalf("list_providers: %s", body)
-	}
-
-	call = s.HandleMessage(context.Background(), []byte(mustJSON(t, map[string]any{
-		"jsonrpc": "2.0",
-		"id":      13,
-		"method":  "tools/call",
-		"params": map[string]any{
-			"name":      "list_consumers",
-			"arguments": map[string]any{"operation": "GET /users"},
-		},
-	})))
-	body, _ = json.Marshal(call)
-	if !strings.Contains(string(body), "consumers") {
-		t.Fatalf("list_consumers: %s", body)
-	}
-	if !strings.Contains(string(body), "repo://worker/") {
-		t.Fatalf("list_consumers missing worker: %s", body)
 	}
 }

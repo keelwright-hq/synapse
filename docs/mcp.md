@@ -75,21 +75,29 @@ For cross-repo, use the same `--workspace` / `--data-dir` args as the Cursor wor
 
 ## Tools
 
-| Tool | Purpose |
+The server sends short instructions at `initialize` that say which tool
+answers which question and when to use Grep instead. Claude Code and other
+clients put them in the model's system prompt. All tools are annotated
+read-only.
+
+| Tool | Answers |
 |------|---------|
-| `get_symbol` | Fetch a node by `repo://` URI, Phase-1 id, or unique name |
-| `find_references` | Incoming call edges to a symbol |
-| `get_neighborhood` | Ranked neighborhood with optional depth/budget/`explain`. Unresolved calls (builtins, library calls) are named in `external`, not listed as hits, unless `include_external` is true |
+| `affected` | Who calls, uses or breaks if a symbol or route changes: callers (also over HTTP), event senders, references, subclasses and implementers, grouped by file (a type includes its members; a nested function's use also counts for the function that defines it) |
+| `dependencies` | What a symbol or route calls (also over HTTP), sends events to, references, inherits or implements, grouped by file (a function includes its nested functions and closures) |
+| `shortest_path` | Fewest-hop chain from one symbol to another |
+| `get_neighborhood` | Ranked callers, callees and related code with optional depth/budget/`explain`. Unresolved calls (builtins, library calls) are named in `external`, not listed as hits, unless `include_external` is true |
+| `resolve_api` | Handlers (`providers`) and callers (`consumers`) of an API operation: HTTP routes found in code, OpenAPI, GraphQL, gRPC |
 | `search_graph` | Substring search over node ids/names |
-| `resolve_api` | Resolve a contract operation to providers + consumers |
-| `list_providers` | Symbols that **implement** a contract operation |
-| `list_consumers` | Symbols that **consume** a contract operation |
+| `get_symbol` | One node by name, `repo://` URI or id |
+| `docs_for_symbol` | Doc edges + `props.doc` snippets for a symbol, route path or constant value; Markdown that quotes the value counts (`source: "text"` when found by text search, which also covers other workspace members) |
 | `co_changes` | Top git `co_committed` neighbors for a file/symbol (Phase 3) |
 | `hot_paths` | Runtime `observed_calls` hot paths (Phase 3) |
-| `docs_for_symbol` | Doc edges + `props.doc` snippets for a symbol, route path or constant value; Markdown that quotes the value counts (`source: "text"` when found by text search, which also covers other workspace members) |
-| `affected` | Code that calls, triggers (sends an event to), references, inherits from or implements a symbol, grouped by file (a type includes its members; a nested function's use also counts for the function that defines it) |
-| `dependencies` | Code a symbol calls, triggers (by sending an event), references, inherits from or implements, grouped by file (a function includes its nested functions and closures) |
-| `shortest_path` | Fewest-hop dependency chain from one symbol to another |
+
+Removed in this release: `find_references` (use `affected` with the default
+`depth` 1, which returns the same callers plus other uses, grouped by file),
+and `list_providers` / `list_consumers` (use `resolve_api`, which returns
+both sides). Each tool definition costs tokens on every agent run whether
+or not it is called; `internal/mcp/definitions_test.go` caps the total.
 
 What these three walk, and how Swift calls through typed values resolve:
 [impact-queries.md](impact-queries.md).
@@ -128,7 +136,6 @@ resolve_api query="GET /users"
 → consumers: repo://worker/svc/handler.go#func:FetchUsers (path_literal)
 ```
 
-`list_providers` / `list_consumers` take the same operation query and return only one side.
 
 ## Resources
 

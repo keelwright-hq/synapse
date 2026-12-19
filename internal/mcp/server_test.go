@@ -45,8 +45,7 @@ func TestToolsAgainstFixtureGraph(t *testing.T) {
 	})))
 	listBody, _ := json.Marshal(listRes)
 	for _, want := range []string{
-		"get_symbol", "find_references", "get_neighborhood", "search_graph",
-		"resolve_api", "list_providers", "list_consumers",
+		"get_symbol", "get_neighborhood", "search_graph", "resolve_api",
 		"co_changes", "hot_paths", "docs_for_symbol",
 		"affected", "dependencies", "shortest_path",
 	} {

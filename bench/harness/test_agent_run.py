@@ -29,7 +29,7 @@ RESULT = {
 }
 
 
-def stream(result=RESULT, mcp_status="connected", tools=("Grep", "mcp__synapse__list_consumers", "Read")):
+def stream(result=RESULT, mcp_status="connected", tools=("Grep", "mcp__synapse__affected", "Read")):
     evs = [{"type": "system", "subtype": "init", "mcp_servers": [{"name": "synapse", "status": mcp_status}] if mcp_status else []}]
     for t in tools:
         evs.append({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": t, "input": {}}]}})
