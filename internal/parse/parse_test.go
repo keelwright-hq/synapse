@@ -1235,3 +1235,67 @@ public record Admin(string Name, Role Role) : User(Name);
 		t.Errorf("record type refs = %q", got)
 	}
 }
+
+func TestCSharpAttributeConstraintNameofRefs(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "Repo.cs")
+	mustWrite(t, path, `
+namespace Shop;
+[Audited, Shop.Meta.Tagged("x"), Validator<Order>]
+public class Repo<T, TKey> where T : class, IEntity, new() where TKey : IKey<Line> {
+    [JsonPropertyName("n")] public string Name { get; set; }
+    [HttpGet("{id}")]
+    [return: Checked]
+    public T Get<U>([FromRoute] TKey id, [Bound(typeof(Binder))] U u) where U : IThing {
+        var a = nameof(Order);
+        var b = nameof(Invoice.Total);
+        var c = nameof(Shop.Models.Receipt.Id);
+        var d = nameof(id);
+        var e = nameof(Get);
+        var f = nameof(Name);
+        var g = nameof(request.Command.Id);
+        var h = nameof(List<Order>);
+        var Local = 1;
+        var i = nameof(Local);
+        return default;
+    }
+}
+[assembly: InternalsVisibleTo("Shop.Tests")]
+`)
+	res, err := parse.ParseFile(parse.NewRegistry(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	props := map[graph.NodeID]map[string]string{}
+	for _, n := range res.Nodes {
+		props[n.ID] = n.Props
+	}
+	for _, e := range res.Edges {
+		if e.Type == parse.EdgeCalls && e.To == "symbol:nameof" {
+			t.Errorf("nameof recorded as a call from %s", e.From)
+		}
+	}
+	typ := graph.NodeID("type:" + path + "#Repo")
+	get := graph.NodeID("method:" + path + "#Repo.Get(TKey,U)")
+	mod := graph.NodeID("module:" + path)
+	for _, c := range []struct {
+		id         graph.NodeID
+		prop, want string
+	}{
+		// Class and property attributes belong to the type; the attribute's
+		// own type arguments are ordinary uses.
+		{typ, parse.PropAttrRefs, "Audited,Tagged,Validator,JsonPropertyName"},
+		{typ, parse.PropTypeRefs, "Order,IEntity,IKey,Line"},
+		// `where T :` names no constant.
+		{typ, parse.PropConstRefs, ""},
+		// Method, return and parameter attributes belong to the method.
+		{get, parse.PropAttrRefs, "HttpGet,Checked,FromRoute,Bound"},
+		{get, parse.PropNameofRefs, "Order,Invoice,Receipt,List"},
+		{get, parse.PropTypeRefs, "TKey,Binder,IThing,Invoice,Shop,Order"},
+		{mod, parse.PropAttrRefs, "InternalsVisibleTo"},
+	} {
+		if got := props[c.id][c.prop]; got != c.want {
+			t.Errorf("%s %s = %q, want %q", c.id, c.prop, got, c.want)
+		}
+	}
+}

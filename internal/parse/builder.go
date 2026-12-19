@@ -18,6 +18,9 @@ type builder struct {
 	// csMembers holds the property and field names a C# file declares, so
 	// `Configuration.GetSection()` on a declared property is not a type use.
 	csMembers map[string]bool
+	// csMethods holds the method names a C# file declares, so
+	// `nameof(GetOrders)` is not read as a type.
+	csMethods map[string]bool
 }
 
 func newBuilder(path string, src []byte) *builder {

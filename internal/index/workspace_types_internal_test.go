@@ -65,3 +65,49 @@ func TestLinkWorkspaceCallsKeepsPlaceholderWithoutOverlayEdge(t *testing.T) {
 		t.Fatalf("orphan placeholder kept: err=%v", err)
 	}
 }
+
+// An attribute declared in another workspace member links through the
+// overlay, with the Attribute suffix tried first.
+func TestLinkWorkspaceTypesAttributeRefs(t *testing.T) {
+	put := func(s graph.Store, n graph.Node) {
+		t.Helper()
+		if err := s.PutNode(n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shared, app := memory.New(), memory.New()
+	put(shared, graph.Node{ID: "package:src/AuditedAttribute.cs#Shared.Audit", Kind: parse.KindPackage, Name: "Shared.Audit", Path: "src/AuditedAttribute.cs"})
+	attr := graph.Node{ID: "type:src/AuditedAttribute.cs#AuditedAttribute", Kind: parse.KindType, Name: "AuditedAttribute", Path: "src/AuditedAttribute.cs",
+		Props: map[string]string{uri.PropKey: "repo://shared/src/AuditedAttribute.cs#type:AuditedAttribute"}}
+	put(shared, attr)
+	put(shared, graph.Node{ID: "type:src/Audited.cs#Audited", Kind: parse.KindType, Name: "Audited", Path: "src/Audited.cs",
+		Props: map[string]string{uri.PropKey: "repo://shared/src/Audited.cs#type:Audited"}})
+
+	put(app, graph.Node{ID: "import:src/Svc.cs#Shared.Audit", Kind: parse.KindImport, Name: "Shared.Audit", Path: "src/Svc.cs"})
+	user := graph.Node{ID: "type:src/Svc.cs#Svc", Kind: parse.KindType, Name: "Svc", Path: "src/Svc.cs",
+		Props: map[string]string{parse.PropAttrRefs: "Audited,HttpGet", uri.PropKey: "repo://app/src/Svc.cs#type:Svc"}}
+	put(app, user)
+
+	overlay := memory.New()
+	stats, err := LinkWorkspaceTypes([]WorkspaceMember{{Name: "shared", Store: shared}, {Name: "app", Store: app}}, overlay)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.TypeEdges != 1 {
+		t.Fatalf("type edges = %d, want 1", stats.TypeEdges)
+	}
+	if _, err := app.GetNode(ExternalTypeID("HttpGet")); err != graph.ErrNotFound {
+		t.Fatalf("HttpGet stub: err=%v", err)
+	}
+	var to []string
+	all, err := overlay.OutEdges(graph.NodeID(user.Props[uri.PropKey]), parse.EdgeReferences)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range all {
+		to = append(to, string(e.To))
+	}
+	if want := attr.Props[uri.PropKey]; len(to) != 1 || to[0] != want {
+		t.Fatalf("overlay refs = %v, want %s", to, want)
+	}
+}
