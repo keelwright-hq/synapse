@@ -22,3 +22,4 @@ coverage.out
 # Claude Code: personal settings and the maintainer's private Project kit
 .claude/settings.local.json
 .claude/project/
+__pycache__/

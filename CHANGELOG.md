@@ -31,6 +31,25 @@
   a property or method declared in another file links when a repo type has
   that name. The first `index` after upgrading re-parses every file.
 
+- **A real-agent token check for the benchmark harness.** `run.py` estimates
+  tokens from scripted commands at 4 characters per token; no agent is involved.
+  `bench/harness/agent_run.py` asks Claude Code itself. For each task in the
+  three mesh task files it runs `claude -p` twice with the same model: once
+  with only Read, Grep and Glob, once with those plus the Synapse MCP server.
+  It records the token counts Claude Code reports (input, output, cache write,
+  cache read), its cost estimate, turns, the tools called, and how many
+  answer-key items the final answer names:
+
+  ```
+  python3 bench/harness/agent_run.py --model sonnet --runs 3
+  python3 bench/harness/agent_run.py --model sonnet --dry-run   # print the commands only
+  ```
+
+  It runs on your machine with your signed-in Claude Code and spends your
+  usage; it needs no API key and does not run in CI. Limits: three small
+  synthetic meshes, one author for questions and keys, answers scored by name
+  match, and LLM runs vary, so use `--runs` above 1. No recorded run yet.
+
 - **Java and Kotlin record the types they use** (Java, Kotlin). `query affected Store`
   on a Java interface returned no files; Java and Kotlin set no type references.
   Now field, property and parameter types, return types, locals, `new Store()`
