@@ -26,7 +26,8 @@
       "path": "go/sample/greet.go",
       "props": {
         "end_line": "22",
-        "start_line": "18"
+        "start_line": "18",
+        "var_types": "g:Greeter"
       }
     },
     {
@@ -44,7 +45,8 @@
         "doc": "Greet prints a personalized hello.",
         "end_line": "16",
         "receiver": "Greeter",
-        "start_line": "13"
+        "start_line": "13",
+        "var_types": "g:Greeter"
       }
     },
     {

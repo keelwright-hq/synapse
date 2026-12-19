@@ -161,6 +161,35 @@
 
 ### Fixed
 
+- **Go method calls through a receiver, parameter or local link** (Go).
+  `idx.resolveTypeEdges(...)` inside an `Indexer` method gave no calls edge,
+  so `affected resolveTypeEdges` listed 0 files. Now a call `x.M()` links to
+  `T.M` when `x` is the method's receiver, a parameter declared `T`, `*T` or
+  `T[...]`, or a local made with `var x T`, `x := T{...}` or `x := &T{...}`,
+  and `T` is a type of the caller's own package. Indexing this repository at
+  e8f14b5 gives 416 more calls edges than before (and 35 references edges
+  from the next item); no edge that resolved before changes target. Example:
+  `synapse query affected Indexer.resolveTypeEdges` lists
+  `Indexer.resolveCalls`. Limits: a value whose type is in another package
+  (`s graph.Store`), a field chain (`idx.store.PutNode`), a local from a
+  function result (`x := NewT()`) and calls through an interface are still
+  resolved by name only, as before.
+- **A Go function used as a value is a reference** (Go). A function passed
+  or stored without being called (`Language{ExtractSource: extractClojure}`,
+  `http.HandleFunc("/", handler)`, `run(handlers.Serve)`) had no edge to it.
+  Now it gets a `references` edge from the function (or package-level var)
+  that uses it, so `synapse query affected extractClojure` lists
+  `NewRegistry` in `internal/parse/registry.go`. A bare name links to the one
+  function of that name in the same package, `pkg.Func` to the one in a
+  package named `pkg`. Limits: method values (`idx.handle`) are not linked.
+- **`Type.Method` seeds resolve** (all languages). `query affected
+  ITenantStore.Find` answered `not found`; only a bare name (often ambiguous)
+  or the full ID worked. Now a seed `Type.Member` matches the declaration it
+  names, also written `Type::member`, `(*Type).Method` (Go) or with a
+  trailing `()`, and `Inner.run` finds `Outer.Inner.run` when nothing matches
+  exactly. Overloads (`Find(string)`, `Find(int)`) are still listed as an
+  ambiguous choice. A bare name that matches a declaration still wins over
+  this lookup.
 - **Index errors name the workspace member** (all languages). In
   `index --workspace`, a failed file used to log `path=api/schema.graphql`
   with no member, and each member logged `msg="index complete"`, which read

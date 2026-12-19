@@ -97,6 +97,7 @@ func walkGo(b *builder, n *tree_sitter.Node, file graph.NodeID, st *goFile, curr
 			// A name the function declares (parameter, receiver, local) shadows
 			// any package constant of that name, so it is not a constant use.
 			b.dropListValues(id, PropConstRefs, goDeclaredNames(b, n))
+			goVarTypes(b, id, n)
 			return
 		}
 
@@ -124,6 +125,7 @@ func walkGo(b *builder, n *tree_sitter.Node, file graph.NodeID, st *goFile, curr
 			// A name the function declares (parameter, receiver, local) shadows
 			// any package constant of that name, so it is not a constant use.
 			b.dropListValues(id, PropConstRefs, goDeclaredNames(b, n))
+			goVarTypes(b, id, n)
 			return
 		}
 
@@ -510,4 +512,110 @@ func containsGoFuncLiteral(n *tree_sitter.Node) bool {
 		}
 	}
 	return false
+}
+
+// goVarTypes records "name:Type" pairs (PropVarTypes) on the function or
+// method fn for the receiver, the parameters and the locals whose type is a
+// type of the same package: `x T`, `x *T`, `x T[int]`, `var x T`,
+// `x := T{...}` and `x := &T{...}`. A call `x.Method()` then resolves to T's
+// method. Package-qualified types (`x pkg.T`) are left out: the method's
+// package is not known from the name alone.
+func goVarTypes(b *builder, id graph.NodeID, fn *tree_sitter.Node) {
+	add := func(name *tree_sitter.Node, typ string) {
+		if name == nil || typ == "" {
+			return
+		}
+		if n := b.text(name); n != "" && n != "_" {
+			b.addListProp(id, PropVarTypes, n+":"+typ)
+		}
+	}
+	addNames := func(n *tree_sitter.Node, typ string) {
+		for i := uint(0); i < n.NamedChildCount(); i++ {
+			if n.FieldNameForNamedChild(uint32(i)) == "name" {
+				add(n.NamedChild(i), typ)
+			}
+		}
+	}
+	walkNamed(fn, func(n *tree_sitter.Node) {
+		switch n.Kind() {
+		case "parameter_declaration":
+			// A variadic ...T is a slice, not a T, so it is left out.
+			addNames(n, goLocalTypeName(b, field(n, "type")))
+		case "var_spec":
+			if typ := field(n, "type"); typ != nil {
+				addNames(n, goLocalTypeName(b, typ))
+				return
+			}
+			if right := field(n, "value"); right != nil {
+				goPairTypes(b, n, right, add, true)
+			}
+		case "short_var_declaration":
+			if left, right := field(n, "left"), field(n, "right"); left != nil && right != nil {
+				goPairTypes(b, left, right, add, false)
+			}
+		}
+	})
+}
+
+// goPairTypes pairs the names on the left of `x, y := a, b` (or a var spec
+// without a type) with composite literal values on the right.
+func goPairTypes(b *builder, left, right *tree_sitter.Node, add func(*tree_sitter.Node, string), spec bool) {
+	var names []*tree_sitter.Node
+	for i := uint(0); i < left.NamedChildCount(); i++ {
+		if spec && left.FieldNameForNamedChild(uint32(i)) != "name" {
+			continue
+		}
+		if c := left.NamedChild(i); c.Kind() == "identifier" {
+			names = append(names, c)
+		}
+	}
+	var values []*tree_sitter.Node
+	for i := uint(0); i < right.NamedChildCount(); i++ {
+		values = append(values, right.NamedChild(i))
+	}
+	if right.Kind() != "expression_list" {
+		values = []*tree_sitter.Node{right}
+	}
+	if len(names) != len(values) {
+		return
+	}
+	for i, v := range values {
+		if v.Kind() == "unary_expression" && v.NamedChildCount() == 1 && strings.HasPrefix(b.text(v), "&") {
+			v = v.NamedChild(0)
+		}
+		if v.Kind() == "composite_literal" {
+			add(names[i], goLocalTypeName(b, field(v, "type")))
+		}
+	}
+}
+
+// goLocalTypeName returns T for the type T, *T or T[...], or "" for any other
+// type (pkg.T, []T, map, func, interface).
+func goLocalTypeName(b *builder, t *tree_sitter.Node) string {
+	if t == nil {
+		return ""
+	}
+	if t.Kind() == "pointer_type" && t.NamedChildCount() == 1 {
+		t = t.NamedChild(0)
+	}
+	if t.Kind() == "generic_type" {
+		t = field(t, "type")
+		if t == nil {
+			return ""
+		}
+	}
+	if t.Kind() == "type_identifier" && !goPredeclaredTypes[b.text(t)] {
+		return b.text(t)
+	}
+	return ""
+}
+
+// goPredeclaredTypes have no methods to resolve a call against.
+var goPredeclaredTypes = map[string]bool{
+	"any": true, "bool": true, "byte": true, "comparable": true,
+	"complex64": true, "complex128": true, "error": true,
+	"float32": true, "float64": true, "int": true, "int8": true,
+	"int16": true, "int32": true, "int64": true, "rune": true,
+	"string": true, "uint": true, "uint8": true, "uint16": true,
+	"uint32": true, "uint64": true, "uintptr": true,
 }
