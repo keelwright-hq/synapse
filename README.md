@@ -226,7 +226,7 @@ synapse query neighborhood 'repo://worker/svc/handler.go#func:Handle' \
 synapse mcp --workspace . --data-dir .synapse
 ```
 
-Details: [docs/workspace.md](docs/workspace.md). Cross-repo MCP tools (`resolve_api`, `list_providers`, `list_consumers`): [docs/mcp.md](docs/mcp.md).
+Details: [docs/workspace.md](docs/workspace.md). Cross-repo MCP tool (`resolve_api`): [docs/mcp.md](docs/mcp.md).
 
 ## Cross-service HTTP linking (beta)
 

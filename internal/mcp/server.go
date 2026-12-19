@@ -72,10 +72,39 @@ func New(opts Options) *server.MCPServer {
 		buildinfo.Version,
 		server.WithToolCapabilities(false),
 		server.WithResourceCapabilities(true, false),
+		server.WithInstructions(Instructions),
 	)
 	registerTools(s, opts)
 	registerResources(s, opts)
 	return s
+}
+
+// Instructions go to the client at initialize; Claude Code and other clients
+// put them in the model's system prompt. They say when to call Synapse
+// instead of Grep, because tool definitions alone left an agent grepping in
+// half of the bench/harness/agent_run.py runs (SYN-143). Every character here
+// is paid on every run: keep it short.
+const Instructions = `Synapse indexes this code's calls, imports, type uses, HTTP routes and events, across all workspace repos. For how code connects, call it before Grep or Read: one call replaces a grep-and-read loop.
+- who calls, uses or breaks if X changes: affected
+- what X calls or needs: dependencies
+- how A reaches B: shortest_path
+- code to read around X: get_neighborhood
+- which services serve or call an API: resolve_api
+- find a name: search_graph
+Results give paths and lines; Read only those. Grep for text (strings, comments, config).`
+
+// symbolArg describes every argument that names a graph node.
+const symbolArg = "Name, repo:// URI, route (GET /x) or constant value"
+
+// readOnly marks a tool as a read-only, closed-world query. mcp-go defaults
+// to destructive and open-world.
+func readOnly() mcp.ToolOption {
+	return func(t *mcp.Tool) {
+		t.Annotations.ReadOnlyHint = mcp.ToBoolPtr(true)
+		t.Annotations.DestructiveHint = mcp.ToBoolPtr(false)
+		t.Annotations.IdempotentHint = mcp.ToBoolPtr(true)
+		t.Annotations.OpenWorldHint = mcp.ToBoolPtr(false)
+	}
 }
 
 // ServeStdio runs the server over stdin/stdout.
@@ -85,8 +114,9 @@ func ServeStdio(s *server.MCPServer) error {
 
 func registerTools(s *server.MCPServer, opts Options) {
 	getSymbol := mcp.NewTool("get_symbol",
-		mcp.WithDescription("Fetch a graph node by repo:// URI, Phase-1 id, or unique name"),
-		mcp.WithString("symbol", mcp.Required(), mcp.Description("repo:// URI, node id, symbol name, route (GET /api/x or /api/x), or a string constant's value; an ambiguous name returns ranked candidates to pick from")),
+		mcp.WithDescription("One node: kind, file, lines, props"),
+		readOnly(),
+		mcp.WithString("symbol", mcp.Required(), mcp.Description(symbolArg)),
 	)
 	s.AddTool(getSymbol, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		sym, err := req.RequireString("symbol")
@@ -109,39 +139,15 @@ func registerTools(s *server.MCPServer, opts Options) {
 		return jsonResult(node)
 	})
 
-	findRefs := mcp.NewTool("find_references",
-		mcp.WithDescription("Find incoming call edges to a symbol"),
-		mcp.WithString("symbol", mcp.Required(), mcp.Description("repo:// URI, node id, symbol name, route (GET /api/x or /api/x), or a string constant's value; an ambiguous name returns ranked candidates to pick from")),
-	)
-	s.AddTool(findRefs, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		sym, err := req.RequireString("symbol")
-		if err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
-		}
-		store, _, closeFn, err := opts.acquireSession()
-		if err != nil {
-			return toolErr(err), nil
-		}
-		defer closeFn()
-		id, err := rank.ResolveSeed(store, sym)
-		if err != nil {
-			return toolErr(err), nil
-		}
-		edges, err := rank.FindReferences(store, id, "")
-		if err != nil {
-			return toolErr(err), nil
-		}
-		return jsonResult(edges)
-	})
-
 	getNeighborhood := mcp.NewTool("get_neighborhood",
-		mcp.WithDescription("Ranked neighborhood context around a symbol"),
-		mcp.WithString("symbol", mcp.Required(), mcp.Description("repo:// URI, node id, symbol name, route (GET /api/x or /api/x), or a string constant's value; an ambiguous name returns ranked candidates to pick from")),
-		mcp.WithNumber("depth", mcp.Description("Traversal depth (default 2)")),
-		mcp.WithNumber("max_nodes", mcp.Description("Max nodes (default 32)")),
-		mcp.WithNumber("budget", mcp.Description("Character budget (0 = unlimited)")),
-		mcp.WithBoolean("explain", mcp.Description("Include per-family score breakdown")),
-		mcp.WithBoolean("include_external", mcp.Description("List unresolved calls (builtins, library calls such as fetch or append) as hits; by default they are left out and the seed's direct ones are named in external")),
+		mcp.WithDescription("Ranked callers, callees and related code around a symbol, with snippets"),
+		readOnly(),
+		mcp.WithString("symbol", mcp.Required(), mcp.Description(symbolArg)),
+		mcp.WithNumber("depth", mcp.Description("Default 2")),
+		mcp.WithNumber("max_nodes", mcp.Description("Default 32")),
+		mcp.WithNumber("budget", mcp.Description("Max output chars; 0 = no limit")),
+		mcp.WithBoolean("explain", mcp.Description("Add score breakdown")),
+		mcp.WithBoolean("include_external", mcp.Description("List library and builtin calls as hits, not only in external")),
 	)
 	s.AddTool(getNeighborhood, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		sym, err := req.RequireString("symbol")
@@ -178,9 +184,10 @@ func registerTools(s *server.MCPServer, opts Options) {
 	})
 
 	coChanges := mcp.NewTool("co_changes",
-		mcp.WithDescription("Top git co-change neighbors for a file or symbol. The explain field gives commit counts and the reasons files were left out (single-file or bulk commits, below min support, shallow clone)."),
-		mcp.WithString("path", mcp.Required(), mcp.Description("repo:// URI, file path, or symbol")),
-		mcp.WithNumber("limit", mcp.Description("Max results (default 20)")),
+		mcp.WithDescription("Files most often committed with a file or symbol (git); explain says why files were left out"),
+		readOnly(),
+		mcp.WithString("path", mcp.Required(), mcp.Description("File path, repo:// URI or symbol")),
+		mcp.WithNumber("limit", mcp.Description("Default 20")),
 	)
 	s.AddTool(coChanges, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		path, err := req.RequireString("path")
@@ -205,9 +212,10 @@ func registerTools(s *server.MCPServer, opts Options) {
 	})
 
 	hotPaths := mcp.NewTool("hot_paths",
-		mcp.WithDescription("Runtime observed_calls hot paths for a symbol (Phase 3)"),
-		mcp.WithString("symbol", mcp.Required(), mcp.Description("repo:// URI, node id, symbol name, route (GET /api/x or /api/x), or a string constant's value; an ambiguous name returns ranked candidates to pick from")),
-		mcp.WithNumber("limit", mcp.Description("Max results (default 20)")),
+		mcp.WithDescription("Runtime call paths for a symbol from traces loaded with synapse otel ingest"),
+		readOnly(),
+		mcp.WithString("symbol", mcp.Required(), mcp.Description(symbolArg)),
+		mcp.WithNumber("limit", mcp.Description("Default 20")),
 	)
 	s.AddTool(hotPaths, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		sym, err := req.RequireString("symbol")
@@ -228,9 +236,10 @@ func registerTools(s *server.MCPServer, opts Options) {
 	})
 
 	docsForSymbol := mcp.NewTool("docs_for_symbol",
-		mcp.WithDescription("Documentation tied to a symbol, route path or constant value: doc comments (source prop), Markdown linked at index time (edge), and Markdown that contains the path or value as text (text)"),
-		mcp.WithString("symbol", mcp.Required(), mcp.Description("repo:// URI, node id, symbol name, route (GET /api/x or /api/x), or a string value such as orders.created; for a constant, Markdown quoting its value counts too; an ambiguous name returns ranked candidates to pick from")),
-		mcp.WithNumber("limit", mcp.Description("Max results (default 20)")),
+		mcp.WithDescription("Doc comments and Markdown that link to or quote a symbol, route or constant value"),
+		readOnly(),
+		mcp.WithString("symbol", mcp.Required(), mcp.Description(symbolArg)),
+		mcp.WithNumber("limit", mcp.Description("Default 20")),
 	)
 	s.AddTool(docsForSymbol, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		sym, err := req.RequireString("symbol")
@@ -254,15 +263,16 @@ func registerTools(s *server.MCPServer, opts Options) {
 		name, desc string
 		query      func(graph.Store, graph.NodeID, int, int) (rank.ImpactResult, error)
 	}{
-		{"affected", "Code that calls, triggers (sends an event to), references, inherits from or implements a symbol, grouped by file; every type on the walk includes its members, also those in Swift extensions; a use inside a nested function also counts for the function that defines it", rank.Affected},
-		{"dependencies", "Code a symbol (and a type's members) calls, triggers (by sending an event), references, inherits from or implements, grouped by file; a function includes its nested functions and closures", rank.Dependencies},
+		{"affected", "Who calls, uses or breaks if a symbol or route changes: callers (also over HTTP), event senders, references, subclasses, implementers; grouped by file with lines. A type includes its members", rank.Affected},
+		{"dependencies", "What a symbol or route calls (also over HTTP), sends events to, references, inherits or implements; grouped by file with lines. A function includes its closures", rank.Dependencies},
 	} {
 		query := tool.query
 		s.AddTool(mcp.NewTool(tool.name,
 			mcp.WithDescription(tool.desc),
-			mcp.WithString("symbol", mcp.Required(), mcp.Description("repo:// URI, node id, symbol name, route (GET /api/x or /api/x), or a string constant's value; an ambiguous name returns ranked candidates to pick from")),
-			mcp.WithNumber("depth", mcp.Description("Hops to follow (default 1)")),
-			mcp.WithNumber("limit", mcp.Description("Max files (default 100)")),
+			readOnly(),
+			mcp.WithString("symbol", mcp.Required(), mcp.Description(symbolArg)),
+			mcp.WithNumber("depth", mcp.Description("Hops, default 1")),
+			mcp.WithNumber("limit", mcp.Description("Max files, default 100")),
 		), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			sym, err := req.RequireString("symbol")
 			if err != nil {
@@ -287,10 +297,11 @@ func registerTools(s *server.MCPServer, opts Options) {
 	}
 
 	shortestPath := mcp.NewTool("shortest_path",
-		mcp.WithDescription("Fewest-hop calls/references/inherits chain from one symbol to another; a type target is reached at any of its members. Hops include contains steps from a type into its methods; each step carries its edge type"),
-		mcp.WithString("from", mcp.Required(), mcp.Description("repo:// URI, node id, symbol name, route (GET /api/x or /api/x), or a string constant's value; an ambiguous name returns ranked candidates to pick from")),
-		mcp.WithString("to", mcp.Required(), mcp.Description("repo:// URI, node id, symbol name, route (GET /api/x or /api/x), or a string constant's value; an ambiguous name returns ranked candidates to pick from")),
-		mcp.WithNumber("max_hops", mcp.Description("Longest path to search (default 8)")),
+		mcp.WithDescription("Fewest-hop chain of calls, references and inherits from one symbol to another, with each edge type"),
+		readOnly(),
+		mcp.WithString("from", mcp.Required(), mcp.Description(symbolArg)),
+		mcp.WithString("to", mcp.Required(), mcp.Description(symbolArg)),
+		mcp.WithNumber("max_hops", mcp.Description("Default 8")),
 	)
 	s.AddTool(shortestPath, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		fromArg, err := req.RequireString("from")
@@ -322,9 +333,10 @@ func registerTools(s *server.MCPServer, opts Options) {
 	})
 
 	searchGraph := mcp.NewTool("search_graph",
-		mcp.WithDescription("Search graph nodes by id/name substring"),
-		mcp.WithString("query", mcp.Required(), mcp.Description("Substring to match")),
-		mcp.WithNumber("limit", mcp.Description("Max results (default 20)")),
+		mcp.WithDescription("Symbols, files and routes whose name or id contains a substring"),
+		readOnly(),
+		mcp.WithString("query", mcp.Required(), mcp.Description("Substring")),
+		mcp.WithNumber("limit", mcp.Description("Default 20")),
 	)
 	s.AddTool(searchGraph, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		q, err := req.RequireString("query")
@@ -345,8 +357,9 @@ func registerTools(s *server.MCPServer, opts Options) {
 	})
 
 	resolveAPI := mcp.NewTool("resolve_api",
-		mcp.WithDescription("Resolve a contract operation to providers and consumers across repos"),
-		mcp.WithString("query", mcp.Required(), mcp.Description("repo:// URI, operation id, GET /path, or grpc method")),
+		mcp.WithDescription("Handlers and callers of an API operation across repos: HTTP routes in code, OpenAPI, GraphQL, gRPC"),
+		readOnly(),
+		mcp.WithString("query", mcp.Required(), mcp.Description("GET /path, operation id, gRPC method or repo:// URI")),
 	)
 	s.AddTool(resolveAPI, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		q, err := req.RequireString("query")
@@ -366,59 +379,7 @@ func registerTools(s *server.MCPServer, opts Options) {
 		return jsonResult(res)
 	})
 
-	listProviders := mcp.NewTool("list_providers",
-		mcp.WithDescription("List symbols that implement a contract operation"),
-		mcp.WithString("operation", mcp.Required(), mcp.Description("repo:// URI, operation id, GET /path, or grpc method")),
-	)
-	s.AddTool(listProviders, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		opQuery, err := req.RequireString("operation")
-		if err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
-		}
-		store, openWarnings, closeFn, err := opts.acquireSession()
-		if err != nil {
-			return toolErr(err), nil
-		}
-		defer closeFn()
-		res, err := rank.ResolveAPI(store, opQuery)
-		if err != nil {
-			return toolErr(err), nil
-		}
-		payload := map[string]any{
-			"operation": res.Operation,
-			"repo_uri":  res.RepoURI,
-			"providers": res.Providers,
-			"warnings":  mergeWarnings(openWarnings, takeFedWarnings(store)),
-		}
-		return jsonResult(payload)
-	})
 
-	listConsumers := mcp.NewTool("list_consumers",
-		mcp.WithDescription("List symbols that consume a contract operation"),
-		mcp.WithString("operation", mcp.Required(), mcp.Description("repo:// URI, operation id, GET /path, or grpc method")),
-	)
-	s.AddTool(listConsumers, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		opQuery, err := req.RequireString("operation")
-		if err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
-		}
-		store, openWarnings, closeFn, err := opts.acquireSession()
-		if err != nil {
-			return toolErr(err), nil
-		}
-		defer closeFn()
-		res, err := rank.ResolveAPI(store, opQuery)
-		if err != nil {
-			return toolErr(err), nil
-		}
-		payload := map[string]any{
-			"operation": res.Operation,
-			"repo_uri":  res.RepoURI,
-			"consumers": res.Consumers,
-			"warnings":  mergeWarnings(openWarnings, takeFedWarnings(store)),
-		}
-		return jsonResult(payload)
-	})
 }
 
 func registerResources(s *server.MCPServer, opts Options) {
