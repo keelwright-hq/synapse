@@ -37,10 +37,35 @@
   On dotnet/eShop this adds 117 dispatch edges and resolves 19 calls that
   were unresolved before. Limits: a call through an interface with more than
   16 implementations links to none of them; implementations in test files
-  are linked only from test code; a method hidden with `new` instead of
-  `override` is still linked; bare calls (`Send()` inside the base class),
-  `var x = Factory()` receivers and overloaded interface methods are not
-  resolved; Java, Kotlin and Swift calls are unchanged.
+  are linked only from test code; bare calls (`Send()` inside the base class)
+  are not resolved; Java, Kotlin and Swift calls are unchanged. (`new`
+  members, factory receivers and overloads: see the next entry.)
+
+- **C# overloads, factory-built locals and `new` members** (C#). Three gaps
+  in C# call resolution are closed. Overloads: `_repo.Get(42)` now links to
+  `Get(int)` and `_repo.Get("bob")` to `Get(string)`; before, a type with two
+  `Get` methods gave no edge. The choice uses the argument count (optional
+  and `params` parameters included) and the argument types the index can
+  see: literals, `new T()`, casts, and variables with a declared type, where
+  a subtype fits a base-typed parameter. Factory locals:
+  `var order = OrderFactory.Create(); order.Ship();` and
+  `var order = await _repo.LoadAsync(id);` now link `order.Ship()` through
+  the factory's return type (`Task<T>` and `ValueTask<T>` when awaited).
+  Hidden members: a `calls_impl` edge is no longer added to a method declared
+  with `new`, to anything below it, or below a method that is not `virtual`,
+  `abstract` or `override`; a type that lists the interface again in its base
+  list still counts as an implementation. On dotnet/eShop this resolves 29
+  calls that were unresolved before and adds 1 dispatch edge; eShop declares
+  no `new` members, so no dispatch edges were removed there. A method with a
+  `params` array now has the array in its ID (`CombineUri(string[])`, was
+  `CombineUri()`), so it no longer collides with an overload without it.
+  Every file is re-parsed once after upgrading, because the index now
+  records C# modifiers, return types and call arguments. Limits: when two
+  overloads fit equally (`Find(null)` with `Find(Order)` and
+  `Find(Customer)`), no edge is made; implicit user-defined conversions,
+  generic type inference and extension methods are not considered;
+  `Factory().Run()` chains, fields assigned from a factory and generic
+  factories (`Create<T>()`) are not typed.
 
 - **Find a route by its path** (all languages with route extraction). Every
   command that takes a symbol (`neighborhood`, `affected`, `dependencies`,

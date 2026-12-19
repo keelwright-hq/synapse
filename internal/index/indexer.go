@@ -409,6 +409,12 @@ func ownedNodeIDs(res parse.Result) []graph.NodeID {
 	return ids
 }
 
+// extractVersion is mixed into every file fingerprint. Bump it when an
+// extractor starts recording props that index-time resolution needs, so an
+// upgraded binary re-parses files whose content did not change instead of
+// resolving against nodes that lack those props.
+const extractVersion = "2026-12-csharp-call-shape"
+
 func hashFile(path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -416,6 +422,7 @@ func hashFile(path string) (string, error) {
 	}
 	defer f.Close()
 	h := sha256.New()
+	h.Write([]byte(extractVersion + "\x00"))
 	if _, err := io.Copy(h, f); err != nil {
 		return "", err
 	}

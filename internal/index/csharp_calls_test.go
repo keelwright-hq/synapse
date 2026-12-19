@@ -110,16 +110,20 @@ public class OrderServiceTests {
 		// A lambda parameter named like the method's does not shadow it.
 		{ctl + "Lambda(IOrderService)", ifSave + "," + implSave + ",method:src/OrdersController.cs#OrdersController.Run(System.Func<Audit,int>)"},
 		{"method:src/OrdersController.cs#Primary.Go()", ifSave + "," + implSave}, // primary constructor parameter
-		// Audit declares two Save overloads: not one method, so not linked.
-		{ctl + "Overloaded()", "symbol:Log.Save"},
+		// Audit declares two Save overloads: the empty argument list picks Save().
+		{ctl + "Overloaded()", "method:src/OrderService.cs#Audit.Save()"},
 	} {
 		if got := calls(c.caller); got != c.want {
 			t.Errorf("%s calls\n got %s\nwant %s", c.caller, got, c.want)
 		}
 	}
-	// var x = new T(), T x = ..., var x = (T)y; `var x = Make()` stays unresolved.
+	// var x = new T(), T x = ..., var x = (T)y, and `var x = Make()` through
+	// Make's return type.
 	got := calls(test + "Places()")
-	for _, want := range []string{implPlace, ifSave, implSave, "symbol:unknown.Save"} {
+	if strings.Contains(got, "symbol:unknown.Save") {
+		t.Errorf("Places() calls %s: unknown.Save should resolve through Make()", got)
+	}
+	for _, want := range []string{implPlace, ifSave, implSave} {
 		if !strings.Contains(","+got+",", ","+want+",") {
 			t.Errorf("Places() calls %s, missing %s", got, want)
 		}

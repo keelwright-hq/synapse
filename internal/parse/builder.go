@@ -69,6 +69,19 @@ func (b *builder) addListProp(id graph.NodeID, key, value string) {
 	b.nodes[id] = node
 }
 
+// setProp sets one prop on a node already put.
+func (b *builder) setProp(id graph.NodeID, key, value string) {
+	node, ok := b.nodes[id]
+	if !ok || value == "" {
+		return
+	}
+	if node.Props == nil {
+		node.Props = map[string]string{}
+	}
+	node.Props[key] = value
+	b.nodes[id] = node
+}
+
 // dropListValues removes values from a comma-separated list prop added with
 // addListProp.
 func (b *builder) dropListValues(id graph.NodeID, key string, drop map[string]bool) {

@@ -108,8 +108,14 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 				}
 				addVarTypes(byType[n.Name], n.Props[parse.PropVarTypes])
 			}
-			if languageFamily(n.Path) == "cs" && n.Name != "" && n.Props[parse.PropSupertypes] != "" {
-				csHier.add(n.Name, n.Props[parse.PropSupertypes])
+			if languageFamily(n.Path) == "cs" && n.Name != "" {
+				if n.Props[parse.PropSupertypes] != "" {
+					csHier.add(n.Name, n.Props[parse.PropSupertypes])
+				}
+				if n.Props[parse.PropTypeKind] == "interface" {
+					csHier.ifaces[n.Name] = true
+				}
+				csHier.types[n.Name] = true
 			}
 			if fam := languageFamily(n.Path); n.Name != "" && fam != "" && n.Props[parse.PropExtension] == "" {
 				if typesByFamily[fam] == nil {
@@ -169,6 +175,12 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 			continue
 		}
 		calleeNames := strings.Split(raw, ",")
+		isCS := languageFamily(caller.Path) == "cs"
+		var argLists map[string][][]string
+		if isCS {
+			argLists = parseCallArgs(caller.Props[parse.PropCallArgs])
+			caller = typeFactoryLocals(caller, argLists, defsByName, implsByName, propTypesByFamily["cs"], csHier, importsByFile[caller.Path])
+		}
 		desired := make(map[graph.NodeID]string, len(calleeNames))
 		// via marks a desired target reached only by dispatch: the method the
 		// call names, whose override or implementation the target is.
@@ -179,12 +191,13 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 		}
 		fileImports := importsByFile[caller.Path]
 
-		for _, calleeName := range calleeNames {
-			calleeName = strings.TrimSpace(calleeName)
-			if calleeName == "" {
-				continue
-			}
+		resolveOne := func(calleeName string, args []string) error {
 			_, memberName := splitCalleeQualifier(calleeName)
+			typedDefs, nameDefs := defsByName[memberName], implsByName[memberName]
+			if isCS {
+				typedDefs = narrowOverloads(caller, typedDefs, args, propTypesByFamily["cs"], csHier)
+				nameDefs = narrowOverloads(caller, nameDefs, args, propTypesByFamily["cs"], csHier)
+			}
 			// A Swift or C# call through a value with a declared type goes to
 			// that type's method. A concrete type (or a C# interface) settles
 			// it; a Swift protocol requirement is recorded next to whatever the
@@ -195,7 +208,7 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 				if fam == "cs" {
 					hier = csHier
 				}
-				if id, impls, ok := pickTypedReceiver(caller, calleeName, defsByName[memberName], propTypesByFamily[fam], hier); ok {
+				if id, impls, ok := pickTypedReceiver(caller, calleeName, typedDefs, propTypesByFamily[fam], hier); ok {
 					typedOK = true
 					if id != caller.ID {
 						direct(id, parse.ProvenanceInferred)
@@ -206,23 +219,23 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 							via[impl] = id
 						}
 					}
-					if !isRequirementIn(defsByName[memberName], id) {
-						continue
+					if !isRequirementIn(typedDefs, id) {
+						return nil
 					}
 				}
 			}
-			targetID, prov, ok := pickCalleeTarget(caller, calleeName, implsByName[memberName], fileImports, goPkgs)
+			targetID, prov, ok := pickCalleeTarget(caller, calleeName, nameDefs, fileImports, goPkgs)
 			if !ok && isSwiftPath(caller.Path) {
-				targetID, prov, ok = pickSwiftModuleTarget(caller, calleeName, implsByName[memberName], swiftTypesByName)
+				targetID, prov, ok = pickSwiftModuleTarget(caller, calleeName, nameDefs, swiftTypesByName)
 			}
 			if ok {
 				if targetID != caller.ID {
 					direct(targetID, prov)
 				}
-				continue
+				return nil
 			}
 			if typedOK {
-				continue
+				return nil
 			}
 			symID := graph.NodeID("symbol:" + calleeName)
 			if !existingSymbols[symID] {
@@ -236,6 +249,24 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 				existingSymbols[symID] = true
 			}
 			direct(symID, parse.ProvenanceExtracted)
+			return nil
+		}
+		for _, calleeName := range calleeNames {
+			calleeName = strings.TrimSpace(calleeName)
+			if calleeName == "" {
+				continue
+			}
+			// Each distinct argument list is a call of its own: `Save()` and
+			// `Save(order)` may go to different overloads.
+			passes := argLists[calleeName]
+			if len(passes) == 0 {
+				passes = [][]string{nil}
+			}
+			for _, args := range passes {
+				if err := resolveOne(calleeName, args); err != nil {
+					return err
+				}
+			}
 		}
 
 		outEdges, err := idx.store.OutEdges(caller.ID, parse.EdgeCalls)
@@ -689,6 +720,41 @@ func typedReceiverFamily(p string) string {
 	return ""
 }
 
+// varTypes returns the declared types of the variable name as caller sees
+// it: a parameter or local (unless viaSelf), else a field or property of the
+// caller's type or, with a hierarchy, of its nearest base type declaring it.
+func varTypes(caller graph.Node, name string, viaSelf bool, propTypes map[string]map[string][]string, hier *typeHierarchy) []string {
+	var types []string
+	if !viaSelf {
+		local := map[string][]string{}
+		addVarTypes(local, caller.Props[parse.PropVarTypes])
+		types = local[name]
+	}
+	if len(types) == 0 {
+		if recv := methodReceiver(caller); recv != "" {
+			types = propTypes[recv][name]
+			if len(types) == 0 && hier != nil {
+				// A field or property inherited from a base type.
+				for _, level := range hier.ancestors(recv) {
+					var found []string
+					for _, base := range level {
+						for _, t := range propTypes[base][name] {
+							if !containsString(found, t) {
+								found = append(found, t)
+							}
+						}
+					}
+					if len(found) > 0 {
+						types = found
+						break
+					}
+				}
+			}
+		}
+	}
+	return types
+}
+
 // pickTypedReceiver resolves `x.method()` and `self.x.method()` (C#
 // `this.x.method()`) through the declared type of x: a parameter or local of
 // the caller, or a stored property or field of the caller's type. It links
@@ -721,34 +787,7 @@ func pickTypedReceiver(caller graph.Node, calleeName string, candidates []graph.
 	if name == "" {
 		return "", nil, false
 	}
-	var types []string
-	if !viaSelf {
-		local := map[string][]string{}
-		addVarTypes(local, caller.Props[parse.PropVarTypes])
-		types = local[name]
-	}
-	if len(types) == 0 {
-		if recv := methodReceiver(caller); recv != "" {
-			types = propTypes[recv][name]
-			if len(types) == 0 && hier != nil {
-				// A field or property inherited from a base type.
-				for _, level := range hier.ancestors(recv) {
-					var found []string
-					for _, base := range level {
-						for _, t := range propTypes[base][name] {
-							if !containsString(found, t) {
-								found = append(found, t)
-							}
-						}
-					}
-					if len(found) > 0 {
-						types = found
-						break
-					}
-				}
-			}
-		}
-	}
+	types := varTypes(caller, name, viaSelf, propTypes, hier)
 	if len(types) != 1 {
 		return "", nil, false
 	}
@@ -781,53 +820,6 @@ func pickTypedReceiver(caller graph.Node, calleeName string, candidates []graph.
 	return match[0].ID, impls, true
 }
 
-// maxDispatchTargets caps the overrides one call links to. A call through a
-// hub type (a generic repository interface with dozens of implementations)
-// says little about any one of them, so above the cap it links to none.
-const maxDispatchTargets = 16
-
-// dispatchTargets returns the methods a C# call through a value declared as
-// recv may run besides target: on every type that inherits recv, directly or
-// not, the method of target's name with target's parameter list (nullable
-// markers ignored), or the only method of that name when no parameter list
-// matches (a generic interface method implemented with a concrete type
-// argument). Implementations in test files count only for callers in test
-// files: production code does not run a test double.
-func dispatchTargets(caller, target graph.Node, recv string, candidates []graph.Node, hier *typeHierarchy) []graph.NodeID {
-	fam := languageFamily(target.Path)
-	sig := strings.ReplaceAll(methodSig(target), "?", "")
-	callerIsTest := parse.IsTestPath(caller.Path)
-	var out []graph.NodeID
-	for _, sub := range hier.descendants(recv) {
-		var named, exact []graph.Node
-		for _, c := range candidates {
-			if c.Kind != parse.KindMethod || c.ID == target.ID || languageFamily(c.Path) != fam || methodReceiver(c) != sub {
-				continue
-			}
-			if !callerIsTest && parse.IsTestPath(c.Path) {
-				continue
-			}
-			named = append(named, c)
-			if strings.ReplaceAll(methodSig(c), "?", "") == sig {
-				exact = append(exact, c)
-			}
-		}
-		switch {
-		case len(exact) > 0:
-			for _, c := range exact {
-				out = append(out, c.ID)
-			}
-		case len(named) == 1:
-			out = append(out, named[0].ID)
-		}
-	}
-	if len(out) > maxDispatchTargets {
-		return nil
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
-	return out
-}
-
 // methodSig returns the parameter list in a method node ID ("(string,int)"),
 // or "".
 func methodSig(n graph.Node) string {
@@ -845,10 +837,13 @@ func methodSig(n graph.Node) string {
 type typeHierarchy struct {
 	supers map[string][]string
 	subs   map[string][]string
+	// ifaces holds the names declared as interfaces; types every declared name.
+	ifaces map[string]bool
+	types  map[string]bool
 }
 
 func newTypeHierarchy() *typeHierarchy {
-	return &typeHierarchy{supers: map[string][]string{}, subs: map[string][]string{}}
+	return &typeHierarchy{supers: map[string][]string{}, subs: map[string][]string{}, ifaces: map[string]bool{}, types: map[string]bool{}}
 }
 
 // add records the comma-separated supertypes of the type named name.
