@@ -21,6 +21,22 @@
   matched by constant name, so two apps with the same unqualified name in
   different modules mount only when referenced by their full name.
 
+- **Benchmark harness: route and C# tasks from the v0.6.0 retest** (Ruby,
+  Python, C#). `bench/harness/fixture-mesh-retest` is a synthetic workspace: a
+  Padrino-style Ruby `suggest-svc` mounted at `/api`, a Python `service-b`
+  whose clients call it with an f-string, a constant and `+` concatenation, a
+  generic `/api/v1/{type}/{id}` helper and a `mock_server.py` outside any test
+  folder, and two C# members where one injects an interface declared in the
+  other and one uses an interface from a NuGet package. `tasks.mesh-retest.json`
+  asks 7 questions about it. Build it with
+  `./make_mesh_retest_fixture.sh /tmp/bench/retest`. Tasks can now list
+  `unexpected` items: a wrong caller in the output makes the answer incomplete
+  and is counted under `wrong`. Task files without the key score exactly as
+  before. The baseline at `675103c` (Synapse 0 of 7 complete, grep 7 of 7) is
+  in `bench/harness/results/mesh-retest-baseline-675103c.json`. Limits: one
+  author wrote the questions and keys, the members share one git repo, and the
+  Ruby DSL is a guess at the tester's (Padrino `get :name, map:`).
+
 - **`synapse index` takes several paths into one graph** (all languages).
   It used to accept one path, so two folders of one repo needed two indexes
   and calls between them were never linked. Now

@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>Edge</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Acme.People.Client" Version="3.2.0" />
+    <ProjectReference Include="../identity/Identity.csproj" />
+  </ItemGroup>
+</Project>
