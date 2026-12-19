@@ -19,6 +19,8 @@ your own repos, or on the small synthetic fixture here.
 | `fixture-mesh-retest/` | A second mesh from the v0.6.0 retest: a Padrino-style Ruby `suggest-svc`, a Python `service-b` with f-string clients, a generic helper and `mock_server.py`, C# `identity` and `edge` members (an interface shared across members, and one from a NuGet package), and a C# `people` service that `edge` reaches only through that package's client |
 | `make_mesh_retest_fixture.sh` | Copies `fixture-mesh-retest/` to a new folder and commits it once |
 | `tasks.mesh-retest.json` | 8 tasks against the retest mesh: which code serves or calls a Ruby route, which members and functions call it, C# types used across members or from a package, and which files call a service through a generated client. Two tasks list wrong callers as `unexpected` |
+| `agent_run.py` | Real-agent check: Claude Code answers the mesh tasks with and without the Synapse MCP server. Python 3 standard library only |
+| `test_agent_run.py` | Tests for `agent_run.py` (no Claude Code or network needed): `python3 -m unittest test_agent_run.py` |
 | `results/` | Recorded runs, named by fixture and Synapse commit |
 
 ## Run it on the fixture
@@ -145,6 +147,79 @@ scratch: no code comes from their repos.
   `synapse.yaml` names the client, since no URL is in `edge`'s code. Before
   `2aac307` the fixture had no `people` member (HEAD `f687e5a`); results
   recorded at `f687e5a` have 7 tasks.
+
+## Real-agent check: Claude Code with and without Synapse MCP
+
+`run.py` replays scripted commands and estimates tokens; no agent chooses
+anything. `agent_run.py` asks a live agent. For each task in
+`tasks.mesh.json`, `tasks.mesh-endpoint.json` and `tasks.mesh-retest.json` it
+builds and indexes the fixture, then runs `claude -p` in the fixture's root
+twice per run, with the same prompt and the same `--model`:
+
+| Mode | Tools the agent has |
+|---|---|
+| `off` | Read, Grep, Glob. No MCP server (`--strict-mcp-config`) |
+| `on` | Read, Grep, Glob and the Synapse MCP server (`synapse mcp --workspace`) |
+
+Bash is not given in either mode, so the `off` agent cannot call the
+`synapse` CLI. Both modes use `--permission-mode dontAsk`,
+`--setting-sources project` (the fixture has no project settings, so your
+user settings, hooks and MCP servers are not loaded) and
+`--no-session-persistence`.
+
+Prerequisites: a signed-in Claude Code (`claude`), a `synapse` binary, git,
+bash and Python 3. No API key is read. Every run spends your Claude usage:
+44 runs per pass (22 tasks, two modes).
+
+```bash
+cd bench/harness
+python3 agent_run.py --model sonnet --dry-run          # print every command; build and run nothing
+python3 agent_run.py --model sonnet --runs 3 --raw-dir /tmp/agent-raw
+```
+
+It writes `results/agent-<synapse commit>-<date>.json` and prints a table:
+median total tokens per task and mode, items found, and Synapse MCP calls.
+`--only` picks task ids, `--synapse` picks the binary (build the branch with
+`make build` and pass `--synapse ../../synapse`), `--max-budget-usd` caps each
+run, and `--work-dir` (default `/tmp/synapse-agent-bench`, which must not
+exist yet) holds the fixtures and graph data.
+
+What it records per run, from the `result` event of
+`--output-format stream-json`:
+
+- **Tokens:** `modelUsage` summed over models: input, output, cache write and
+  cache read, and their total. The main-loop `usage` is kept as a cross-check.
+  If Claude Code reports no token usage, the script stops.
+- **Cost:** `total_cost_usd`, Claude Code's client-side estimate at list
+  prices. On a subscription it is not what you pay.
+- **Turns, tool calls by name, Synapse MCP calls**, and whether the `on` run's
+  MCP server connected (a run where it did not is marked failed).
+- **Items found:** the prompt asks the agent to end with an `ANSWER:` block,
+  one item per line. Expected and `unexpected` items are matched in that block
+  with `run.py`'s alias matching, so "fetch_entity does not call it" in the
+  explanation does not count as a wrong item. When the block is missing, the
+  whole reply is scored and `answer_block` is false.
+
+`--raw-dir` keeps each run's full stream-json output, which quotes fixture
+code; the results file never holds answers or code.
+
+Limits of this check:
+
+- **LLM runs vary.** Token counts and answers change between runs with the
+  same model. Use `--runs 3` or more and read the medians, not one run.
+- **Cache reads dominate the total.** Claude Code's system prompt and tool
+  definitions are read from cache on every turn, and the `on` mode adds the
+  Synapse tool definitions (about 7.6 KB of JSON for 13 tools). The total
+  counts all of it, because the agent pays for all of it; compare input and
+  output on their own too.
+- **Small synthetic meshes.** 22 tasks on two fixtures, written by the same
+  person as the answer keys and the Synapse fixes. A real repo is the better
+  test.
+- **Name matching.** An item counts when any alias appears in the answer
+  block; a path written another way (an absolute path, another separator) is
+  missed.
+- **Settings.** `--setting-sources project` keeps your user settings out, but
+  auto-memory and managed settings may still apply, the same in both modes.
 
 ## Protocol
 
