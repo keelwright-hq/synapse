@@ -189,6 +189,17 @@
   through. Collection and promise methods (`rows.map(fn)`,
   `fetch(url).then(fn)`) produce values and are not indexed as functions, and
   neither is anything inside a function.
+- **Root-relative client calls link to their own repo's routes**
+  (JavaScript, TypeScript, Python). A call such as `fetch('/api/users')` or
+  `` fetch(`/api/users/${id}`) `` now links to the same member's route at
+  exactly that path, so a single-repo index (for example a Next.js app and its
+  `app/api` routes) links its pages to its handlers. The edge has
+  `match=same_origin`. If the member does not serve the path, the call falls
+  through to cross-member inference as before. Limits: protocol-relative
+  (`//host/x`) and absolute URLs are not treated as same-origin, and a call
+  whose method is chosen at runtime against several routes on one path is
+  counted as ambiguous and not linked. See
+  [docs/http-linking.md](docs/http-linking.md).
 - **C# type references and inheritance** (C#). The C# extractor now records the
   types a declaration uses, so `references` and `inherits` edges exist for C#
   and `affected`, `dependencies` and `path` follow them. Covered: parameter,
@@ -250,6 +261,8 @@
 
 ### Changed
 
+- **The vendored tree-sitter-swift grammar now ships its upstream MIT
+  `LICENSE`** in `third_party/tree-sitter-swift`. No code change.
 - **Shorter `neighborhood`, `affected`, `services` and ambiguity text, second
   pass** (all languages). On the mesh bench (`bench/harness/tasks.mesh.json`,
   tasks unchanged) Synapse's estimated tokens fall from 2,483 to 2,056 with
