@@ -619,6 +619,11 @@ func rbOrigin(v strVal) strVal {
 var rbNotRequest = map[string]bool{
 	"URI": true, "URI.parse": true, "URI.join": true, "File.join": true, "ENV.fetch": true,
 	"base_uri": true, "require": true, "require_relative": true, "url": true,
+	// Output, errors and view helpers that take path-like strings.
+	"puts": true, "print": true, "p": true, "pp": true, "warn": true, "raise": true, "fail": true,
+	"redirect_to": true, "link_to": true, "render": true, "logger.info": true, "logger.debug": true,
+	"logger.warn": true, "logger.error": true, "Rails.logger.info": true, "Rails.logger.debug": true,
+	"Rails.logger.warn": true, "Rails.logger.error": true,
 }
 
 // wrapperCalls records each path-like argument of a call to a method that

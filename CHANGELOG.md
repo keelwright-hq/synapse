@@ -17,6 +17,36 @@
 
 ### Added
 
+- **Ruby HTTP clients link to the routes they call** (Ruby). Ruby code had
+  routes but no client calls, so a Ruby service calling another member showed
+  no link. Now Faraday, Net::HTTP and HTTParty calls are client calls, and a
+  method whose path parameter reaches one is a wrapper. Faraday: connections
+  from `Faraday.new(url: base)` held in a local, an instance variable, a
+  constant or a method (`def conn; @conn ||= Faraday.new(...) end`), their
+  verb calls, `run_request(:get, path, ...)` and `get { |req| req.url path }`;
+  a relative path joins the base path and a path starting with `/` replaces
+  it, as Faraday does. Net::HTTP: `Net::HTTP.get/get_response/post/post_form`,
+  `Net::HTTP::Get.new(path)` (and the other verbs), and `Net::HTTP.new(host)` /
+  `Net::HTTP.start(host) do |http|` instances. HTTParty: `HTTParty.get(url)`
+  and classes that `include HTTParty`, with `base_uri` joined to `get '/x'`,
+  `self.class.get` and `Client.get`. `ENV["X"]` and `ENV.fetch("X")` are now
+  recorded as env reads, so a Ruby member that reads another member's
+  `base_env` gets the declared match. Example: in `testdata/fixtures/workspace-ruby`, after
+  `synapse index --workspace .`,
+  `synapse query services --workspace . --calls-from storefront` lists
+  `WidgetsClient.suggest` (`@conn.get("widgets/suggest")` under
+  `#{WIDGETS_URL}/api/v1`) calling the Padrino route
+  `GET /api/v1/widgets/suggest`, and `OrdersApi.lines` calling the Grape
+  route `GET /api/v2/orders/{}/lines` through `ORDERS_URL`. Limits: other
+  clients (RestClient, Typhoeus, Excon, HTTPX, Sawyer, generated SDKs) are
+  not read; a client created in one file and used in another is not
+  followed; a wrapper's calls keep only the base's tokens, not its base path;
+  an instance variable or local holding a client is matched by name across
+  the whole file; `Net::HTTP::Get.new(path)` takes the host of the instance
+  it is sent through (`http.request(req)` in the same method) or of the
+  file's only Net::HTTP instance, otherwise the path is same-origin; Rails
+  `routes.rb` verbs are still not routes.
+
 - **C# types from another workspace member or a package have users** (C#).
   `affected` used to miss a type declared in another member (`edge` injecting
   `ITenantStore` from `identity`) and answered `not found` for an interface
