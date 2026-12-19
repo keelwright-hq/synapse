@@ -161,6 +161,22 @@
 
 ### Fixed
 
+- **Index errors name the workspace member** (all languages). In
+  `index --workspace`, a failed file used to log `path=api/schema.graphql`
+  with no member, and each member logged `msg="index complete"`, which read
+  like success. Now every index log line carries `repo=<member>`, file
+  failures add `file=<member>:<path>`, the per-member line reads
+  `msg="index repo files done"`, and after the summary each failed file is
+  printed once, e.g.
+  `error: beta:api/schema.graphql: parse: graphql: parse: ...`, so CI can
+  `grep '^error: beta:'`. The exit error names the members:
+  `workspace index finished with 1 error(s) across 1 repo(s): beta`.
+  Single-repo `index` prints the same `error:` lines. Limits: failures that
+  belong to no file (call, import, HTTP or event resolution) count in
+  `errors=` but get no `error:` line; the slog line text changed, so a log
+  filter on `msg="index complete"` must move to the stdout summary
+  (`index complete:` / `workspace index complete:`, unchanged).
+
 - **A path parameter in a call no longer matches a literal route segment**
   (all languages). `f"/api/v1/widgets/{widget_id}"` used to be linked to
   `GET /api/v1/widgets/suggest`, and a generic helper calling
