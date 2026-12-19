@@ -17,6 +17,29 @@
 
 ### Added
 
+- **Rails `routes.rb` routes link to their callers and controllers** (Ruby).
+  Only `mount` was read in a Rails routes file, so a call to a Rails service
+  had no provider. Now `Rails.application.routes.draw`, an engine's
+  `Engine.routes.draw` and the `config/routes/*.rb` files `draw(:name)` loads
+  declare routes: `get`/`post`/`put`/`patch`/`delete` with `to:`, `=>`,
+  `controller:`/`action:` and `on:`, `match ... via:`, `root`; prefixes from
+  `namespace` (with `path:`/`module:`), `scope` (a path, `path:`, `module:`,
+  `controller:`) and `controller` blocks; and `resources`/`resource` with
+  `only:`, `except:`, `path:`, `controller:`, `module:`, nesting, `member` and
+  `collection`. Each route's handler is the controller method Rails would
+  call: `admin/photos#index` is `index` on `Admin::PhotosController`, or on a
+  `PhotosController` nested in `module Admin` in
+  `controllers/admin/photos_controller.rb`; a class of the same short name in
+  another module is not linked. Example: `namespace :api do namespace :v1 do resources :widgets do
+  collection { get :suggest } end end end` serves `GET /api/v1/widgets/suggest`,
+  and `query services --endpoint /api/v1/widgets/suggest` prints
+  `handled by WidgetsController.suggest (app/controllers/api/v1/widgets_controller.rb:12)`.
+  Limits: concerns, `shallow:`, `path_names:` and a `draw` inside a scope are
+  not followed; optional segments are dropped (`photos(/:id)` is `/photos`);
+  irregular plurals (`resource :person`) get the wrong controller name; an
+  engine's routes are taken to use `isolate_namespace` (`Billing::Engine`
+  routes go to `Billing::` controllers).
+
 - **Ruby HTTP clients link to the routes they call** (Ruby). Ruby code had
   routes but no client calls, so a Ruby service calling another member showed
   no link. Now Faraday, Net::HTTP and HTTParty calls are client calls, and a
@@ -44,8 +67,7 @@
   an instance variable or local holding a client is matched by name across
   the whole file; `Net::HTTP::Get.new(path)` takes the host of the instance
   it is sent through (`http.request(req)` in the same method) or of the
-  file's only Net::HTTP instance, otherwise the path is same-origin; Rails
-  `routes.rb` verbs are still not routes.
+  file's only Net::HTTP instance, otherwise the path is same-origin.
 
 - **C# types from another workspace member or a package have users** (C#).
   `affected` used to miss a type declared in another member (`edge` injecting
@@ -106,8 +128,7 @@
   in `config.ru` (now indexed), or `mount Api::Root => '/api'` in Grape or
   Rails routes. Example: a Python `httpx.get(f"{WIDGETS_URL}/api/v1/widgets/suggest")`
   in one member lists under `query services --calls-from reports` as
-  `GET /api/v1/widgets/suggest` in the Padrino controller file. Limits: Rails
-  `routes.rb` verbs (`get '/x', to: 'c#a'`) and `resources` are not routes yet;
+  `GET /api/v1/widgets/suggest` in the Padrino controller file. Limits:
   Ruby HTTP clients (Faraday, Net::HTTP, HTTParty) are not extracted; regexp
   routes, a computed path and Padrino `parent:` are skipped; an app class is
   matched by constant name, so two apps with the same unqualified name in

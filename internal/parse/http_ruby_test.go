@@ -88,6 +88,96 @@ end
 			mounts: "/admin||::AdminPanel|,/api||::Api::App|",
 		},
 		{
+			// Rails verbs: to:, =>, controller:/action:, the action named by
+			// the path, match via:, root, a redirect, optional segments.
+			file: "config/routes.rb",
+			src: `Rails.application.routes.draw do
+  root "pages#home"
+  get "photos/search"
+  get "photos/:id/preview" => "photos#preview", as: :preview
+  post "/uploads", to: "media/uploads#create"
+  patch "profile(/:section)", controller: :profiles, action: :update
+  match "ping", to: "health#show", via: [:get, :head]
+  get "/old", to: redirect("/new")
+  get "help" => :help
+  delete "sessions" => "sessions#destroy"
+end
+`,
+			routes: "GET|/||pages#home|2,GET|/photos/search||photos#search|3,GET|/photos/:id/preview||photos#preview|4," +
+				"POST|/uploads||media/uploads#create|5,PATCH|/profile||profiles#update|6," +
+				"GET|/ping||health#show|7,HEAD|/ping||health#show|7,GET|/old|||8,GET|/help|||9," +
+				"DELETE|/sessions||sessions#destroy|10",
+		},
+		{
+			// Prefixes: namespace (path and module), scope with a path,
+			// path:, module: and an optional locale, controller blocks, and
+			// a mount inside a namespace.
+			file: "config/routes.rb",
+			src: `Rails.application.routes.draw do
+  namespace :admin do
+    get "stats", to: "dashboard#stats"
+    namespace :v2, path: "version-2" do
+      get "audit", to: "audit#index"
+    end
+    mount Sidekiq::Web => "/jobs"
+  end
+  scope "(:locale)" do
+    scope "/api", module: "api" do
+      get "widgets/suggest", to: "widgets#suggest"
+    end
+  end
+  scope path: "/billing", controller: :invoices do
+    get "due", action: :due
+  end
+  controller :sessions do
+    post "login" => :create
+  end
+end
+`,
+			routes: "GET|/admin/stats||admin/dashboard#stats|3,GET|/admin/version-2/audit||admin/v2/audit#index|5," +
+				"GET|/api/widgets/suggest||api/widgets#suggest|11,GET|/billing/due||invoices#due|15," +
+				"POST|/login||sessions#create|18",
+			mounts: "/admin/jobs||::Sidekiq::Web|",
+		},
+		{
+			// resources and resource: the default actions, only:/except:,
+			// path:, controller:, nesting, member and collection, on:.
+			file: "config/routes/api.rb",
+			src: `namespace :api do
+  resources :widgets, only: [:index, :show] do
+    resources :parts, except: [:new, :edit, :update, :destroy]
+    member do
+      post :archive
+    end
+    collection do
+      get :suggest
+    end
+    get :preview, on: :member
+    get :stats
+  end
+  resource :profile, only: [:show, :update]
+  resources :images, path: "pics", controller: "media", only: :show
+end
+`,
+			routes: "GET|/api/widgets||api/widgets#index|2,GET|/api/widgets/:id||api/widgets#show|2," +
+				"GET|/api/widgets/:widget_id/parts||api/parts#index|3,POST|/api/widgets/:widget_id/parts||api/parts#create|3," +
+				"GET|/api/widgets/:widget_id/parts/:id||api/parts#show|3," +
+				"POST|/api/widgets/:id/archive||api/widgets#archive|5,GET|/api/widgets/suggest||api/widgets#suggest|8," +
+				"GET|/api/widgets/:id/preview||api/widgets#preview|10,GET|/api/widgets/:widget_id/stats||api/widgets#stats|11," +
+				"GET|/api/profile||api/profiles#show|13,PATCH|/api/profile||api/profiles#update|13,PUT|/api/profile||api/profiles#update|13," +
+				"GET|/api/pics/:id||api/media#show|14",
+		},
+		{
+			// An engine's routes are served where the app mounts it.
+			file: "engines/admin/config/routes.rb",
+			src: `Admin::Engine.routes.draw do
+  resources :users, only: :index
+end
+`,
+			routes:  "GET|/users|::Admin::Engine|admin/users#index|2",
+			routers: "::Admin::Engine|||app",
+		},
+		{
 			// A request spec's `get` and a client's `conn.get` are not routes.
 			file: "spec/widgets_spec.rb",
 			src: `describe "widgets" do
