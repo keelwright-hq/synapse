@@ -43,6 +43,30 @@
 
 ### Fixed
 
+- **A path parameter in a call no longer matches a literal route segment**
+  (all languages). `f"/api/v1/widgets/{widget_id}"` used to be linked to
+  `GET /api/v1/widgets/suggest`, and a generic helper calling
+  `/api/v1/{entity_type}/{entity_id}` to that same route. A call's
+  dynamic segment now matches only a route parameter; a literal still fills a
+  parameter (`/orders/42` is `/orders/{id}`). On the vercel/next.js
+  `examples/` workspace (202 members) the 27 links are unchanged.
+- **Mock servers outside test folders are mocks** (all languages). File names
+  split on `_` and `-` as well as `.`, so `mock_server.py`, `fake_api.py` and
+  `orders-mock.ts` are mocks, as are `mockServer.ts` and `FakeOrdersApi.cs`,
+  and so is a route whose handler is mock-named (`def mock_suggest()`,
+  `test_reason=handler`). A member's own mock routes no longer stop its calls
+  from being linked to the real service, even with `--include-test-routes`.
+  Still not detected: mocks named only in a docstring or comment. A real
+  service with a mock-like name (`fake_news_api.py`) is now taken for a mock.
+- **`query services` says what a member summary leaves out.**
+  `--calls-from` and `--consumers-of` end with `plus N same-member call(s)`
+  (those calls were silently left out) and `--calls-from` with
+  `N unlinked call(s) match only a mock route`. `--endpoint` lists
+  `unlinked callers`: call sites whose path matches but that are linked to no
+  route, so `--endpoint '/api/v1/widgets/suggest'` names the callers even when
+  the provider is in Ruby, which has no route extraction yet. JSON adds
+  `same_member_calls`, `mock_only_calls` and `unlinked_callers`.
+
 - **Co-change works when you index a subdirectory** (all languages). `synapse
   index services/api` inside a monorepo used to print `degraded: co-change
   skipped (no git repository at the index root)` because `.git` sat higher up.
