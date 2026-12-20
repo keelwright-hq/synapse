@@ -230,6 +230,25 @@ path func:src/app/api/approve/route.ts#POST -> func:src/inngest/functions.ts#pub
   itself. Edge props: `event` (the event names), `via` (`send`, `step`,
   `outbox`), provenance `INFERRED`.
 
+## Messages (MediatR, C#)
+
+C# (MediatR): `Send`/`Publish` link to the `Handle` method of the
+`IRequestHandler`/`INotificationHandler` for the message type, through
+generic wrapper handlers such as `IdentifiedCommand<T, R>`.
+
+- **Kind:** `Send` and `CreateStream` reach request handlers
+  (`IRequestHandler`, `IStreamRequestHandler`), preferring those in the
+  sender's own workspace member; `Publish` reaches every notification handler
+  (`INotificationHandler`). A `Send` never reaches a notification handler.
+- **Message type:** known at the call only: `new T(...)`, a parameter or local
+  with a declared type, or `var x = new T(...)`. In a generic base handler with
+  `where T : IRequest<R>`, an argument of unknown type is taken to be `T`, and
+  each class deriving from it (`CreateOrderIdentifiedCommandHandler :
+  IdentifiedCommandHandler<CreateOrderCommand, bool>`) is the target of the
+  wrapped send and sends `CreateOrderCommand` on.
+- Edge props: `event` (the message type), `via` (`send`, `publish`,
+  `send:inherited`), `match=cs_message`, provenance `INFERRED`.
+
 ## Output
 
 ```text

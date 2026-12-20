@@ -369,6 +369,11 @@ func runWorkspaceIndex(cmd *cobra.Command) error {
 		return fmt.Errorf("index workspace types: %w", err)
 	}
 	logger.Info("workspace types linked", "type_edges", typeStats.TypeEdges, "call_edges", typeStats.CallEdges, "shared_external", typeStats.SharedExternal, "client_edges", typeStats.ClientEdges)
+	msgEdges, err := index.LinkWorkspaceMessages(wsMembers, overlay)
+	if err != nil {
+		return fmt.Errorf("index workspace messages: %w", err)
+	}
+	logger.Info("workspace messages linked", "triggers_edges", msgEdges)
 
 	var degraded []string
 	for _, m := range members {
