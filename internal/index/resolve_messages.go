@@ -181,22 +181,9 @@ func messageLinks(members []msgMember) ([]*msgLink, int, error) {
 
 	links := map[[2]string]*msgLink{}
 	for _, s := range sends {
-		cands := receivers[s.key]
+		cands := sendTargets(receivers[s.key], s.member, s.via)
 		if len(cands) == 0 {
 			continue
-		}
-		var own []msgReceiver
-		request := false
-		for _, r := range cands {
-			if r.kind == parse.MsgKindRequest {
-				request = true
-			}
-			if r.member == s.member {
-				own = append(own, r)
-			}
-		}
-		if request && len(own) > 0 {
-			cands = own
 		}
 		for _, r := range cands {
 			if r.member == s.member && r.node.ID == s.from.ID {
@@ -418,4 +405,30 @@ func mentionsParam(key string, params []string) bool {
 		}
 	}
 	return false
+}
+
+// sendTargets picks the receivers a send reaches by its kind: Send and
+// CreateStream go to request handlers, and to those in the sender's own
+// member when it has any; Publish goes to every event (notification)
+// handler. A request handler never receives a Publish and an event handler
+// never receives a Send.
+func sendTargets(all []msgReceiver, member int, via string) []msgReceiver {
+	want := parse.MsgKindRequest
+	if via == parse.MsgViaPublish {
+		want = parse.MsgKindEvent
+	}
+	var cands, own []msgReceiver
+	for _, r := range all {
+		if r.kind != want {
+			continue
+		}
+		cands = append(cands, r)
+		if r.member == member {
+			own = append(own, r)
+		}
+	}
+	if want == parse.MsgKindRequest && len(own) > 0 {
+		return own
+	}
+	return cands
 }
