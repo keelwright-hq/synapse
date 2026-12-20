@@ -21,6 +21,7 @@ your own repos, or on the small synthetic fixture here.
 | `tasks.mesh-retest.json` | 8 tasks against the retest mesh: which code serves or calls a Ruby route, which members and functions call it, C# types used across members or from a package, and which files call a service through a generated client. Two tasks list wrong callers as `unexpected` |
 | `agent_run.py` | Real-agent check: Claude Code answers the mesh and eShop tasks with and without the Synapse MCP server; scores correct answers, wrong items and Synapse-sufficient runs. Python 3 standard library only |
 | `make_eshop_fixture.sh`, `tasks.eshop.json` | dotnet/eShop cloned at f75cb1d with one workspace member per project, and 15 tasks where plain search is easy to get wrong or the answer is long |
+| `make_bitwarden_fixture.sh`, `tasks.bitwarden.json` | bitwarden/server fetched at 416c90a with one workspace member per project, and 10 tasks on a 9,160-file C# repo where plain search is easy to get wrong. Not in the default task list |
 | `test_agent_run.py` | Tests for `agent_run.py` (no Claude Code or network needed): `python3 -m unittest test_agent_run.py` |
 | `results/` | Recorded runs, named by fixture and Synapse commit |
 
@@ -277,6 +278,53 @@ python3 run.py --repo /tmp/eshop --workspace /tmp/eshop/synapse.yaml --synapse s
 
 In `run.py` the grep commands print every match, so grep often shows an
 `unexpected` name; that replay checks the keys' spelling, not precision.
+
+### Bitwarden tasks
+
+`tasks.bitwarden.json` asks about github.com/bitwarden/server at 416c90a
+(2026-12-18). It is a small pinned bench for regressions and public numbers,
+not a growing suite. `make_bitwarden_fixture.sh` fetches that one commit
+(depth 1, so co-change is not available) and writes a `synapse.yaml` with one
+member per project folder under `src/` and `bitwarden_license/src/` (folder
+name in lower case, dots as dashes, e.g. `infrastructure-dapper`), plus
+`test`, `license-test` and `util`. `src/Sql` is left out: `.sql` files are not
+indexed. Bitwarden's code is AGPL-3.0 and Bitwarden License; it is fetched for
+a local run and never copied into this repository.
+
+It is not in `agent_run.py`'s default list, so pass it by name. Indexing takes
+about 4 minutes (4m14s on a 4-core container at 5a74ec1).
+
+```bash
+python3 agent_run.py --model sonnet --runs 3 --tasks tasks.bitwarden.json --raw-dir /tmp/agent-raw-bw
+```
+
+| Kind | Tasks | What makes it hard for plain search |
+|---|---|---|
+| `cross-service-http` | 3 | Two `/send` endpoints (Notifications `POST /send`, Api `POST /push/send`) and a product feature named Send; the engines call an inherited `SendAsync` with a relative path and a `BaseAddress` set in a base class; Identity calls SSO through the named client `InternalSso` |
+| `dispatch` | 1 | Which `IPushEngine` implementations run is chosen by config in `AddPush` |
+| `queue` | 1 | Two classes named `AzureQueueHostedService` (Notifications and EventsProcessor); the queue name is a string |
+| `chain` | 1 | Event logging through an Azure queue: the queue name comes from config, and three classes are named `EventRepository` |
+| `ambiguous-name` | 2 | 33 declarations of `GetManyByUserIdAsync` with Dapper and Entity Framework twins; two interfaces named `IRevokeOrganizationUserCommand` (v1, v2), one used through a `using` alias |
+| `sql-by-name` | 1 | The stored procedure name is built at runtime (`$"[{Schema}].[{Table}_ReadById]"`), so no `.cs` file contains it |
+| `extension-method` | 1 | `PushSyncSendUpdateAsync` is an extension method on `IPushNotificationService` |
+
+What Synapse answered from the CLI at 5a74ec1, before any agent run
+(`run.py` replay plus manual `query` calls on the indexed fixture,
+2026-12-20). "Full" means one or two Synapse queries return every expected
+item and no unexpected one.
+
+| Task | Synapse | What is missing |
+|---|---|---|
+| `bw-identity-sso-prevalidate` | Full | |
+| `bw-push-relay-endpoint` | Full from the route | No edge from `RelayPushEngine` to `POST /push/send`: the inherited `SendAsync(HttpMethod.Post, "push/send", …)` call is not linked |
+| `bw-push-selfhosted-endpoint` | Endpoint only | Same gap: `NotificationsApiPushEngine.PushAsync` has no edge to `BaseIdentityClientService.SendAsync` or to `POST /send` |
+| `bw-push-engines-cloud` | All 5 implementations | Which ones are registered depends on `AddPush`'s config branches, which Synapse does not model; `affected IPushEngine.PushAsync` returns 0 (the caller is a lambda over `IEnumerable<IPushEngine>`) |
+| `bw-event-queue-chain` | 3 of 4 items | No queue edges, so the hop from `AzureQueueEventWriteService` to EventsProcessor is missing; its `CreateManyAsync` is inherited from `AzureQueueService<T>` and is not listed as an implementation |
+| `bw-revoke-v2-users` | 2 of 3 | Misses Scim's `UsersController`, which names the type through `using IRevokeOrganizationUserCommandV2 = …` |
+| `bw-org-repo-getmanybyuserid` | Callers only (2 of 4) | `affected` on the interface method does not list the Dapper and EF implementations in other members |
+| `bw-notifications-queue-reader` | None | No queue edges |
+| `bw-org-readbyid-proc` | None | `.sql` files are not indexed, and the built procedure name is not resolved |
+| `bw-send-update-push` | None | `affected PushSyncSendUpdateAsync` returns 0: calls to C# extension methods are not linked |
 
 ## Protocol
 

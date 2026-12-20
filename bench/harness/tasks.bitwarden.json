@@ -1,0 +1,400 @@
+{
+ "repo": "bitwarden",
+ "repo_commit": "416c90ae0a40",
+ "about": "bitwarden/server at 416c90a, one workspace member per project folder under src/ and bitwarden_license/src/, plus test, license-test and util (make_bitwarden_fixture.sh). A small pinned bench for regressions and public numbers: 10 tasks where plain search is easy to get wrong on a 9,160-file C# repo. Traps: two /send endpoints and a product feature named Send, two classes named AzureQueueHostedService, Dapper and Entity Framework twins of every repository, 33 declarations of GetManyByUserIdAsync, v1 and v2 interfaces with the same name, DI implementations chosen by config, stored procedure names built at runtime, and extension methods. Each task has 'unexpected' items: naming one makes the answer wrong. Keys were checked by reading the code at 416c90a. File aliases accept the path from the repo root (src/ or bitwarden_license/src/ prefix optional) and member:path as Synapse prints it.",
+ "tasks": [
+  {
+   "id": "bw-push-selfhosted-endpoint",
+   "kind": "cross-service-http",
+   "question": "On a self-hosted Bitwarden server, NotificationsApiPushEngine.PushAsync hands a push notification to the Notifications service over HTTP. Which endpoint in the Notifications service receives it, and in which file is that endpoint mapped?",
+   "expected": [
+    [
+     "Notifications/SendEndpoint.cs",
+     "notifications:SendEndpoint.cs",
+     "notifications/SendEndpoint.cs"
+    ],
+    [
+     "POST /send",
+     "MapSendEndpoint",
+     "MapPost(\"/send\""
+    ]
+   ],
+   "unexpected": [
+    [
+     "Platform/Push/Controllers/PushController.cs",
+     "api:Platform/Push/Controllers/PushController.cs",
+     "api/Platform/Push/Controllers/PushController.cs"
+    ],
+    [
+     "SendsController"
+    ]
+   ],
+   "approaches": {
+    "grep": [
+     "grep -n 'SendAsync' src/Core/Platform/Push/Engines/NotificationsApiPushEngine.cs",
+     "grep -rn 'MapPost(\"/send\"\\|HttpPost(\"send\")' --include='*.cs' src"
+    ],
+    "synapse": [
+     "{syn} query services --endpoint 'POST /send'",
+     "{syn} query dependencies NotificationsApiPushEngine.PushAsync --repo core"
+    ]
+   }
+  },
+  {
+   "id": "bw-push-relay-endpoint",
+   "kind": "cross-service-http",
+   "question": "RelayPushEngine on a self-hosted server relays push notifications to the Bitwarden cloud. Which API controller action receives that request, and which class does that action hand the notification to?",
+   "expected": [
+    [
+     "Platform/Push/Controllers/PushController.cs",
+     "api:Platform/Push/Controllers/PushController.cs",
+     "api/Platform/Push/Controllers/PushController.cs"
+    ],
+    [
+     "NotificationHubPushEngine"
+    ]
+   ],
+   "unexpected": [
+    [
+     "Notifications/SendEndpoint.cs",
+     "notifications:SendEndpoint.cs",
+     "notifications/SendEndpoint.cs"
+    ],
+    [
+     "SendsController"
+    ],
+    [
+     "AzureQueuePushEngine"
+    ]
+   ],
+   "approaches": {
+    "grep": [
+     "grep -n 'SendAsync' src/Core/Platform/Push/Engines/RelayPushEngine.cs",
+     "grep -n 'Route\\|HttpPost\\|_pushRelayer' src/Api/Platform/Push/Controllers/PushController.cs",
+     "grep -rn ': .*IPushRelayer\\|IPushRelayer, ' --include='*.cs' src"
+    ],
+    "synapse": [
+     "{syn} query services --endpoint 'POST /push/send'",
+     "{syn} query dependencies PushController.SendAsync --repo api"
+    ]
+   }
+  },
+  {
+   "id": "bw-push-engines-cloud",
+   "kind": "dispatch",
+   "question": "On a cloud (not self-hosted) installation with Notifications.ConnectionString set, which IPushEngine implementations does MultiServicePushNotificationService.PushAsync send each notification to?",
+   "expected": [
+    [
+     "NotificationHubPushEngine"
+    ],
+    [
+     "AzureQueuePushEngine"
+    ]
+   ],
+   "unexpected": [
+    [
+     "RelayPushEngine"
+    ],
+    [
+     "NotificationsApiPushEngine"
+    ],
+    [
+     "NoopPushEngine"
+    ]
+   ],
+   "approaches": {
+    "grep": [
+     "grep -rn 'IPushEngine' --include='*.cs' src/Core/Platform/Push",
+     "grep -n 'SelfHosted\\|IPushEngine' src/Core/Platform/Push/PushServiceCollectionExtensions.cs"
+    ],
+    "synapse": [
+     "{syn} query affected IPushEngine --repo core",
+     "{syn} query affected IPushEngine.PushAsync --repo core"
+    ]
+   }
+  },
+  {
+   "id": "bw-notifications-queue-reader",
+   "kind": "queue",
+   "question": "AzureQueuePushEngine writes push notifications to an Azure Storage queue. Which class in which service reads that queue and forwards the notifications to connected clients?",
+   "expected": [
+    [
+     "Notifications/AzureQueueHostedService.cs",
+     "notifications:AzureQueueHostedService.cs",
+     "notifications/AzureQueueHostedService.cs"
+    ]
+   ],
+   "unexpected": [
+    [
+     "EventsProcessor/AzureQueueHostedService.cs",
+     "eventsprocessor:AzureQueueHostedService.cs",
+     "eventsprocessor/AzureQueueHostedService.cs"
+    ],
+    [
+     "AzureQueueMailHostedService"
+    ]
+   ],
+   "approaches": {
+    "grep": [
+     "grep -rn '\"notifications\"' --include='*.cs' src",
+     "grep -rln 'class AzureQueueHostedService' --include='*.cs' src"
+    ],
+    "synapse": [
+     "{syn} query dependencies AzureQueuePushEngine.PushAsync --repo core",
+     "{syn} query affected AzureQueueHostedService --repo notifications"
+    ]
+   }
+  },
+  {
+   "id": "bw-event-queue-chain",
+   "kind": "chain",
+   "question": "With Events.ConnectionString and Events.QueueName set and neither Azure Service Bus nor RabbitMQ enabled, which IEventWriteService does the API use to log an event, which class in which service takes the event off the queue, and which IEventWriteService and which IEventRepository implementation finally store it?",
+   "expected": [
+    [
+     "AzureQueueEventWriteService"
+    ],
+    [
+     "EventsProcessor/AzureQueueHostedService.cs",
+     "eventsprocessor:AzureQueueHostedService.cs",
+     "eventsprocessor/AzureQueueHostedService.cs"
+    ],
+    [
+     "RepositoryEventWriteService"
+    ],
+    [
+     "Dirt/Repositories/TableStorage/EventRepository.cs",
+     "core:Dirt/Repositories/TableStorage/EventRepository.cs",
+     "core/Dirt/Repositories/TableStorage/EventRepository.cs"
+    ]
+   ],
+   "unexpected": [
+    [
+     "Notifications/AzureQueueHostedService.cs",
+     "notifications:AzureQueueHostedService.cs",
+     "notifications/AzureQueueHostedService.cs"
+    ],
+    [
+     "EventIntegrationEventWriteService"
+    ],
+    [
+     "Infrastructure.Dapper/Dirt/Repositories/EventRepository.cs",
+     "infrastructure-dapper:Dirt/Repositories/EventRepository.cs",
+     "infrastructure-dapper/Dirt/Repositories/EventRepository.cs"
+    ],
+    [
+     "Infrastructure.EntityFramework/Dirt/Repositories/EventRepository.cs",
+     "infrastructure-entityframework:Dirt/Repositories/EventRepository.cs",
+     "infrastructure-entityframework/Dirt/Repositories/EventRepository.cs"
+    ]
+   ],
+   "approaches": {
+    "grep": [
+     "grep -n 'IEventWriteService' src/Core/Dirt/EventIntegrations/EventIntegrationsServiceCollectionExtensions.cs",
+     "grep -rn 'Events.QueueName' --include='*.cs' src",
+     "grep -n 'EventRepository\\|EventWriteService' src/EventsProcessor/AzureQueueHostedService.cs"
+    ],
+    "synapse": [
+     "{syn} query affected AzureQueueEventWriteService --repo core",
+     "{syn} query dependencies AzureQueueHostedService.ProcessQueueMessageAsync --repo eventsprocessor",
+     "{syn} query dependencies RepositoryEventWriteService.CreateManyAsync --repo core"
+    ]
+   }
+  },
+  {
+   "id": "bw-org-repo-getmanybyuserid",
+   "kind": "ambiguous-name",
+   "question": "Which non-test classes call IOrganizationRepository.GetManyByUserIdAsync, and which classes implement it for SQL Server and for Entity Framework (Postgres, MySQL, SQLite)? Calls to GetManyByUserIdAsync on other repositories do not count.",
+   "expected": [
+    [
+     "TwoFactorAuthenticationValidator"
+    ],
+    [
+     "RestoreOrganizationUserCommand"
+    ],
+    [
+     "Infrastructure.Dapper/AdminConsole/Repositories/OrganizationRepository.cs",
+     "infrastructure-dapper:AdminConsole/Repositories/OrganizationRepository.cs",
+     "infrastructure-dapper/AdminConsole/Repositories/OrganizationRepository.cs"
+    ],
+    [
+     "Infrastructure.EntityFramework/AdminConsole/Repositories/OrganizationRepository.cs",
+     "infrastructure-entityframework:AdminConsole/Repositories/OrganizationRepository.cs",
+     "infrastructure-entityframework/AdminConsole/Repositories/OrganizationRepository.cs"
+    ]
+   ],
+   "unexpected": [
+    [
+     "SyncController"
+    ],
+    [
+     "CollectionRepository"
+    ],
+    [
+     "PolicyRepository"
+    ],
+    [
+     "CipherRepository"
+    ]
+   ],
+   "approaches": {
+    "grep": [
+     "grep -rn 'GetManyByUserIdAsync' --include='*.cs' src bitwarden_license"
+    ],
+    "synapse": [
+     "{syn} query affected IOrganizationRepository.GetManyByUserIdAsync --repo core",
+     "{syn} query affected IOrganizationRepository --repo core"
+    ]
+   }
+  },
+  {
+   "id": "bw-org-readbyid-proc",
+   "kind": "sql-by-name",
+   "question": "Which C# method runs the SQL Server stored procedure [dbo].[Organization_ReadById], and in which file?",
+   "expected": [
+    [
+     "Infrastructure.Dapper/Repositories/Repository.cs",
+     "infrastructure-dapper:Repositories/Repository.cs",
+     "infrastructure-dapper/Repositories/Repository.cs"
+    ],
+    [
+     "GetByIdAsync"
+    ]
+   ],
+   "unexpected": [
+    [
+     "OrganizationUserRepository"
+    ],
+    [
+     "OrganizationReportRepository"
+    ],
+    [
+     "Infrastructure.EntityFramework/AdminConsole/Repositories/OrganizationRepository.cs",
+     "infrastructure-entityframework:AdminConsole/Repositories/OrganizationRepository.cs",
+     "infrastructure-entityframework/AdminConsole/Repositories/OrganizationRepository.cs"
+    ]
+   ],
+   "approaches": {
+    "grep": [
+     "grep -rn 'Organization_ReadById' --include='*.cs' src",
+     "grep -n 'GetByIdAsync\\|_ReadById' src/Infrastructure.Dapper/Repositories/Repository.cs"
+    ],
+    "synapse": [
+     "{syn} query docs Organization_ReadById",
+     "{syn} query dependencies OrganizationRepository --repo infrastructure-dapper"
+    ]
+   }
+  },
+  {
+   "id": "bw-revoke-v2-users",
+   "kind": "ambiguous-name",
+   "question": "Two interfaces are named IRevokeOrganizationUserCommand, in the RevokeUser.v1 and RevokeUser.v2 namespaces. Which non-test classes call the v2 one to revoke users? Code that uses only v1 does not count.",
+   "expected": [
+    [
+     "Api/AdminConsole/Controllers/OrganizationUsersController.cs",
+     "api:AdminConsole/Controllers/OrganizationUsersController.cs",
+     "api/AdminConsole/Controllers/OrganizationUsersController.cs"
+    ],
+    [
+     "Api/AdminConsole/Public/Controllers/MembersController.cs",
+     "api:AdminConsole/Public/Controllers/MembersController.cs",
+     "api/AdminConsole/Public/Controllers/MembersController.cs"
+    ],
+    [
+     "Scim/Controllers/v2/UsersController.cs",
+     "scim:Controllers/v2/UsersController.cs",
+     "scim/Controllers/v2/UsersController.cs"
+    ]
+   ],
+   "unexpected": [
+    [
+     "PatchUserCommand"
+    ],
+    [
+     "SelfRevokeOrganizationUserCommand"
+    ]
+   ],
+   "approaches": {
+    "grep": [
+     "grep -rn 'RevokeUser.v2\\|IRevokeOrganizationUserCommand' --include='*.cs' src bitwarden_license/src"
+    ],
+    "synapse": [
+     "{syn} query affected Bit.Core.AdminConsole.OrganizationFeatures.OrganizationUsers.RevokeUser.v2.IRevokeOrganizationUserCommand"
+    ]
+   }
+  },
+  {
+   "id": "bw-identity-sso-prevalidate",
+   "kind": "cross-service-http",
+   "question": "Identity's SsoController.PreValidate forwards the request to the SSO service through the named HttpClient \"InternalSso\". Which SSO controller action handles it?",
+   "expected": [
+    [
+     "PreValidateAsync"
+    ],
+    [
+     "Sso/Controllers/AccountController.cs",
+     "sso:Controllers/AccountController.cs",
+     "sso/Controllers/AccountController.cs"
+    ]
+   ],
+   "unexpected": [
+    [
+     "Identity/Controllers/AccountsController.cs",
+     "identity:Controllers/AccountsController.cs",
+     "identity/Controllers/AccountsController.cs"
+    ],
+    [
+     "PreValidateSponsorshipToken"
+    ]
+   ],
+   "approaches": {
+    "grep": [
+     "grep -n 'requestPath\\|CreateClient' src/Identity/Controllers/SsoController.cs",
+     "grep -rn 'PreValidate' --include='*.cs' bitwarden_license/src/Sso"
+    ],
+    "synapse": [
+     "{syn} query dependencies SsoController.PreValidate --repo identity",
+     "{syn} query services --endpoint 'GET /Account/PreValidate'"
+    ]
+   }
+  },
+  {
+   "id": "bw-send-update-push",
+   "kind": "extension-method",
+   "question": "Which non-test classes push a sync notification when a Send is updated, by calling the PushSyncSendUpdateAsync extension method on IPushNotificationService?",
+   "expected": [
+    [
+     "SendAuthorizationService"
+    ],
+    [
+     "NonAnonymousSendCommand"
+    ],
+    [
+     "SendAccessCommand"
+    ]
+   ],
+   "unexpected": [
+    [
+     "Platform/Push/Controllers/PushController.cs",
+     "api:Platform/Push/Controllers/PushController.cs",
+     "api/Platform/Push/Controllers/PushController.cs"
+    ],
+    [
+     "Notifications/SendEndpoint.cs",
+     "notifications:SendEndpoint.cs",
+     "notifications/SendEndpoint.cs"
+    ],
+    [
+     "SendsController"
+    ]
+   ],
+   "approaches": {
+    "grep": [
+     "grep -rn 'PushSyncSendUpdateAsync' --include='*.cs' src bitwarden_license/src"
+    ],
+    "synapse": [
+     "{syn} query affected PushSyncSendUpdateAsync --repo core"
+    ]
+   }
+  }
+ ]
+}

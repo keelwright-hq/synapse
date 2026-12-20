@@ -26,6 +26,8 @@ off. tasks.eshop.json asks questions about dotnet/eShop at a pinned commit
 where plain search is easy to get wrong (names declared in several services,
 cross-service HTTP and gRPC, MediatR and event dispatch, test doubles); its
 fixture is a git clone, so building it needs network access.
+tasks.bitwarden.json (10 tasks on bitwarden/server at a pinned commit) is not
+in the default list: pass it with --tasks. Indexing it takes about 4 minutes.
 
 It needs a signed-in Claude Code (`claude`), a `synapse` binary, git and bash.
 It does not need or read an API key. Runs spend your Claude usage.
@@ -65,6 +67,7 @@ FIXTURES = {
     "mesh": "make_mesh_fixture.sh",
     "mesh-retest": "make_mesh_retest_fixture.sh",
     "eshop": "make_eshop_fixture.sh",  # clones dotnet/eShop (needs network)
+    "bitwarden": "make_bitwarden_fixture.sh",  # fetches bitwarden/server (needs network)
 }
 
 PROMPT = (

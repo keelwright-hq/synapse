@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Added
+
+- **A pinned Bitwarden agent bench** (`bench/harness`, C#).
+  `tasks.bitwarden.json` has 10 tasks on bitwarden/server at 416c90a, and
+  `make_bitwarden_fixture.sh` fetches that commit with one workspace member per
+  project. Run it with
+  `python3 agent_run.py --model sonnet --tasks tasks.bitwarden.json`. It is not
+  in the default task list. Synapse at 5a74ec1 answers 2 of the 10 tasks in full
+  from the CLI; the README lists what is missing for the other 8. No agent
+  results are recorded yet.
+
 ## v0.6.2
 
 ### Breaking
