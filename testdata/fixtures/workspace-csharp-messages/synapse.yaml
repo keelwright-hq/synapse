@@ -1,0 +1,12 @@
+# Message links between members, no HTTP: ordering builds an integration
+# event that catalog and webapp handle (event bus), and publishes a MediatR
+# notification that catalog handles. ordering's own request handler stays
+# inside ordering. Synthetic code.
+version: 1
+repos:
+  - name: ordering
+    path: ordering
+  - name: catalog
+    path: catalog
+  - name: webapp
+    path: webapp
