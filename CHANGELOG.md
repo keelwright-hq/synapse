@@ -294,6 +294,37 @@
 
 ### Changed
 
+- **MCP lookups answer for the best match instead of failing** (MCP only;
+  the CLI is unchanged). When a `symbol`, `from`, `to` or `query` argument
+  matches several declarations, or none but a close one, the tool now
+  answers instead of returning an error, and puts a short note before the
+  JSON that names the match it used and lists the others with the call to
+  make for them. In the eShop agent bench (q4) agents retried 0 of 9 such
+  errors. Rules:
+  - Copies of one type in several services (same name and same base types,
+    such as `ProductPriceChangedIntegrationEvent : IntegrationEvent` in
+    Catalog.API and Webhooks.API) answer `affected` and `dependencies` for
+    every copy, merged. On dotnet/eShop, `affected
+    ProductPriceChangedIntegrationEvent` now lists
+    `ProductPriceChangedIntegrationEventHandler` in Webhooks.API.
+  - Otherwise the answer is for one match: production before tests, types
+    before their constructors and files, then the match with the most
+    calls, references and inherits edges. `affected Order` on eShop answers
+    for the Ordering.Domain aggregate and lists the read model and the
+    ClientApp model as alternatives.
+  - `shortest_path` tries up to 3 matches of each ambiguous end and keeps
+    the shortest path. `shortest_path CheckoutAsync DeleteBasketAsync` on
+    eShop now returns the WebApp → Basket.API → Redis chain.
+  - A name with no close declaration still fails, but the error lists up to
+    5 indexed names that contain it, with refs and paths.
+
+  Limits: a name with more than 10 matches (`Handle`) still returns the
+  ranked error, since a pick among unlisted matches is a guess. Types
+  without a base type are never merged as copies. "Most connected" is a
+  heuristic and can pick the wrong one of two namesakes; the note lists the
+  others so the answer can be checked. `resolve_api` answers for one
+  operation, not every spec that declares it.
+
 - **MCP tool definitions are shorter and say when to use Synapse instead of
   Grep.** In a local `bench/harness/agent_run.py` pass, Claude Code with the
   Synapse server loaded called it in only half the runs and still paid for
