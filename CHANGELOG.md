@@ -506,7 +506,10 @@
   `_rabbitMQConnection.CreateChannelAsync` and the like. eShop gains no new
   links to its own methods: the receivers are framework types or untyped
   locals (`catalogItem?.RemoveStock()` after `FindAsync`). Not yet: `var x =
-  await svc?.GetAsync()` is not typed from `Task<T>`.
+  await svc?.GetAsync()` is not typed from `Task<T>`; a `?.` call on a call
+  (`items?.Where()?.Select()`) is named `_.Select` and not linked through the
+  return type; and MediatR and HTTP client detection skip `?.` calls
+  (`_mediator?.Send`, `_http?.GetAsync`).
 
 - **Same-named C# types resolve by namespace and usings** (C#). A type name
   that several types share now links to the one C# name lookup finds from
