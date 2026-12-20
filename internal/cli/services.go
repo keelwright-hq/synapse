@@ -19,10 +19,11 @@ var (
 
 var queryServicesCmd = &cobra.Command{
 	Use:   "services (--consumers-of <member> | --calls-from <member> | --endpoint '<METHOD> <path>')",
-	Short: "Which workspace members call a member over HTTP, or which it calls",
-	Long: `services lists HTTP dependencies between workspace members, from client
-calls linked to the routes they reach and from reads of a member's declared
-base-URL variables (synapse.yaml http.base_env).
+	Short: "Which workspace members call a member over HTTP, gRPC or messages, or which it calls",
+	Long: `services lists dependencies between workspace members: client calls
+linked to the routes they reach, reads of a member's declared base-URL
+variables (synapse.yaml http.base_env), and messages sent to handlers in
+another member (MediatR Send/Publish and event-bus events, C#).
 
 --consumers-of lists the members that call one member; --depth 2 also lists
 members that reach it through those callers. --calls-from lists the members a
@@ -32,7 +33,7 @@ a method matches every method, and routes in test or mock code are listed as
 mocks, not providers. Call sites whose path matches but that are linked to no
 route (no provider indexed, only a mock serves it, or ambiguous) are listed
 as unlinked callers. --consumers-of and --calls-from leave out calls within
-one member and say how many there are. --sites prints up to that many call
+one member and say how many HTTP ones there are. --sites prints up to that many call
 sites per member.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -118,7 +119,14 @@ func writeServiceNotes(out io.Writer, res rank.ServiceResult) {
 // target drops its member name when the header or the section already names it.
 func writeServiceLink(out io.Writer, member string, l rank.ServiceLink, sites int) {
 	var parts []string
-	parts = append(parts, fmt.Sprintf("calls=%d", l.Calls))
+	// A member linked by messages alone does not print calls=0.
+	if l.Calls > 0 || l.Messages == 0 {
+		parts = append(parts, fmt.Sprintf("calls=%d", l.Calls))
+	}
+	if l.Messages > 0 {
+		parts = append(parts, fmt.Sprintf("messages=%d", l.Messages))
+		parts = append(parts, "events="+strings.Join(l.Events, ","))
+	}
 	if len(l.EnvReads) > 0 {
 		parts = append(parts, "env="+strings.Join(l.EnvReads, ","))
 	}
@@ -151,7 +159,12 @@ func writeServiceLink(out io.Writer, member string, l rank.ServiceLink, sites in
 		if s.Target != member && s.Target != l.Repo {
 			target = s.Target + " "
 		}
-		if s.Route != "" && (sharedFile != "" || s.RouteFile == "") {
+		if s.Handler != "" {
+			target += fmt.Sprintf("%s (%s)", s.Handler, s.HandlerFile)
+			if s.Event != "" {
+				target += " event " + s.Event
+			}
+		} else if s.Route != "" && (sharedFile != "" || s.RouteFile == "") {
 			target += s.Route
 		} else if s.Route != "" {
 			target += fmt.Sprintf("%s (%s)", s.Route, s.RouteFile)

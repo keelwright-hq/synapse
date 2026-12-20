@@ -33,20 +33,29 @@ type ServiceSite struct {
 	// Client names the client types or methods (match client_type) the
 	// file uses, comma-separated, from the target's http.clients.
 	Client string `json:"client,omitempty"`
+	// Event, Handler and HandlerFile describe a message link (a triggers
+	// edge between members: MediatR Send/Publish or an event-bus event):
+	// the message types, the handler symbol and the file declaring it.
+	Event       string `json:"event,omitempty"`
+	Handler     string `json:"handler,omitempty"`
+	HandlerFile string `json:"handler_file,omitempty"`
 }
 
 // ServiceLink groups the sites between a member and one other member.
 type ServiceLink struct {
 	Repo     string        `json:"repo"`
 	Depth    int           `json:"depth"`
-	Via      string        `json:"via,omitempty"` // for depth > 1: the member it reaches the target through
-	Calls    int           `json:"calls"`         // route-level call sites
+	Via      string        `json:"via,omitempty"`      // for depth > 1: the member it reaches the target through
+	Calls    int           `json:"calls"`              // route-level call sites
+	Messages int           `json:"messages,omitempty"` // message sites (triggers edges)
+	Events   []string      `json:"events,omitempty"`   // message types sent or handled
 	EnvReads []string      `json:"env_reads,omitempty"`
 	Clients  []string      `json:"clients,omitempty"` // client names used (match client_type)
 	Sites    []ServiceSite `json:"sites"`
 }
 
-// ServiceResult answers which members call a member, or which it calls.
+// ServiceResult answers which members call a member, or which it calls,
+// over HTTP or gRPC (consumes edges) or by message (triggers edges).
 type ServiceResult struct {
 	Member    string        `json:"member"`
 	Direction string        `json:"direction"` // consumers | calls
@@ -82,11 +91,14 @@ func ServiceCalls(store graph.Store, member string) (ServiceResult, error) {
 		return ServiceResult{}, err
 	}
 	res := ServiceResult{Member: member, Direction: "calls"}
-	var callers []graph.Node
+	var callers, senders []graph.Node
 	err = ri.ForEachNodeInRepo(member, func(n graph.Node) bool {
 		// Modules hold env_read and client_type edges.
 		if n.Props[parse.PropHTTPClients] != "" || n.Kind == parse.KindModule {
 			callers = append(callers, n)
+		}
+		if isMessageEnd(n) {
+			senders = append(senders, n)
 		}
 		return true
 	})
@@ -112,6 +124,23 @@ func ServiceCalls(store graph.Store, member string) (ServiceResult, error) {
 			addSite(links, to, 1, "", site(member, c, to, target, e))
 		}
 	}
+	for _, c := range senders {
+		edges, err := ri.OutEdgesInRepo(member, c.ID, parse.EdgeTriggers)
+		if err != nil {
+			return res, err
+		}
+		for _, e := range edges {
+			to := otherRepo(e, "out", member)
+			if to == member {
+				continue // within the member: a call, not a service link
+			}
+			handler, err := ri.GetNodeInRepo(to, e.To)
+			if err != nil {
+				continue
+			}
+			addSite(links, to, 1, "", messageSite(member, c, to, handler, e))
+		}
+	}
 	res.Services = sortedLinks(links)
 	res.MockOnly, err = mockOnlyCalls(ri, member)
 	return res, err
@@ -134,10 +163,13 @@ func ServiceConsumers(store graph.Store, member string, depth int) (ServiceResul
 	for d := 1; d <= depth && len(frontier) > 0; d++ {
 		var next []string
 		for _, target := range frontier {
-			var ends []graph.Node
+			var ends, handlers []graph.Node
 			err := ri.ForEachNodeInRepo(target, func(n graph.Node) bool {
 				if isHTTPTarget(n) {
 					ends = append(ends, n)
+				}
+				if isMessageEnd(n) {
+					handlers = append(handlers, n)
 				}
 				return true
 			})
@@ -178,6 +210,34 @@ func ServiceConsumers(store graph.Store, member string, depth int) (ServiceResul
 					}
 				}
 			}
+			for _, h := range handlers {
+				edges, err := ri.InEdgesInRepo(target, h.ID, parse.EdgeTriggers)
+				if err != nil {
+					return res, err
+				}
+				for _, e := range edges {
+					from := otherRepo(e, "in", target)
+					if from == target || from == member {
+						continue // same-member sends are calls, not service links
+					}
+					if d > 1 && links[from] != nil && links[from].Depth < d {
+						continue
+					}
+					sender, err := ri.GetNodeInRepo(from, e.From)
+					if err != nil {
+						continue
+					}
+					via := ""
+					if d > 1 {
+						via = target
+					}
+					addSite(links, from, d, via, messageSite(from, sender, target, h, e))
+					if !seen[from] {
+						seen[from] = true
+						next = append(next, from)
+					}
+				}
+			}
 		}
 		sort.Strings(next)
 		frontier = next
@@ -202,6 +262,54 @@ func site(repo string, caller graph.Node, target string, end graph.Node, e graph
 	return s
 }
 
+// isMessageEnd reports a node that can send or handle a message: the ends of
+// triggers edges (methods, functions, and handler classes with no Handle).
+func isMessageEnd(n graph.Node) bool {
+	return n.Kind == parse.KindMethod || n.Kind == parse.KindFunction || n.Kind == parse.KindType
+}
+
+// messageSite is one message link between members: the sending code and
+// the handler it reaches.
+func messageSite(repo string, sender graph.Node, target string, handler graph.Node, e graph.Edge) ServiceSite {
+	s := ServiceSite{
+		Repo: repo, Path: sender.Path, Symbol: symbolLabel(sender), Target: target,
+		Match: e.Props["match"], Event: e.Props["event"],
+		Handler: symbolLabel(handler), HandlerFile: handler.Path,
+	}
+	if s.Match == "" {
+		s.Match = string(parse.EdgeTriggers)
+	}
+	s.Line = propInt(e.Props, "line")
+	if s.Line == 0 {
+		s.Line = propInt(sender.Props, "start_line")
+	}
+	return s
+}
+
+// splitEvents splits a comma-separated event list, keeping the commas inside
+// generic arguments (IdentifiedCommand<CreateOrderCommand,bool>).
+func splitEvents(s string) []string {
+	var out []string
+	depth, start := 0, 0
+	for i, r := range s {
+		switch r {
+		case '<':
+			depth++
+		case '>':
+			depth--
+		case ',':
+			if depth == 0 {
+				out = append(out, s[start:i])
+				start = i + 1
+			}
+		}
+	}
+	if start < len(s) {
+		out = append(out, s[start:])
+	}
+	return out
+}
+
 func addSite(links map[string]*ServiceLink, repo string, depth int, via string, s ServiceSite) {
 	l := links[repo]
 	if l == nil {
@@ -209,6 +317,14 @@ func addSite(links map[string]*ServiceLink, repo string, depth int, via string, 
 		links[repo] = l
 	}
 	switch {
+	case s.Handler != "":
+		l.Messages++
+		for _, ev := range splitEvents(s.Event) {
+			if ev != "" && !containsString(l.Events, ev) {
+				l.Events = append(l.Events, ev)
+				sort.Strings(l.Events)
+			}
+		}
 	case s.Route != "":
 		l.Calls++
 	case s.Env != "" && !containsString(l.EnvReads, s.Env):
@@ -241,13 +357,19 @@ func sortedLinks(links map[string]*ServiceLink) []ServiceLink {
 			if (a.Route == "") != (b.Route == "") {
 				return a.Route != "" // route-level sites first
 			}
+			if (a.Handler == "") != (b.Handler == "") {
+				return a.Handler != "" // then message sites, then env and client reads
+			}
 			if a.Path != b.Path {
 				return a.Path < b.Path
 			}
 			if a.Line != b.Line {
 				return a.Line < b.Line
 			}
-			return a.Route < b.Route
+			if a.Route != b.Route {
+				return a.Route < b.Route
+			}
+			return a.Handler < b.Handler
 		})
 		out = append(out, *l)
 	}

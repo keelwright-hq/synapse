@@ -4,6 +4,27 @@
 
 ### Added
 
+- **`query services` follows messages between members** (C#, workspace).
+  `--calls-from` and `--consumers-of` now list the members a member reaches
+  by message (`triggers` edges: MediatR `Send`/`Publish` and event-bus
+  events), next to HTTP and gRPC calls, with the sending method, the handler
+  and the event type. On dotnet/eShop at f75cb1d:
+
+  ```
+  synapse query services --workspace synapse.yaml --calls-from ordering-api --sites 2
+  ordering-api calls 5 member(s)
+    basket-api messages=1 events=OrderStartedIntegrationEvent
+      Application/Commands/CreateOrderCommandHandler.cs:29 CreateOrderCommandHandler.Handle -> OrderStartedIntegrationEventHandler.Handle (IntegrationEvents/EventHandling/OrderStartedIntegrationEventHandler.cs) event OrderStartedIntegrationEvent [cs_message]
+    catalog-api messages=2 events=OrderStatusChangedToAwaitingValidationIntegrationEvent,OrderStatusChangedToPaidIntegrationEvent
+    ...
+  ```
+
+  JSON adds `messages` and `events` per member and `event`, `handler` and
+  `handler_file` per site. Limits: only links the indexer already makes
+  (C# MediatR and event bus, matched by class name); messages within one
+  member are left out and not counted in `same_member_calls`; the line shown
+  is the sending method's first line, not the line that builds or sends the
+  message.
 - **gRPC client calls link to the server method** (C#). A call on a
   generated gRPC client (`basketClient.DeleteBasketAsync(req)` where
   `basketClient` is a `Basket.BasketClient`, also through a `using` alias)
