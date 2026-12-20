@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## v0.7.0
+
+### Breaking
+
+- **MCP `search_graph` and `resolve_api` return a new shape** (all
+  languages). `search_graph` returns `{"results": [...], "total": N,
+  "truncated": true}` instead of an array of full nodes, and both tools
+  return short nodes: `ref` (pass it back as a symbol), `kind`, `name`,
+  `repo`, `path`, `line`, `end_line`, `test` and a few props, instead of
+  `id`, `props.repo_uri` and every index prop. `resolve_api` hits drop
+  `repo_uri`, `edge` and `note`; `match` stays. Clients that parsed full nodes should
+  call `get_symbol` with the `ref`. MCP paths are now absolute. The CLI
+  `--json` output is unchanged.
+
 ### Added
 
 - **MCP lookups can name the workspace member** (workspace mode). A
@@ -596,18 +610,6 @@
   out on purpose), a package-level `var s Service` using a type of its own
   package (cross-package package-level uses do link), dot imports (`import . "pkg"`), type aliases
   (`type A = B`), and packages outside the indexed repo.
-
-### Breaking
-
-- **MCP `search_graph` and `resolve_api` return a new shape** (all
-  languages). `search_graph` returns `{"results": [...], "total": N,
-  "truncated": true}` instead of an array of full nodes, and both tools
-  return short nodes: `ref` (pass it back as a symbol), `kind`, `name`,
-  `repo`, `path`, `line`, `end_line`, `test` and a few props, instead of
-  `id`, `props.repo_uri` and every index prop. `resolve_api` hits drop
-  `repo_uri`, `edge` and `note`; `match` stays. Clients that parsed full nodes should
-  call `get_symbol` with the `ref`. MCP paths are now absolute. The CLI
-  `--json` output is unchanged.
 
 ## v0.6.1
 
