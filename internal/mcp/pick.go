@@ -23,8 +23,8 @@ type answerFn func(symbol string) (any, error)
 // answerOrPick runs answer for query. When query is ambiguous, or unknown
 // with a close declaration, it runs answer for the picked ref instead and
 // puts a note before the result.
-func answerOrPick(store graph.Store, tool, arg, query string, paths rank.PathMapper, answer answerFn) *mcp.CallToolResult {
-	out, err := answer(query)
+func answerOrPick(store graph.Store, mn memberNames, tool, arg, query string, paths rank.PathMapper, answer answerFn) *mcp.CallToolResult {
+	out, err := lookup(store, mn, query, answer)
 	if err == nil {
 		return mustJSON(out)
 	}
@@ -45,8 +45,8 @@ func answerOrPick(store graph.Store, tool, arg, query string, paths rank.PathMap
 // impactOrPick is answerOrPick for affected and dependencies: a name whose
 // matches are copies of one declaration (an event class each service
 // declares) is answered for every copy, merged.
-func impactOrPick(store graph.Store, tool, query string, limit int, paths rank.PathMapper, run func(ref string) (rank.ImpactResult, error), wrap func(rank.ImpactResult) any) *mcp.CallToolResult {
-	res, err := run(query)
+func impactOrPick(store graph.Store, mn memberNames, tool, query string, limit int, paths rank.PathMapper, run func(ref string) (rank.ImpactResult, error), wrap func(rank.ImpactResult) any) *mcp.CallToolResult {
+	res, err := lookup(store, mn, query, run)
 	if err == nil {
 		return mustJSON(wrap(res))
 	}
@@ -82,10 +82,17 @@ func impactOrPick(store graph.Store, tool, query string, limit int, paths rank.P
 // path found.
 // It returns an error result, or the path and the note to put before it
 // ("" when both sides resolved).
-func pathOrPick(store graph.Store, fromArg, toArg string, maxHops int, paths rank.PathMapper) (*mcp.CallToolResult, rank.PathResult, string) {
+func pathOrPick(store graph.Store, mn memberNames, fromArg, toArg string, maxHops int, paths rank.PathMapper) (*mcp.CallToolResult, rank.PathResult, string) {
 	const perSide = 3
 	side := func(arg, q string) ([]string, *rank.Pick, *mcp.CallToolResult) {
-		if _, err := rank.ResolveSeed(store, q); err != nil {
+		ref, err := lookup(store, mn, q, func(r string) (string, error) {
+			_, err := rank.ResolveSeed(store, r)
+			return r, err
+		})
+		if err == nil {
+			q = ref
+		}
+		if err != nil {
 			p, ok := rank.PickSeeds(store, err, false)
 			if !ok {
 				return nil, nil, lookupErr(store, "shortest_path", arg, err, paths)

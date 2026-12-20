@@ -123,6 +123,30 @@ public sealed class PriceHandler
 			}
 		}
 	}
+	// A member the query names decides between namesakes (q5: the most
+	// connected pick was ClientApp's CheckoutAsync where the question named
+	// the WebApp): "member:Name", or a dotted member prefix when the name
+	// is no namespace.
+	for _, c := range []struct{ q, member string }{
+		{"basket:Order.Pay", "basket"},
+		{"catalog:Order.Pay", "catalog"},
+		{"Basket.Order.Pay", "basket"},
+		{"Catalog:Order", "catalog"},
+	} {
+		text, isErr = call("dependencies", map[string]any{"symbol": c.q})
+		if isErr || strings.Contains(text, "This answer is for") || !strings.Contains(text, `"seed":"method:src/Order.cs#Order.Pay()"`) && !strings.Contains(text, `"seed":"type:src/Order.cs#Order"`) {
+			t.Fatalf("dependencies %s: %s", c.q, text)
+		}
+		got, _ := call("get_symbol", map[string]any{"symbol": c.q})
+		if !strings.Contains(got, "repo://"+c.member+"/src/Order.cs#") {
+			t.Fatalf("get_symbol %s: want member %s, got %s", c.q, c.member, got)
+		}
+	}
+	// Not a member: the usual lookup and pick.
+	text, isErr = call("dependencies", map[string]any{"symbol": "shipping:Order.Pay"})
+	if !isErr && !strings.Contains(text, "This answer is for") {
+		t.Fatalf("unknown member prefix should not scope: %s", text)
+	}
 	// get_symbol has one node to show: the best copy, the other listed.
 	text, isErr = call("get_symbol", map[string]any{"symbol": "PriceChanged"})
 	if isErr || strings.Contains(text, "copies") || !strings.Contains(text, "call get_symbol again") {

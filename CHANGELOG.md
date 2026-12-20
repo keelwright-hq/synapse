@@ -4,6 +4,16 @@
 
 ### Added
 
+- **MCP lookups can name the workspace member** (workspace mode). A
+  `symbol`, `from` or `to` argument of `webapp:CheckoutAsync`, or with a
+  member or project folder name in front (`WebAppComponents.CatalogService.GetCatalogItems`),
+  is looked up in that member, so the answer is not another app's copy of
+  the name. On dotnet/eShop at f75cb1d, `dependencies` with `webapp:CheckoutAsync`
+  at depth 5 reaches all 6 items of the basket-deletion chain; the bare name
+  picks ClientApp's `CheckoutViewModel.CheckoutAsync` and reaches 2. A bare
+  name still gets the most connected match. The symbol argument description
+  grows by 104 characters over all tools, in workspace mode only.
+
 - **C# calls link through another member's method return type** (C#). In a
   workspace, a local typed by `var` from a method call whose declared return
   type is in another member now types its calls. On dotnet/eShop,

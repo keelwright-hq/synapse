@@ -114,6 +114,15 @@ the others with their `repo://` refs and the call to make. `shortest_path`
 tries up to 3 matches per end and names the ones its path uses. With more than
 10 matches, or no close declaration, the tool returns an error that lists
 candidates, or names that contain the query.
+In a workspace, a name can say which member it means: `webapp:CheckoutAsync`,
+or a member or project folder name in front (`WebApp.CheckoutAsync`,
+`Ordering.API.CreateOrderAsync`; case, dots and dashes are ignored). The
+`member:Name` form is looked up in that member first; a dotted prefix is
+used only when the whole name does not resolve, since it may be a namespace.
+Within the member the rules above apply. In the q5 eShop bench the most
+connected match was another app's copy in 2 of 3 ambiguous lookups where
+the question named the app (`CheckoutAsync` in ClientApp instead of WebApp).
+An agent that passes only the bare name still gets the most connected match.
 A name can carry its namespace or package (`eShop.Services.ICatalogService`,
 or the end of it, `Services.ICatalogService`): it matches a declaration whose
 file declares that namespace (C#, Java, Kotlin, Go, PHP; a namespace split
