@@ -17,13 +17,16 @@ import (
 // csharpWorkspaceServer serves testdata/fixtures/workspace-csharp (members
 // identity, edge, billing under one root) the way `synapse mcp --workspace
 // --root <ws>` does.
-func csharpWorkspaceServer(t *testing.T) func(tool string, args map[string]any) (string, bool) {
+func csharpWorkspaceServer(t *testing.T) (func(tool string, args map[string]any) (string, bool), string) {
 	t.Helper()
 	_, file, _, ok := runtime.Caller(0)
 	if !ok {
 		t.Fatal("runtime.Caller failed")
 	}
-	ws := filepath.Join(filepath.Dir(file), "..", "..", "testdata", "fixtures", "workspace-csharp")
+	ws, err := filepath.Abs(filepath.Join(filepath.Dir(file), "..", "..", "testdata", "fixtures", "workspace-csharp"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	roots := map[string]string{}
 	var members []federated.Member
 	for _, name := range []string{"identity", "edge", "billing"} {
@@ -61,19 +64,21 @@ func csharpWorkspaceServer(t *testing.T) func(tool string, args map[string]any) 
 			t.Fatalf("%s %v: bad response %s", tool, args, b)
 		}
 		return resp.Result.Content[0].Text, resp.Result.IsError
-	}
+	}, ws
 }
 
 // The eShop agent bench (bench/harness/agent_run.py, q2): agents could not
 // open member-relative paths, gave up on bare "ambiguous" and "not found"
 // errors, and could not pass namespace-qualified C# names.
 func TestMCPAgentFacingLookups(t *testing.T) {
-	call := csharpWorkspaceServer(t)
+	call, ws := csharpWorkspaceServer(t)
+	abs := func(rel string) string { return filepath.ToSlash(ws) + "/" + rel }
 
-	// Namespace-qualified name; paths start at the workspace root. (Members
-	// are indexed alone here, so only same-member users are linked.)
+	// Namespace-qualified name; paths are absolute, so an agent has nothing
+	// to join. (Members are indexed alone here, so only same-member users are
+	// linked.)
 	text, isErr := call("affected", map[string]any{"symbol": "Identity.Tenants.ITenantStore"})
-	if isErr || !strings.Contains(text, `"path":"identity/src/SqlTenantStore.cs"`) {
+	if isErr || !strings.Contains(text, `"path":"`+abs("identity/src/SqlTenantStore.cs")+`"`) {
 		t.Fatalf("qualified affected: err=%v %s", isErr, text)
 	}
 
@@ -81,7 +86,7 @@ func TestMCPAgentFacingLookups(t *testing.T) {
 	text, isErr = call("affected", map[string]any{"symbol": "Wrong.ITenantStore"})
 	if !isErr || !strings.Contains(text, "Call affected again with symbol set to one of these refs") ||
 		!strings.Contains(text, "repo://identity/src/ITenantStore.cs#type:ITenantStore") ||
-		!strings.Contains(text, "L3") {
+		!strings.Contains(text, abs("identity/src/ITenantStore.cs")+":3") {
 		t.Fatalf("not found: %s", text)
 	}
 
@@ -95,7 +100,7 @@ func TestMCPAgentFacingLookups(t *testing.T) {
 	// no CLI flag an MCP client cannot pass.
 	text, isErr = call("affected", map[string]any{"symbol": "Find"})
 	if !isErr || !strings.Contains(text, "Call affected again with symbol set to one of these refs") ||
-		!strings.Contains(text, "identity/src/") || strings.Contains(text, "--repo") {
+		!strings.Contains(text, abs("identity/src/")) || strings.Contains(text, "--repo") {
 		t.Fatalf("ambiguous: %s", text)
 	}
 	text, isErr = call("shortest_path", map[string]any{"from": "Find", "to": "ITenantStore"})
@@ -115,7 +120,7 @@ func TestMCPAgentFacingLookups(t *testing.T) {
 		t.Fatalf("search: %s", text)
 	}
 	first := res.Results[0]
-	if first.Kind != "type" || first.Name != "ITenantStore" || first.Repo != "identity" || first.Path != "identity/src/ITenantStore.cs" ||
+	if first.Kind != "type" || first.Name != "ITenantStore" || first.Repo != "identity" || first.Path != abs("identity/src/ITenantStore.cs") ||
 		!strings.HasPrefix(first.Ref, "repo://identity/") {
 		t.Fatalf("search first result: %+v (all: %s)", first, text)
 	}

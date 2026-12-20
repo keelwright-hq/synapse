@@ -116,14 +116,14 @@ file declares that namespace (C#, Java, Kotlin, Go, PHP; a namespace split
 over nested blocks matches by its innermost part only). See
 [impact-queries.md](impact-queries.md#what-a-seed-stands-for).
 
-**Paths.** With `--workspace`, every `path` in `affected`, `dependencies`,
-`get_neighborhood`, `search_graph`, `resolve_api`, `get_symbol` and in error
-candidates is relative to `--root` (default: the server's working
-directory), so `Services/CatalogService.cs` in member `webapp` at
-`src/WebApp` prints as `src/WebApp/Services/CatalogService.cs`. A member
-outside `--root` prints its absolute directory. `repo` still names the
-member; node IDs and `repo://` URIs keep member-relative paths.
-`shortest_path` steps still print member-relative paths.
+**Paths.** Every `path` in `affected`, `dependencies`, `get_neighborhood`,
+`search_graph`, `resolve_api`, `get_symbol` and in error candidates is
+absolute: under the member's directory with `--workspace`, under `--root`
+otherwise. In the eShop agent bench, agents given `"repo":"webapp"` and a
+root-relative `"path":"src/WebApp/..."` read `webapp/src/WebApp/...`; an
+absolute path leaves nothing to join. `repo` still names the member; node IDs
+and `repo://` URIs keep member-relative paths. `shortest_path` steps still
+print member-relative paths.
 
 **Short nodes.** `search_graph` and `resolve_api` return each node as `ref`
 (the `repo://` URI or ID to pass back), `kind`, `name`, `repo`, `path`,

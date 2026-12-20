@@ -9,10 +9,12 @@
   (`bench/harness/agent_run.py`, q2 transcripts) agents failed 15 Read calls
   on member-relative paths, gave up after bare "ambiguous" errors, and could
   not pass `eShop.WebAppComponents.Services.ICatalogService`. Now:
-  - With `--workspace`, paths are relative to `--root`:
-    `src/WebApp/Services/CatalogService.cs`, not `Services/CatalogService.cs`
-    in member `webapp`. `query affected|dependencies --workspace` text output
-    does the same from the current directory; `--json` keeps member paths.
+  - MCP paths are absolute: `/work/eshop/src/WebApp/Services/CatalogService.cs`,
+    not `Services/CatalogService.cs` in member `webapp`. (A first version
+    printed paths relative to `--root`; agents joined the member name to them
+    and read `webapp/src/WebApp/...`.) `query affected|dependencies
+    --workspace` text output prints paths from the current directory;
+    `--json` keeps member paths.
   - An ambiguous name lists ranked candidates and says which call to repeat
     with which ref, without the CLI-only `--repo` hint. `resolve_api` lists
     the matching operations instead of "ambiguous operation (multiple matches
@@ -265,9 +267,9 @@
   return short nodes: `ref` (pass it back as a symbol), `kind`, `name`,
   `repo`, `path`, `line`, `end_line`, `test` and a few props, instead of
   `id`, `props.repo_uri` and every index prop. `resolve_api` hits drop
-  `repo_uri`, `edge` and `note`; `match` stays. With `--workspace`, MCP paths
-  are relative to `--root` (see Added). Clients that parsed full nodes should
-  call `get_symbol` with the `ref`. The CLI `--json` output is unchanged.
+  `repo_uri`, `edge` and `note`; `match` stays. Clients that parsed full nodes should
+  call `get_symbol` with the `ref`. MCP paths are now absolute. The CLI
+  `--json` output is unchanged.
 
 ## v0.6.1
 

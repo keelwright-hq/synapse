@@ -149,3 +149,21 @@ func TestResolveAPIAmbiguousListsCandidates(t *testing.T) {
 		t.Fatalf("candidates missing: %v", err)
 	}
 }
+
+func TestAbsolutePaths(t *testing.T) {
+	m := rank.AbsolutePaths("/ws", map[string]string{"webapp": "/ws/src/WebApp", "root": "/ws"})
+	for _, c := range []struct{ repo, in, want string }{
+		{"webapp", "Services/CatalogService.cs", "/ws/src/WebApp/Services/CatalogService.cs"},
+		{"root", "a.go", "/ws/a.go"},
+		{"unknown", "c.go", "c.go"},
+		{"webapp", "/abs/d.go", "/abs/d.go"},
+	} {
+		if got := m.Map(c.repo, c.in); got != c.want {
+			t.Errorf("Map(%s, %s) = %s; want %s", c.repo, c.in, got, c.want)
+		}
+	}
+	// Single repo: every path under root.
+	if got := rank.AbsolutePaths("/repo", nil).Map("", "x/y.go"); got != "/repo/x/y.go" {
+		t.Fatalf("single repo: %s", got)
+	}
+}

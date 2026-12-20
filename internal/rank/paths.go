@@ -53,12 +53,49 @@ func WorkspacePaths(base string, roots map[string]string) PathMapper {
 			prefix[name] = filepath.ToSlash(rel)
 		}
 	}
+	return prefixMapper(prefix, "")
+}
+
+// AbsolutePaths returns a PathMapper that turns every path into an absolute
+// one: under the member's root in a workspace, or under root for a
+// single-repo index (roots empty). The MCP server uses it. In the eShop agent
+// bench, agents given {"repo":"webapp","path":"src/WebApp/..."} read
+// webapp/src/WebApp/...: they joined the member name to a root-relative path.
+// An absolute path leaves nothing to join.
+func AbsolutePaths(root string, roots map[string]string) PathMapper {
+	prefix := make(map[string]string, len(roots))
+	for name, r := range roots {
+		if r == "" {
+			continue
+		}
+		if abs, err := filepath.Abs(r); err == nil {
+			prefix[name] = filepath.ToSlash(abs)
+		}
+	}
+	def := ""
+	if len(roots) == 0 && root != "" {
+		if abs, err := filepath.Abs(root); err == nil {
+			def = filepath.ToSlash(abs)
+		}
+	}
+	if len(prefix) == 0 && def == "" {
+		return nil
+	}
+	return prefixMapper(prefix, def)
+}
+
+// prefixMapper joins a member's prefix (or def for a member not in prefix)
+// to a relative path.
+func prefixMapper(prefix map[string]string, def string) PathMapper {
 	return func(repo, p string) string {
 		pre, ok := prefix[repo]
-		if !ok || pre == "" || path.IsAbs(p) {
+		if !ok {
+			pre = def
+		}
+		if pre == "" || path.IsAbs(p) {
 			return p
 		}
-		return pre + "/" + p
+		return strings.TrimSuffix(pre, "/") + "/" + p
 	}
 }
 

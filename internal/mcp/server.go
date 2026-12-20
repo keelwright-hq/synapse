@@ -114,7 +114,7 @@ func ServeStdio(s *server.MCPServer) error {
 }
 
 func registerTools(s *server.MCPServer, opts Options) {
-	paths := rank.WorkspacePaths(opts.RootDir, opts.RepoRoots)
+	paths := rank.AbsolutePaths(opts.RootDir, opts.RepoRoots)
 	getSymbol := mcp.NewTool("get_symbol",
 		mcp.WithDescription("One node: kind, file, lines, props"),
 		readOnly(),
