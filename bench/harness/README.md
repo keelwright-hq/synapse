@@ -22,6 +22,8 @@ your own repos, or on the small synthetic fixture here.
 | `agent_run.py` | Real-agent check: Claude Code answers the mesh and eShop tasks with and without the Synapse MCP server; scores correct answers, wrong items and Synapse-sufficient runs. Python 3 standard library only |
 | `make_eshop_fixture.sh`, `tasks.eshop.json` | dotnet/eShop cloned at f75cb1d with one workspace member per project, and 15 tasks where plain search is easy to get wrong or the answer is long |
 | `test_agent_run.py` | Tests for `agent_run.py` (no Claude Code or network needed): `python3 -m unittest test_agent_run.py` |
+| `report_to_fixture.py` | Turns a shared `synapse feedback coverage` report (`synapse-feedback.json`) into a fixture skeleton: one stub file per shape card, a README and a `tasks.<report-id>.json` stub. Python 3 standard library only; see [docs/feedback.md](../../docs/feedback.md) |
+| `test_report_to_fixture.py` | Tests for `report_to_fixture.py`: `python3 -m unittest test_report_to_fixture.py` |
 | `results/` | Recorded runs, named by fixture and Synapse commit |
 
 ## Run it on the fixture

@@ -1,0 +1,34 @@
+name: Coverage report
+description: Share a synapse feedback coverage report so we can rebuild the gaps it shows on a synthetic fixture.
+title: "Coverage report: "
+labels: ["feedback"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for sharing a report. `synapse feedback share` fills in the summary below.
+        This issue is public. Read the report before you attach it. By default it hides
+        file, symbol, member and env var names; `--names` and `--snippets` put them back.
+        We rebuild each gap on synthetic code in this repo and never copy your code.
+        If you would rather not post it here, email the report instead and leave the file field empty.
+  - type: input
+    id: summary
+    attributes:
+      label: Summary
+      description: Synapse version, languages, member count and calls linked to no route. Filled in by `synapse feedback share`.
+    validations:
+      required: true
+  - type: upload
+    id: report
+    attributes:
+      label: Report
+      description: Attach synapse-feedback.md (or synapse-feedback.json) from the folder where you ran `synapse feedback coverage`.
+    validations:
+      required: false
+  - type: textarea
+    id: goal
+    attributes:
+      label: What were you trying to do? (optional)
+      description: For example, the question you or your agent asked, or the answer you expected Synapse to find.
+    validations:
+      required: false
