@@ -97,7 +97,7 @@ Results give paths and lines; Read only those. Grep for text (strings, comments,
 
 // servicesInstruction is added to Instructions in workspace mode, where the
 // services tool exists.
-const servicesInstruction = "\n- which services a service calls or is called by (HTTP, gRPC, events), with handlers: services"
+const servicesInstruction = "\n- service-to-service calls (HTTP, gRPC, events) and their handlers: services"
 
 // instructionsFor returns the instructions for a server with these options.
 func instructionsFor(opts Options) string {
@@ -114,6 +114,10 @@ func instructionsFor(opts Options) string {
 
 // symbolArg describes every argument that names a graph node.
 const symbolArg = "Name, Ns.Type, repo:// URI, route (GET /x) or constant value"
+
+// workspaceSymbolArg adds the member:Name form (memberNames), which only a
+// workspace has.
+const workspaceSymbolArg = "Name, member:Name, Ns.Type, repo:// URI, route (GET /x) or constant value"
 
 // readOnly marks a tool as a read-only, closed-world query. mcp-go defaults
 // to destructive and open-world.
@@ -133,6 +137,11 @@ func ServeStdio(s *server.MCPServer) error {
 
 func registerTools(s *server.MCPServer, opts Options) {
 	paths := rank.AbsolutePaths(opts.RootDir, opts.RepoRoots)
+	members := newMemberNames(opts.RepoRoots)
+	symbolArg := symbolArg
+	if members != nil {
+		symbolArg = workspaceSymbolArg
+	}
 	getSymbol := mcp.NewTool("get_symbol",
 		mcp.WithDescription("One node: kind, file, lines, props"),
 		readOnly(),
@@ -148,7 +157,7 @@ func registerTools(s *server.MCPServer, opts Options) {
 			return seedErr("get_symbol", "symbol", err, paths), nil
 		}
 		defer closeFn()
-		return answerOrPick(store, "get_symbol", "symbol", sym, paths, func(sym string) (any, error) {
+		return answerOrPick(store, members, "get_symbol", "symbol", sym, paths, func(sym string) (any, error) {
 			id, err := rank.ResolveSeed(store, sym)
 			if err != nil {
 				return nil, err
@@ -185,7 +194,7 @@ func registerTools(s *server.MCPServer, opts Options) {
 		depth := intArg(req, "depth", 2)
 		maxNodes := intArg(req, "max_nodes", 32)
 		budget := intArg(req, "budget", 0)
-		return answerOrPick(store, "get_neighborhood", "symbol", sym, paths, func(sym string) (any, error) {
+		return answerOrPick(store, members, "get_neighborhood", "symbol", sym, paths, func(sym string) (any, error) {
 			id, err := rank.ResolveSeed(store, sym)
 			if err != nil {
 				return nil, err
@@ -254,7 +263,7 @@ func registerTools(s *server.MCPServer, opts Options) {
 			return seedErr("hot_paths", "symbol", err, paths), nil
 		}
 		defer closeFn()
-		return answerOrPick(store, "hot_paths", "symbol", sym, paths, func(sym string) (any, error) {
+		return answerOrPick(store, members, "hot_paths", "symbol", sym, paths, func(sym string) (any, error) {
 			hits, err := rank.HotPaths(store, sym, limit)
 			if err != nil {
 				return nil, err
@@ -280,7 +289,7 @@ func registerTools(s *server.MCPServer, opts Options) {
 			return seedErr("docs_for_symbol", "symbol", err, paths), nil
 		}
 		defer closeFn()
-		return answerOrPick(store, "docs_for_symbol", "symbol", sym, paths, func(sym string) (any, error) {
+		return answerOrPick(store, members, "docs_for_symbol", "symbol", sym, paths, func(sym string) (any, error) {
 			hits, err := rank.DocsForSymbolWithRoots(store, sym, opts.RootDir, opts.RepoRoots, limit)
 			if err != nil {
 				return nil, err
@@ -331,7 +340,7 @@ func registerTools(s *server.MCPServer, opts Options) {
 			wrap := func(res rank.ImpactResult) any {
 				return map[string]any{"symbol": sym, "result": res, "warnings": mergeWarnings(openWarnings, takeFedWarnings(store))}
 			}
-			return impactOrPick(store, tool.name, sym, limit, paths, run, wrap), nil
+			return impactOrPick(store, members, tool.name, sym, limit, paths, run, wrap), nil
 		})
 	}
 
@@ -356,7 +365,7 @@ func registerTools(s *server.MCPServer, opts Options) {
 			return seedErr("shortest_path", "from", err, paths), nil
 		}
 		defer closeFn()
-		errRes, res, note := pathOrPick(store, fromArg, toArg, intArg(req, "max_hops", 8), paths)
+		errRes, res, note := pathOrPick(store, members, fromArg, toArg, intArg(req, "max_hops", 8), paths)
 		if errRes != nil {
 			return errRes, nil
 		}
@@ -406,7 +415,7 @@ func registerTools(s *server.MCPServer, opts Options) {
 			return seedErr("resolve_api", "query", err, paths), nil
 		}
 		defer closeFn()
-		return answerOrPick(store, "resolve_api", "query", q, paths, func(q string) (any, error) {
+		return answerOrPick(store, nil, "resolve_api", "query", q, paths, func(q string) (any, error) {
 			res, err := rank.ResolveAPI(store, q)
 			if err != nil {
 				return nil, err
@@ -427,10 +436,10 @@ func registerTools(s *server.MCPServer, opts Options) {
 // them; who sends it events) had no MCP route and agents grepped.
 func registerServices(s *server.MCPServer, opts Options, paths rank.PathMapper) {
 	tool := mcp.NewTool("services",
-		mcp.WithDescription("Workspace members a member calls, or that call it, over HTTP, gRPC, events and MediatR: each call site, route, event and handler"),
+		mcp.WithDescription("Members a member calls, or that call it, over HTTP, gRPC, events and MediatR: call sites, routes, events, handlers"),
 		readOnly(),
 		mcp.WithString("member", mcp.Required(), mcp.Description("Workspace member name")),
-		mcp.WithString("direction", mcp.Description("calls (default): what it calls and which handlers its events reach; callers: who calls it or sends it events")),
+		mcp.WithString("direction", mcp.Description("calls (default): what it calls and which handlers get its events; callers: who calls it or sends it events")),
 	)
 	s.AddTool(tool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		member, err := req.RequireString("member")

@@ -4,6 +4,16 @@
 
 ### Added
 
+- **MCP lookups can name the workspace member** (workspace mode). A
+  `symbol`, `from` or `to` argument of `webapp:CheckoutAsync`, or with a
+  member or project folder name in front (`WebAppComponents.CatalogService.GetCatalogItems`),
+  is looked up in that member, so the answer is not another app's copy of
+  the name. On dotnet/eShop at f75cb1d, `dependencies` with `webapp:CheckoutAsync`
+  at depth 5 reaches all 6 items of the basket-deletion chain; the bare name
+  picks ClientApp's `CheckoutViewModel.CheckoutAsync` and reaches 2. A bare
+  name still gets the most connected match. The symbol argument description
+  grows by 104 characters over all tools, in workspace mode only.
+
 - **MCP `services` tool** (workspace mode). Agents can now ask which members
   a member calls, or which call it, over HTTP, gRPC, events and MediatR,
   with every call site, event and handler file: the answer of
@@ -12,7 +22,7 @@
   the events ordering-api publishes, and `direction: "callers"` all 3
   publishers that send it events (7,256 and 9,907 characters). The
   `affected` description and the server instructions now mention handlers.
-  This adds 616 characters to the tool definitions in workspace mode and
+  This adds 582 characters to the tool definitions in workspace mode and
   67 in single-repo mode. Not yet: `--depth` above 1 and `--endpoint`.
 
 - **`triggers` results name the message** (C#, JavaScript, TypeScript). A
