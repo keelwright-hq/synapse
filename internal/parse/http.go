@@ -62,6 +62,11 @@ func TypedClientToken(class string) string {
 // TypedClientPrefix starts a TypedClientToken.
 const TypedClientPrefix = "TYPEDCLIENT_"
 
+// TypedClientRootedToken goes with a TypedClientToken when the call's path
+// starts with "/": HttpClient resolves it against the base's host only, so
+// the base's path is not prepended.
+const TypedClientRootedToken = TypedClientPrefix + "_ROOTED"
+
 // HostTokenPrefix starts the token that names a call's host when the index
 // knows it from a typed client's base (HOST_ORDERING_API for
 // https+http://ordering-api). Binding links the call to the workspace
