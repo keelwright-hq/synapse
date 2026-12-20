@@ -48,8 +48,8 @@ func TestIndexerCSharpMediatR(t *testing.T) {
 		{"method:OrdersApi.cs#OrdersApi.CancelOrder(CancelOrderCommand)", []string{cancelHandle + " [CancelOrderCommand send]"}},
 		{"method:OrdersApi.cs#OrdersApi.CancelInline(int)", []string{cancelHandle + " [CancelOrderCommand send]"}},
 		{createHandle, []string{
-			"method:Handlers.cs#AuditOnOrderPlaced.Handle(OrderPlacedNotification,CancellationToken) [OrderPlacedNotification new,publish]",
-			"method:Handlers.cs#EmailOnOrderPlaced.Handle(OrderPlacedNotification,CancellationToken) [OrderPlacedNotification new,publish]",
+			"method:Handlers.cs#AuditOnOrderPlaced.Handle(OrderPlacedNotification,CancellationToken) [OrderPlacedNotification publish]",
+			"method:Handlers.cs#EmailOnOrderPlaced.Handle(OrderPlacedNotification,CancellationToken) [OrderPlacedNotification publish]",
 		}},
 		// The open generic base sends T: no handler, no edge.
 		{"method:Handlers.cs#IdentifiedCommandHandler.Handle(IdentifiedCommand<T,R>,CancellationToken)", nil},
@@ -196,6 +196,72 @@ public class OrderPaidUiHandler {
 	}
 	if len(in) != 2 {
 		t.Errorf("references to ordering's OrderPaidIntegrationEvent = %+v, want the 2 handlers", in)
+	}
+}
+
+// Sends match handler kind: Send reaches request handlers only, Publish
+// reaches notification handlers only. A local INotificationHandler<Ping>
+// must not capture a Send whose request handler is in another member.
+func TestLinkWorkspaceMessagesByKind(t *testing.T) {
+	app, handlers := t.TempDir(), t.TempDir()
+	writeFile(t, app, "App.cs", `namespace App;
+public record Ping() : IRequest<bool>, INotification;
+public class Pinger {
+    private readonly IMediator _m;
+    public void SendIt() { _m.Send(new Ping()); }
+    public void PublishIt() { _m.Publish(new Ping()); }
+}
+public class LocalPingListener : INotificationHandler<Ping> { public Task Handle(Ping p, CancellationToken c) => null; }`)
+	writeFile(t, handlers, "PingHandler.cs", `namespace Handlers;
+public class PingHandler : IRequestHandler<Ping, bool> { public Task<bool> Handle(Ping p, CancellationToken c) => null; }`)
+
+	var members []index.WorkspaceMember
+	for _, m := range []struct{ name, root string }{{"app", app}, {"handlers", handlers}} {
+		s := memory.New()
+		if _, err := index.New(s).Run(m.root, index.Options{Repo: m.name}); err != nil {
+			t.Fatal(err)
+		}
+		members = append(members, index.WorkspaceMember{Name: m.name, Store: s})
+	}
+	overlay := memory.New()
+	if _, err := index.LinkWorkspaceMessages(members, overlay); err != nil {
+		t.Fatal(err)
+	}
+	local := func(from string) []string {
+		t.Helper()
+		es, err := members[0].Store.OutEdges(graph.NodeID(from), "triggers")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, e := range es {
+			out = append(out, string(e.To))
+		}
+		return out
+	}
+	remote := func(from string) []string {
+		t.Helper()
+		es, err := overlay.OutEdges(graph.NodeID(from), "triggers")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, e := range es {
+			out = append(out, string(e.To))
+		}
+		return out
+	}
+	if got := local("method:App.cs#Pinger.SendIt()"); len(got) != 0 {
+		t.Errorf("Send reaches local notification handler: %v", got)
+	}
+	if got := remote("repo://app/App.cs#method:Pinger.SendIt()"); strings.Join(got, ",") != "repo://handlers/PingHandler.cs#method:PingHandler.Handle(Ping,CancellationToken)" {
+		t.Errorf("Send cross-member = %v, want PingHandler.Handle", got)
+	}
+	if got := local("method:App.cs#Pinger.PublishIt()"); strings.Join(got, ",") != "method:App.cs#LocalPingListener.Handle(Ping,CancellationToken)" {
+		t.Errorf("Publish local = %v, want LocalPingListener.Handle", got)
+	}
+	if got := remote("repo://app/App.cs#method:Pinger.PublishIt()"); len(got) != 0 {
+		t.Errorf("Publish reaches request handler: %v", got)
 	}
 }
 

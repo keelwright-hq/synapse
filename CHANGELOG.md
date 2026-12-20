@@ -55,7 +55,13 @@
   argument of unknown type is taken to be that parameter. Handlers matched
   by type name; same-named message types in one member are not told apart.
   `ISender`/`IPublisher` work because only the method name (`Send`,
-  `Publish`, `CreateStream`, with or without `Async`) is checked.
+  `Publish`, `CreateStream`, with or without `Async`) is checked. `Send`
+  and `CreateStream` reach request handlers only and `Publish` notification
+  handlers only. The forwarded send of a generic base handler is recorded
+  on the derived class: if that class declares its own `Handle`,
+  `dependencies` stops at that override and does not follow the inner
+  command. Upgrading re-parses every
+  file once (extractor version bump).
 
 - **MCP answers an agent can act on without going back to Grep** (MCP;
   qualified names: C#, Java, Kotlin, Go, PHP). In the eShop agent bench
