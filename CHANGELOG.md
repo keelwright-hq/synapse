@@ -4,6 +4,17 @@
 
 ### Added
 
+- **MCP `services` tool** (workspace mode). Agents can now ask which members
+  a member calls, or which call it, over HTTP, gRPC, events and MediatR,
+  with every call site, event and handler file: the answer of
+  `query services --calls-from` / `--consumers-of`. On dotnet/eShop at
+  f75cb1d, `services {"member":"ordering-api"}` lists all 12 handler files of
+  the events ordering-api publishes, and `direction: "callers"` all 3
+  publishers that send it events (7,256 and 9,907 characters). The
+  `affected` description and the server instructions now mention handlers.
+  This adds 616 characters to the tool definitions in workspace mode and
+  67 in single-repo mode. Not yet: `--depth` above 1 and `--endpoint`.
+
 - **C# calls link through another member's method return type** (C#). In a
   workspace, a local typed by `var` from a method call whose declared return
   type is in another member now types its calls. On dotnet/eShop,
