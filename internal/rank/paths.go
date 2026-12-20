@@ -156,9 +156,17 @@ func (r *ServiceResult) MapPaths(m PathMapper) {
 			if r.Direction != "calls" {
 				end = r.Member
 			}
-			st.Path = m.Map(st.Repo, st.Path)
-			st.RouteFile = m.Map(end, st.RouteFile)
-			st.HandlerFile = m.Map(end, st.HandlerFile)
+			// Map turns "" into the member directory: leave empty fields
+			// empty (a message site has no route file, an HTTP site no
+			// handler file).
+			for _, f := range []struct {
+				repo string
+				p    *string
+			}{{st.Repo, &st.Path}, {end, &st.RouteFile}, {end, &st.HandlerFile}} {
+				if *f.p != "" {
+					*f.p = m.Map(f.repo, *f.p)
+				}
+			}
 		}
 	}
 }

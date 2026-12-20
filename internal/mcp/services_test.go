@@ -80,6 +80,10 @@ public class OrderPaidHandler : IIntegrationEventHandler<OrderPaidIntegrationEve
 			t.Errorf("services ordering: missing %s in %s", want, out)
 		}
 	}
+	// A message site has no route file: it stays out of the JSON.
+	if strings.Contains(out, "route_file") {
+		t.Errorf("message site gained a route_file: %s", out)
+	}
 	out = call(map[string]any{"member": "catalog", "direction": "callers"})
 	for _, want := range []string{`\"repo\":\"ordering\"`, "PaidHandler.Handle", filepath.ToSlash(filepath.Join(ws, "ordering", "Events.cs")), handlerFile} {
 		if !strings.Contains(out, want) {
