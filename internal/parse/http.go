@@ -45,7 +45,33 @@ const (
 	// PropEnvAliases (module): FIELD=ALIAS pairs from settings classes whose
 	// fields load from differently named environment variables.
 	PropEnvAliases = "env_aliases"
+	// PropHTTPTypedBases (module): class|base. A C# typed client registered
+	// with a literal BaseAddress (`AddHttpClient<OrderingService>(c =>
+	// c.BaseAddress = new("https+http://ordering-api"))`).
+	PropHTTPTypedBases = "http_typed_bases"
 )
+
+// TypedClientToken is the base token of a C# typed client's call when its
+// BaseAddress is not set in the same file: TYPEDCLIENT_ORDERINGSERVICE for
+// class OrderingService. The index swaps it for the base that a
+// PropHTTPTypedBases record gives.
+func TypedClientToken(class string) string {
+	return TypedClientPrefix + strings.ToUpper(class)
+}
+
+// TypedClientPrefix starts a TypedClientToken.
+const TypedClientPrefix = "TYPEDCLIENT_"
+
+// HostTokenPrefix starts the token that names a call's host when the index
+// knows it from a typed client's base (HOST_ORDERING_API for
+// https+http://ordering-api). Binding links the call to the workspace
+// member with that name; otherwise the token is ignored.
+const HostTokenPrefix = "HOST_"
+
+// HostToken returns the host token for host (ordering-api -> HOST_ORDERING_API).
+func HostToken(host string) string {
+	return HostTokenPrefix + strings.ToUpper(strings.NewReplacer("-", "_", ".", "_").Replace(host))
+}
 
 // AnyMethod matches every HTTP method (Express `all`, an unknown method).
 const AnyMethod = "*"

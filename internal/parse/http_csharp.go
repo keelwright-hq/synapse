@@ -390,6 +390,15 @@ func (x *csHTTP) mapCall(n *tree_sitter.Node) {
 func csArgs(call *tree_sitter.Node) []*tree_sitter.Node {
 	list := field(call, "arguments")
 	if list == nil {
+		// Target-typed `new(...)` has its argument list as a plain child.
+		for i := uint(0); i < call.NamedChildCount(); i++ {
+			if c := call.NamedChild(i); c != nil && c.Kind() == "argument_list" {
+				list = c
+				break
+			}
+		}
+	}
+	if list == nil {
 		return nil
 	}
 	var out []*tree_sitter.Node

@@ -135,3 +135,29 @@ func TestRailsAction(t *testing.T) {
 		}
 	}
 }
+
+func TestApplyTypedClientBase(t *testing.T) {
+	typed := map[string]string{
+		"TYPEDCLIENT_ORDERINGSERVICE": "https+http://ordering-api",
+		"TYPEDCLIENT_CATALOGSERVICE":  "http://catalog:8080/api/v2/",
+		"TYPEDCLIENT_ENVSERVICE":      "relative/",
+	}
+	cases := []struct {
+		tokens     []string
+		tail       string
+		wantTokens string
+		wantTail   string
+	}{
+		{[]string{"TYPEDCLIENT_ORDERINGSERVICE"}, "/api/Orders", "//,HOST_ORDERING_API", "/api/Orders"},
+		{[]string{"TYPEDCLIENT_CATALOGSERVICE"}, "/items", "//,HOST_CATALOG", "/api/v2/items"},
+		{[]string{"TYPEDCLIENT_ENVSERVICE"}, "/x", "", "/x"},
+		{[]string{"TYPEDCLIENT_UNKNOWN"}, "/x", "", "/x"},
+		{[]string{"ORDERS_URL"}, "/x", "ORDERS_URL", "/x"},
+	}
+	for _, c := range cases {
+		toks, tail := applyTypedClientBase(typed, c.tokens, c.tail)
+		if strings.Join(toks, ",") != c.wantTokens || tail != c.wantTail {
+			t.Errorf("%v %s: got %v %s, want %s %s", c.tokens, c.tail, toks, tail, c.wantTokens, c.wantTail)
+		}
+	}
+}

@@ -102,7 +102,7 @@ public class Billing
 		"method:Edge/Gateway.cs#OrdersGateway.Get(int) http_calls direct|||GET|SERVICES__ORDERS|/api/orders/{}||22",
 		"method:Edge/Gateway.cs#OrdersGateway.Ping() http_calls direct|||GET|SERVICES__ORDERS|/health/deep||25",
 		// A primary-constructor HttpClient with no base: not same-origin.
-		"method:Edge/Gateway.cs#Shipping.Rates() http_calls direct|||GET||/rates/current||37",
+		"method:Edge/Gateway.cs#Shipping.Rates() http_calls direct|||GET|TYPEDCLIENT_SHIPPING|/rates/current||37",
 		"module:Edge/Gateway.cs env_reads SERVICES__ORDERS,PEOPLE_URL",
 	}
 	// _orders.GetAsync(id) (IOrdersClient) is not an HTTP call.
@@ -167,7 +167,7 @@ public class Jobs
 }
 `
 	want := []string{
-		"method:Jobs.cs#Jobs.Run(IEnumerable<string>) http_calls direct|||GET||/api/orders/open||11,direct|||POST||/api/jobs/run||12",
+		"method:Jobs.cs#Jobs.Run(IEnumerable<string>) http_calls direct|||GET|TYPEDCLIENT_JOBS|/api/orders/open||11,direct|||POST|TYPEDCLIENT_JOBS|/api/jobs/run||12",
 	}
 	got := httpProps(t, "Jobs.cs", src)
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {

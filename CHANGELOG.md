@@ -4,6 +4,29 @@
 
 ### Added
 
+- **C# typed clients link to the service their base address names** (C#,
+  workspace). A typed client whose `BaseAddress` is set in another file of
+  the same member (`builder.Services.AddHttpClient<OrderingService>(o =>
+  o.BaseAddress = new("https+http://ordering-api"))` in Program.cs or an
+  extensions file) now takes that base: when the base URL's host is a
+  workspace member's name (Aspire service references), the call links to
+  that member's route (`match=host`), even when another member serves the
+  same path. URLs held in a `readonly` instance field
+  (`private readonly string remoteServiceBaseUrl = "/api/Orders/";`) and
+  target-typed `new("...")` base addresses are now read too. On dotnet/eShop:
+
+  ```
+  synapse --workspace synapse.yaml query services --endpoint 'POST /api/orders'
+    ordering-api POST /api/orders (Apis/OrdersApi.cs:15)
+      called from 1 site(s) in 1 member(s)
+        webapp:Services/OrderingService.cs:17 OrderingService.CreateOrder [host]
+  ```
+
+  Limits: the registration must be in the same member as the client class
+  (eShop's WebAppComponents `CatalogService` is registered in WebApp, so it
+  still links by path suffix); the base must be a string literal; a host
+  that is not a member name (a DNS name, `localhost:5001`) is ignored; a
+  `readonly` field that a constructor reassigns is read as its initializer.
 - **Event-bus publishes link to handlers in other services** (C#). A
   class that implements `IIntegrationEventHandler<E>` (eShop), MassTransit
   `IConsumer<E>` or NServiceBus/Rebus `IHandleMessages<E>`, or that is

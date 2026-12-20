@@ -143,7 +143,10 @@ func (x *csClients) prepass(root *tree_sitter.Node) {
 					mods += " " + x.b.text(c)
 				}
 			}
-			isConst := strings.Contains(mods, "const") || strings.Contains(mods, "static") && strings.Contains(mods, "readonly")
+			// A readonly instance field is set once (`private readonly
+			// string remoteServiceBaseUrl = "/api/Orders/";`); its
+			// initializer is its value unless a constructor assigns it.
+			isConst := strings.Contains(mods, "const") || strings.Contains(mods, "readonly")
 			if !isConst {
 				return
 			}
@@ -179,6 +182,11 @@ func (x *csClients) prepass(root *tree_sitter.Node) {
 				walkNamed(name, func(c *tree_sitter.Node) {
 					if c.Parent() != nil && c.Parent().Kind() == "type_argument_list" {
 						x.typed[x.b.text(c)] = base
+						// The typed client's class may be in another file:
+						// record a literal base for the index.
+						if lit, ok := x.eval(base, &csScope{params: map[string]int{}, locals: map[string]*tree_sitter.Node{}}, 0).literal(); ok {
+							x.b.addListProp(moduleID(x.b.path), PropHTTPTypedBases, EncodeRecord(x.b.text(c), lit))
+						}
 					}
 				})
 			}
@@ -626,7 +634,35 @@ func (x *csClients) call(n *tree_sitter.Node, cls *csClass, scope *csScope) {
 		}
 	}
 	url := x.join(base, scope, x.eval(urlNode, scope, 0))
+	if base == nil && x.classClient(field(fn, "expression"), cls, scope) && len(url) > 0 && url[0].dyn && url[0].param < 0 && len(url[0].tokens) == 0 {
+		// A typed client whose BaseAddress is set in another file
+		// (AddHttpClient<OrderingService>(...) in Program.cs): the index
+		// replaces this token with that base.
+		url = append(strVal{}, url...)
+		url[0].tokens = []string{TypedClientToken(cls.name)}
+	}
 	x.rec.direct(method, url, nil, lineOf(n), scopeNode(scope))
+}
+
+// classClient reports a receiver that is the class's own HttpClient field,
+// property or primary-constructor parameter, not a method's parameter or local.
+func (x *csClients) classClient(recv *tree_sitter.Node, cls *csClass, scope *csScope) bool {
+	if recv == nil || cls == nil || cls.name == "" {
+		return false
+	}
+	name := ""
+	switch recv.Kind() {
+	case "identifier":
+		name = x.b.text(recv)
+		if scope != nil {
+			if _, isParam := scope.params[name]; isParam || scope.locals[name] != nil {
+				return false
+			}
+		}
+	case "member_access_expression":
+		name = x.memberName(recv)
+	}
+	return name != "" && cls.clients[name]
 }
 
 func scopeNode(s *csScope) *tree_sitter.Node {
@@ -871,8 +907,10 @@ func (x *csClients) eval(n *tree_sitter.Node, scope *csScope, depth int) strVal 
 			return x.eval(v, nil, depth+1)
 		}
 		return dynVal(name)
-	case "object_creation_expression":
-		if !strings.HasSuffix(x.b.text(field(n, "type")), "Uri") {
+	case "object_creation_expression", "implicit_object_creation_expression":
+		// `new Uri(...)`, or target-typed `new(...)` assigned to a Uri
+		// (`o.BaseAddress = new("https+http://ordering-api")`).
+		if n.Kind() == "object_creation_expression" && !strings.HasSuffix(x.b.text(field(n, "type")), "Uri") {
 			return dynVal()
 		}
 		args := csArgs(n)
