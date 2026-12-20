@@ -20,8 +20,8 @@
   edge counts, and C#, Swift and Clojure interface methods with no callers.
   Across repos: the member-to-member service map with how each link matched,
   every client call linked to no route with the reason (`no_route`,
-  `dynamic_path`, `tie_members`, `own_member`, `mock_only`, `base_prefix` and
-  others), routes no call links to, env vars read for base URLs that no
+  `dynamic_path`, `tie_members`, `own_member`, `same_origin_suffix`,
+  `mock_only`, `base_prefix` and others), routes no call links to, env vars read for base URLs that no
   member declares, spec operations bound and unbound, and precision hints
   (a spec operation bound to more than 3 implementers, a client or test
   code bound as `implements`, a type link made by name where the name is

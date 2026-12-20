@@ -64,6 +64,8 @@ type builder struct {
 	// typeNames counts non-external type declarations by name per member.
 	typeNames map[string]map[string][]graph.Node
 	calls     []clientCall
+	// hintCounts counts precision hints by kind, listed or not.
+	hintCounts map[string]int
 	// envs are the env var names each member's code reads (env_reads and
 	// settings aliases); aliases map a settings field to its env var.
 	envs    map[string]map[string]bool
@@ -103,6 +105,7 @@ func Build(o Options) (*Report, error) {
 		return nil, fmt.Errorf("feedback: http: %w", err)
 	}
 	b.typeHints()
+	b.rep.HintCounts = sortedCounts(b.hintCounts)
 	if len(o.Members) > 1 {
 		b.rep.Suggested = b.suggest()
 	}
@@ -413,7 +416,7 @@ func (b *builder) contracts(member string, ops []graph.Node, specs map[string]*S
 					langs[langLabel(b.lang(n.Path))]++
 				}
 			}
-			b.rep.Hints = append(b.rep.Hints, b.card("many_implementers", member, op.Path, 0, "bound to many implementers",
+			b.hint(b.card("many_implementers", member, op.Path, 0, "bound to many implementers",
 				fmt.Sprintf("%s operation %s bound as implemented by %d symbols (%s)", kind, opName, len(impls), joinCounts(sortedCounts(langs)))))
 		}
 		for _, e := range impls {
@@ -435,7 +438,7 @@ func (b *builder) contracts(member string, ops []graph.Node, specs map[string]*S
 			if what == "" {
 				continue
 			}
-			b.rep.Hints = append(b.rep.Hints, b.card("client_or_mock_implements", from, n.Path, propInt(n.Props, "start_line"), "implements from "+what,
+			b.hint(b.card("client_or_mock_implements", from, n.Path, propInt(n.Props, "start_line"), "implements from "+what,
 				fmt.Sprintf("%s: %s %s bound as implementing %s operation %s", langLabel(b.lang(n.Path)), n.Kind, b.r.symbol(n.Name, n.Kind), kind, opName)))
 		}
 	}
@@ -520,17 +523,26 @@ func (b *builder) typeHints() {
 		}
 		return hints[i].name < hints[j].name
 	})
-	for i, h := range hints {
-		if i == b.max {
-			break
-		}
+	for _, h := range hints {
 		d := h.decls[0]
 		members := map[string]bool{}
 		for _, x := range h.decls {
 			members[x.member] = true
 		}
-		b.rep.Hints = append(b.rep.Hints, b.card("same_name_types", d.member, d.node.Path, propInt(d.node.Props, "start_line"), "type link made by name",
+		b.hint(b.card("same_name_types", d.member, d.node.Path, propInt(d.node.Props, "start_line"), "type link made by name",
 			fmt.Sprintf("%s: %d type reference(s) or inherits point at %s, a name %d types declare in %d member(s)", langLabel(b.lang(d.node.Path)), h.links, b.r.symbol(h.name, parse.KindType), len(h.decls), len(members))))
+	}
+}
+
+// hint counts a precision hint by kind and lists it while its kind has
+// fewer than --max-items listed.
+func (b *builder) hint(c Card) {
+	if b.hintCounts == nil {
+		b.hintCounts = map[string]int{}
+	}
+	b.hintCounts[c.Kind]++
+	if b.hintCounts[c.Kind] <= b.max {
+		b.rep.Hints = append(b.rep.Hints, c)
 	}
 }
 

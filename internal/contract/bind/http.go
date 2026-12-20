@@ -258,7 +258,7 @@ func bindHTTP(opts Options, routes map[string][]graph.Node, write edgeWriter) (H
 						continue
 					}
 					if len(hits) == 0 {
-						reason, detail := explainUndeclared(members, hm, method, pathSegments(tail), parse.IsAbsoluteURL(tokens))
+						reason, detail := explainUndeclared(members, hm, method, pathSegments(tail), parse.IsSameOrigin(tokens), parse.IsAbsoluteURL(tokens))
 						miss(method, tail, line, reason, detail...)
 					}
 				case 1:

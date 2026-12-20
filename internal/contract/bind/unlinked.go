@@ -27,9 +27,14 @@ const (
 	// UnlinkedTieRoutes: one member serves the path with several routes
 	// that tie on the binder's rules.
 	UnlinkedTieRoutes = "tie_routes"
-	// UnlinkedOwnMember: the caller's own member serves the path, but the
-	// call is not root-relative, so it may as well go to a sibling.
+	// UnlinkedOwnMember: the call is not root-relative and its own member
+	// serves the path, so it is not inferred to another member.
 	UnlinkedOwnMember = "own_member"
+	// UnlinkedSameOriginSuffix: a root-relative call whose own member serves
+	// a longer path ending with it (/orders/summary against
+	// /api/orders/summary). Same-origin wants the exact path, and inference
+	// stops because its own member serves it.
+	UnlinkedSameOriginSuffix = "same_origin_suffix"
 	// UnlinkedOwnAndOther: the caller's own member and another serve it.
 	UnlinkedOwnAndOther = "own_and_other"
 	// UnlinkedMockOnly: only a route in test or mock code serves it.
@@ -71,22 +76,21 @@ func putUnlinked(s graph.Store, c graph.Node, recs []string) error {
 }
 
 // explainUndeclared says why a call with no declared target linked nowhere.
-// It runs only after matchUndeclared found nothing, and changes no link.
-func explainUndeclared(members []*httpMember, self *httpMember, method string, tail []string, absolute bool) (string, []string) {
-	need := 2
-	if absolute {
-		need = 1
+// It runs only after matchUndeclared found nothing, changes no link, and
+// follows the same path: a root-relative call first tried its own member at
+// the exact path (matchSameOrigin), every call then tried suffix inference
+// (inferRoutes: two specific literals, a common prefix, its own member not
+// serving it), and an absolute URL then tried the exact path in one other
+// member (inferWholePath: one specific literal).
+func explainUndeclared(members []*httpMember, self *httpMember, method string, tail []string, sameOrigin, absolute bool) (string, []string) {
+	specific := specificSegments(tail)
+	if absolute && specific < 2 {
+		return explainWholePath(members, self, method, tail)
 	}
-	if specificSegments(tail) < need {
+	if specific < 2 {
 		// Name the members that would serve it, so triage can tell a
 		// generic helper from a short path to a real route.
-		var near []string
-		for _, hm := range members {
-			if hm != self && routeCandidates(hm.routes, hm.common, method, tail, 0) > 0 {
-				near = append(near, hm.m.Name)
-			}
-		}
-		return UnlinkedDynamicPath, near
+		return UnlinkedDynamicPath, wouldServe(members, self, method, tail, false)
 	}
 	selfServes := false
 	var owners, tied []string
@@ -95,7 +99,7 @@ func explainUndeclared(members []*httpMember, self *httpMember, method string, t
 		if hm == self {
 			routes = nonTest(routes)
 		}
-		if routeCandidates(routes, hm.common, method, tail, need) == 0 {
+		if routeCandidates(routes, hm.common, method, tail, 2) == 0 {
 			continue
 		}
 		if hm == self {
@@ -103,7 +107,82 @@ func explainUndeclared(members []*httpMember, self *httpMember, method string, t
 			continue
 		}
 		owners = append(owners, hm.m.Name)
-		if len(matchRoutes(routes, hm.common, method, tail, need)) == 0 {
+		if len(matchRoutes(routes, hm.common, method, tail, 2)) == 0 {
+			tied = append(tied, hm.m.Name)
+		}
+	}
+	switch {
+	case selfServes && sameOrigin:
+		// matchSameOrigin wants the exact path; its own member serves a
+		// longer one that ends with it, which also stops inference.
+		return UnlinkedSameOriginSuffix, owners
+	case selfServes && len(owners) > 0:
+		return UnlinkedOwnAndOther, owners
+	case selfServes:
+		return UnlinkedOwnMember, nil
+	case len(owners) > 1:
+		return UnlinkedTieMembers, owners
+	case len(tied) > 0:
+		return UnlinkedTieRoutes, tied
+	}
+	var mocked, loose []string
+	for _, hm := range members {
+		if routeCandidates(append(append([]httpRoute{}, hm.mocks...), testOnly(hm.routes)...), nil, method, tail, 2) > 0 {
+			mocked = append(mocked, hm.m.Name)
+		}
+		if routeCandidates(hm.routes, nil, method, tail, 2) > 0 {
+			loose = append(loose, hm.m.Name)
+		}
+	}
+	switch {
+	case len(loose) > 0:
+		return UnlinkedBasePrefix, loose
+	case len(mocked) > 0:
+		return UnlinkedMockOnly, mocked
+	}
+	return UnlinkedNoRoute, nil
+}
+
+// explainWholePath explains an absolute-URL call with fewer than two
+// specific literals: inference never took it, so only inferWholePath (the
+// exact path, same segment count, in one other member) could have.
+func explainWholePath(members []*httpMember, self *httpMember, method string, tail []string) (string, []string) {
+	if specificSegments(tail) == 0 {
+		return UnlinkedDynamicPath, nil
+	}
+	selfServes := false
+	var owners, tied, mocked []string
+	for _, hm := range members {
+		// As inferWholePath: hm.routes holds test routes only with
+		// IncludeTestRoutes, and its own member's never count.
+		var whole, mocks []httpRoute
+		for _, r := range hm.routes {
+			if len(r.segs) != len(tail) {
+				continue
+			}
+			if r.test && hm == self {
+				mocks = append(mocks, r)
+				continue
+			}
+			whole = append(whole, r)
+		}
+		for _, r := range hm.mocks {
+			if len(r.segs) == len(tail) {
+				mocks = append(mocks, r)
+			}
+		}
+		if routeCandidates(mocks, nil, method, tail, 1) > 0 {
+			mocked = append(mocked, hm.m.Name)
+		}
+		if routeCandidates(whole, nil, method, tail, 1) == 0 {
+			continue
+		}
+		if hm == self {
+			selfServes = true
+			continue
+		}
+		owners = append(owners, hm.m.Name)
+		if len(matchRoutes(whole, nil, method, tail, 1)) == 0 {
 			tied = append(tied, hm.m.Name)
 		}
 	}
@@ -116,23 +195,28 @@ func explainUndeclared(members []*httpMember, self *httpMember, method string, t
 		return UnlinkedTieMembers, owners
 	case len(tied) > 0:
 		return UnlinkedTieRoutes, tied
-	}
-	var mocked, loose []string
-	for _, hm := range members {
-		if routeCandidates(append(hm.mocks, testOnly(hm.routes)...), nil, method, tail, need) > 0 {
-			mocked = append(mocked, hm.m.Name)
-		}
-		if routeCandidates(hm.routes, nil, method, tail, need) > 0 {
-			loose = append(loose, hm.m.Name)
-		}
-	}
-	switch {
-	case len(loose) > 0:
-		return UnlinkedBasePrefix, loose
 	case len(mocked) > 0:
 		return UnlinkedMockOnly, mocked
 	}
-	return UnlinkedNoRoute, nil
+	// No member serves the exact path. A route that ends with it would need
+	// suffix inference, which wants two specific literals.
+	return UnlinkedDynamicPath, wouldServe(members, self, method, tail, true)
+}
+
+// wouldServe names the other members with a route that ends with the call's
+// path, ignoring the literal-count rule.
+func wouldServe(members []*httpMember, self *httpMember, method string, tail []string, anyPrefix bool) []string {
+	var near []string
+	for _, hm := range members {
+		common := hm.common
+		if anyPrefix {
+			common = nil
+		}
+		if hm != self && routeCandidates(hm.routes, common, method, tail, 0) > 0 {
+			near = append(near, hm.m.Name)
+		}
+	}
+	return near
 }
 
 // routeCandidates counts the routes matchRoutes would weigh for the call,

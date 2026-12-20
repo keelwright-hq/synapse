@@ -40,3 +40,14 @@ func TestOneSegmentOff(t *testing.T) {
 		}
 	}
 }
+
+func TestHintsCappedPerKind(t *testing.T) {
+	b := &builder{max: 2, rep: &Report{}}
+	for i := 0; i < 3; i++ {
+		b.hint(Card{Kind: "a"})
+	}
+	b.hint(Card{Kind: "b"})
+	if len(b.rep.Hints) != 3 || b.hintCounts["a"] != 3 || b.hintCounts["b"] != 1 {
+		t.Fatalf("hints %d, counts %v", len(b.rep.Hints), b.hintCounts)
+	}
+}

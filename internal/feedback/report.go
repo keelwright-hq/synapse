@@ -63,6 +63,11 @@ type Report struct {
 	// Hints are links that are probably wrong. They are for triage, not
 	// verdicts.
 	Hints []Card `json:"precision_hints"`
+	// HintCounts counts every hint by kind; Hints lists at most MaxCards
+	// of each kind.
+	HintCounts []Count `json:"precision_hint_counts,omitempty"`
+	// ServiceMap lists member to member links (several members only).
+	ServiceMap []ServiceLink `json:"service_map,omitempty"`
 	// Suggested is a draft synapse.yaml (several members only).
 	Suggested *Suggestion `json:"suggested_config,omitempty"`
 }
@@ -132,8 +137,6 @@ type AbstractReport struct {
 type HTTPReport struct {
 	ClientCalls int `json:"client_calls"`
 	Linked      int `json:"linked"`
-	// ServiceMap lists member to member links (several members only).
-	ServiceMap []ServiceLink `json:"service_map,omitempty"`
 	// Unlinked counts calls that linked to no route, by reason.
 	Unlinked      []Count `json:"unlinked_by_reason"`
 	UnlinkedCards []Card  `json:"unlinked_cards,omitempty"`
@@ -153,10 +156,15 @@ type HTTPReport struct {
 
 // ServiceLink is one member calling another.
 type ServiceLink struct {
-	From  string  `json:"from"`
-	To    string  `json:"to"`
-	Sites int     `json:"sites"`
-	Match []Count `json:"match"`
+	From string `json:"from"`
+	To   string `json:"to"`
+	// Sites are HTTP and gRPC call sites (and env reads, client types),
+	// with how each matched.
+	Sites int     `json:"call_sites"`
+	Match []Count `json:"match,omitempty"`
+	// Messages are sites that send a message handled in the other member
+	// (MediatR Send/Publish, event-bus events).
+	Messages int `json:"message_sites,omitempty"`
 }
 
 // UncalledRoutes are a member's routes no call links to.

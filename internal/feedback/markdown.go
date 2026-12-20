@@ -8,19 +8,20 @@ import (
 
 // reasonText explains each unlinked-call reason in one line.
 var reasonText = map[string]string{
-	"no_route":          "no route in the indexed set serves the path (a service outside the set, or routes Synapse does not extract)",
-	"dynamic_path":      "too few literal path segments to pick a target",
-	"tie_members":       "two or more other members serve the path",
-	"tie_routes":        "one member serves the path with routes that tie",
-	"own_member":        "only the caller's own member serves the path, and the URL is not root-relative",
-	"own_and_other":     "the caller's own member and another member both serve the path",
-	"mock_only":         "only a route in test or mock code serves the path",
-	"base_prefix":       "a route ends with the path, but the part before it is not a prefix the member's routes share",
-	"same_origin_tie":   "root-relative call that its own member serves with routes that tie",
-	"declared_no_route": "the base URL reads a member's base_env, but no route of that member matches",
-	"host_no_route":     "the base URL's host names a member, but no route of that member matches",
-	"several_envs":      "the base URL reads the base_env of more than one member",
-	reasonUnknown:       "no reason recorded: the graph was built by an older Synapse; index again",
+	"no_route":           "no route in the indexed set serves the path (a service outside the set, or routes Synapse does not extract)",
+	"dynamic_path":       "too few specific literal segments to pick a target (two by suffix; an absolute URL with one needs a member serving that exact path)",
+	"tie_members":        "two or more other members serve the path",
+	"tie_routes":         "one member serves the path with routes that tie",
+	"own_member":         "the caller's own member serves the path, so it is not inferred to another member",
+	"own_and_other":      "the caller's own member and another member both serve the path",
+	"same_origin_suffix": "root-relative call; its own member serves a longer path that ends with it (same-origin needs the exact path)",
+	"mock_only":          "only a route in test or mock code serves the path",
+	"base_prefix":        "a route ends with the path, but the part before it is not a prefix the member's routes share",
+	"same_origin_tie":    "root-relative call that its own member serves with routes that tie",
+	"declared_no_route":  "the base URL reads a member's base_env, but no route of that member matches",
+	"host_no_route":      "the base URL's host names a member, but no route of that member matches",
+	"several_envs":       "the base URL reads the base_env of more than one member",
+	reasonUnknown:        "no reason recorded: the graph was built by an older Synapse; index again",
 }
 
 // WriteMarkdown renders the report as synapse-feedback.md.
@@ -64,16 +65,17 @@ func WriteMarkdown(w io.Writer, rep *Report) error {
 		p.cards(a.Cards)
 	}
 
+	if len(rep.ServiceMap) > 0 {
+		p.f("## Service map\n\n| From | To | Call sites | How they matched | Message sites |\n|---|---|---|---|---|\n")
+		for _, l := range rep.ServiceMap {
+			p.f("| %s | %s | %d | %s | %d |\n", l.From, l.To, l.Sites, counts(l.Match), l.Messages)
+		}
+		p.f("\nCall sites are HTTP and gRPC calls, base-URL env reads and client types. Message sites send a MediatR or event-bus message that the other member handles.\n\n")
+	}
+
 	hr := rep.HTTP
 	p.f("## HTTP client calls\n\n")
 	p.f("%d client call(s), %d linked to a route.\n\n", hr.ClientCalls, hr.Linked)
-	if len(hr.ServiceMap) > 0 {
-		p.f("### Service map\n\n| From | To | Sites | How it matched |\n|---|---|---|---|\n")
-		for _, l := range hr.ServiceMap {
-			p.f("| %s | %s | %d | %s |\n", l.From, l.To, l.Sites, counts(l.Match))
-		}
-		p.f("\n")
-	}
 	p.f("### Calls that linked to no route\n\n")
 	if len(hr.Unlinked) == 0 {
 		p.f("None.\n\n")
@@ -133,6 +135,7 @@ func WriteMarkdown(w io.Writer, rep *Report) error {
 	if len(rep.Hints) == 0 {
 		p.f("None.\n\n")
 	} else {
+		p.f("Count by kind: %s. Each kind lists at most `--max-items`.\n\n", counts(rep.HintCounts))
 		p.cards(rep.Hints)
 	}
 

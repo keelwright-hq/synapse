@@ -53,7 +53,7 @@ Across members:
 
 | Section | Content |
 |---|---|
-| Service map | Member → member links with the sites per match: `declared_env`, `path_suffix`, `whole_path`, `same_origin`, `host`, `env_read`, `client_type`, messages |
+| Service map | Member → member links: call sites (HTTP, gRPC, base-URL env reads, client types) with how each matched (`declared_env`, `path_suffix`, `whole_path`, `host`, `env_read`, `client_type`, gRPC), and message sites (MediatR, event bus) counted apart |
 | Calls that linked to no route | Count per reason, and one item per call with its shape |
 | Routes no call links to | Per member. Labelled "could not link": many are called from outside the set |
 | Env vars and hosts | Env vars read for a base URL that no member declares in `http.base_env`, absolute-URL calls, base hosts that name no member |
@@ -64,16 +64,19 @@ Across members:
 ### Unlinked reasons
 
 The binder records the reason on the calling symbol at index time (prop
-`http_unlinked`). A graph built before this version has none: the report
+`http_unlinked`), following the same steps it took: exact path for a
+root-relative call, suffix inference, then the exact path for an absolute
+URL. A graph built before this version has none: the report
 counts those calls as `unknown_reindex`.
 
 | Reason | Meaning |
 |---|---|
 | `no_route` | No route in the indexed set serves the path. With one repo, every call to another service lands here |
-| `dynamic_path` | Too few literal segments to pick a target (two, or one for an absolute URL). The members that would serve it are named |
+| `dynamic_path` | Too few specific literal segments to pick a target. Suffix inference needs two; an absolute URL with one links only when one other member serves that exact path. The members with a route that ends with the path are named |
 | `tie_members` | Two or more other members serve the path |
 | `tie_routes` | One member serves it with routes that tie |
-| `own_member` | Only the caller's own member serves it, and the URL is not root-relative |
+| `own_member` | The call is not root-relative and its own member serves the path, so it is not inferred to another member |
+| `same_origin_suffix` | A root-relative call whose own member serves a longer path ending with it (`/orders/summary` against `/api/orders/summary`). Same-origin needs the exact path, and inference stops because its own member serves it |
 | `own_and_other` | The caller's own member and another one serve it |
 | `mock_only` | Only a route in test or mock code serves it |
 | `base_prefix` | A route ends with the path, but the part before it is not a prefix the member's routes share |
@@ -85,7 +88,8 @@ counts those calls as `unknown_reindex`.
 ### Precision hints
 
 For triage, not verdicts. The report does not otherwise find links Synapse
-made wrongly.
+made wrongly. Each kind lists at most `--max-items`; the count per kind is
+always given.
 
 - A spec operation bound as implemented by more than 3 symbols.
 - A client, or code in a test or mock path, bound as `implements` to a spec

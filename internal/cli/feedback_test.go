@@ -61,7 +61,7 @@ func TestFeedbackCoverageWorkspace(t *testing.T) {
 		t.Fatalf("http: %+v", rep.HTTP)
 	}
 	var links []string
-	for _, l := range rep.HTTP.ServiceMap {
+	for _, l := range rep.ServiceMap {
 		links = append(links, l.From+">"+l.To)
 	}
 	if strings.Join(links, ",") != "member#3>member#1,member#3>member#2,member#4>member#1" {
@@ -155,5 +155,28 @@ func TestFeedbackCoverageSingleRepo(t *testing.T) {
 	}
 	if !strings.Contains(md, "calls to services outside it show as `no_route`") && len(rep.HTTP.Unlinked) > 0 {
 		t.Fatalf("single-repo note missing")
+	}
+}
+
+// Message links (MediatR, event bus) are counted apart from HTTP call sites
+// in the service map, never as a match kind.
+func TestFeedbackCoverageServiceMapMessages(t *testing.T) {
+	ws := filepath.Join(filepath.Dir(workspaceFixtureDir(t)), "workspace-csharp-messages")
+	data := t.TempDir()
+	runCLI(t, "index", "--workspace", ws, "--data-dir", data)
+	rep, md, _ := runCoverage(t, "--workspace", ws, "--data-dir", data, "--names")
+	var got []string
+	for _, l := range rep.ServiceMap {
+		if len(l.Match) != 0 {
+			t.Fatalf("message link reported with HTTP match kinds: %+v", l)
+		}
+		got = append(got, l.From+">"+l.To+":"+strings.Repeat("m", l.Messages))
+	}
+	if strings.Join(got, ",") != "ordering>catalog:mm,ordering>webapp:m" {
+		t.Fatalf("service map: %v", got)
+	}
+	section := md[strings.Index(md, "## Service map"):strings.Index(md, "## HTTP client calls")]
+	if strings.Contains(section, "triggers") || !strings.Contains(section, "| ordering | catalog | 0 | none | 2 |") {
+		t.Fatalf("service map section:\n%s", section)
 	}
 }

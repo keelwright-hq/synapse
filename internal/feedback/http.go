@@ -259,7 +259,8 @@ func (b *builder) uncalled() error {
 	return nil
 }
 
-// serviceMap lists member to member links with how each matched.
+// serviceMap lists member to member links: HTTP and gRPC call sites with
+// how each matched, and message sites (MediatR, event bus) counted apart.
 func (b *builder) serviceMap() error {
 	for _, m := range b.o.Members {
 		res, err := rank.ServiceCalls(b.o.Store, m.Name)
@@ -267,13 +268,18 @@ func (b *builder) serviceMap() error {
 			return err
 		}
 		for _, l := range res.Services {
+			sl := ServiceLink{From: b.r.member(m.Name), To: b.r.member(l.Repo)}
 			match := map[string]int{}
 			for _, s := range l.Sites {
+				if s.Event != "" || s.Handler != "" {
+					sl.Messages++
+					continue
+				}
+				sl.Sites++
 				match[s.Match]++
 			}
-			b.rep.HTTP.ServiceMap = append(b.rep.HTTP.ServiceMap, ServiceLink{
-				From: b.r.member(m.Name), To: b.r.member(l.Repo), Sites: len(l.Sites), Match: sortedCounts(match),
-			})
+			sl.Match = sortedCounts(match)
+			b.rep.ServiceMap = append(b.rep.ServiceMap, sl)
 		}
 	}
 	return nil
@@ -299,7 +305,7 @@ func (b *builder) nearMiss(member string, c graph.Node, e graph.Edge) {
 				continue
 			}
 			line := atoi(e.Props["line"])
-			b.rep.Hints = append(b.rep.Hints, b.card("path_suffix_near_miss", member, c.Path, line, "path_suffix link with a near match",
+			b.hint(b.card("path_suffix_near_miss", member, c.Path, line, "path_suffix link with a near match",
 				fmt.Sprintf("%s: call %s linked to %s by path suffix; a route in %s differs in one segment",
 					langLabel(b.lang(c.Path)), b.r.route(e.Props["tail"]), b.r.member(target), b.r.member(m.Name))))
 			return
