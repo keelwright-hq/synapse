@@ -485,6 +485,23 @@ func containingCSharpType(b *builder, n *tree_sitter.Node) string {
 	return ""
 }
 
+// csUsingInNamespace reports whether a using directive sits inside a
+// namespace: in a namespace block, or after `namespace X;`, which the
+// grammar may parse as a sibling that precedes it.
+func csUsingInNamespace(n *tree_sitter.Node) bool {
+	for p := n.Parent(); p != nil; p = p.Parent() {
+		if k := p.Kind(); k == "namespace_declaration" || k == "file_scoped_namespace_declaration" {
+			return true
+		}
+	}
+	for p := n.PrevNamedSibling(); p != nil; p = p.PrevNamedSibling() {
+		if p.Kind() == "file_scoped_namespace_declaration" {
+			return true
+		}
+	}
+	return false
+}
+
 func extractCSharpUsing(b *builder, n *tree_sitter.Node, parent graph.NodeID) {
 	var spec string
 	for i := uint(0); i < n.NamedChildCount(); i++ {
@@ -505,6 +522,9 @@ func extractCSharpUsing(b *builder, n *tree_sitter.Node, parent graph.NodeID) {
 	b.put(graph.Node{ID: iid, Kind: KindImport, Name: spec, Path: b.path})
 	if strings.HasPrefix(strings.TrimSpace(b.text(n)), "global ") {
 		b.setProp(iid, PropGlobal, "1")
+	}
+	if csUsingInNamespace(n) {
+		b.setProp(iid, PropInNamespace, "1")
 	}
 	b.edge(parent, iid, EdgeImports)
 }

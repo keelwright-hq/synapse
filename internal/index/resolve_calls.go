@@ -83,6 +83,7 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 	// (go-client/ declaring package client, x/v2 declaring package x).
 	goPkgs := goPackageNames{}
 	jvmPkgs := map[string]string{}
+	csScope := newCSNameScope()
 	goFuncs := map[string][]graph.Node{}
 	var callers, typeUsers []graph.Node
 	existingSymbols := make(map[graph.NodeID]bool)
@@ -139,6 +140,7 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 				constsByFamily[fam][n.Name] = append(constsByFamily[fam][n.Name], n)
 			}
 		case parse.KindPackage:
+			csScope.add(n)
 			if strings.EqualFold(filepath.Ext(n.Path), ".go") && n.Name != "" {
 				goPkgs.add(filepath.ToSlash(filepath.Dir(n.Path)), n.Name)
 			}
@@ -146,6 +148,7 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 				jvmPkgs[n.Path] = n.Name
 			}
 		case parse.KindImport:
+			csScope.add(n)
 			if n.Path != "" && n.Name != "" {
 				importsByFile[n.Path] = append(importsByFile[n.Path], n.Name)
 			}
@@ -348,7 +351,7 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 		if fam != "cs" {
 			ext = nil
 		}
-		if err := idx.resolveTypeEdges(user, typesByFamily[fam], constsByFamily[fam], constScope{imports: importsByFile[user.Path], goPkgs: goPkgs, goFuncs: goFuncs, jvmPkgs: jvmPkgs}, ext); err != nil {
+		if err := idx.resolveTypeEdges(user, typesByFamily[fam], constsByFamily[fam], constScope{imports: importsByFile[user.Path], goPkgs: goPkgs, goFuncs: goFuncs, jvmPkgs: jvmPkgs, cs: csScope}, ext); err != nil {
 			return err
 		}
 	}
@@ -461,6 +464,13 @@ func (idx *Indexer) resolveTypeEdges(user graph.Node, typesByName, constsByName 
 					desired[id] = parse.ProvenanceInferred
 				}
 				continue
+			}
+			if len(types) > 1 && scope.cs != nil && languageFamily(user.Path) == "cs" {
+				// Same-named C# types: the one C# name lookup finds from
+				// this file (own namespace, then usings), if exactly one.
+				if t, _, ok := scope.cs.pick(user.Path, name, types, func(t graph.Node) []string { return scope.cs.namespaces[t.Path] }); ok {
+					types = []graph.Node{t}
+				}
 			}
 			if len(types) != 1 || types[0].ID == user.ID {
 				continue
