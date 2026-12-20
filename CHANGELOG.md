@@ -24,9 +24,13 @@
   same-named type in the caller's member (eShop's `Order` read model) no
   longer blocks it. On eShop this adds 8 call edges (115 to 123 typed-receiver
   edges), all to `Order` and `Buyer` methods. Not yet: `x?.Method()` calls,
-  a call used without a local (`(await repo.GetAsync(id)).Ship()`), methods
-  inherited from a base interface (`IRepository<T>`), and overloads with
-  different return types (left unlinked).
+  a call used without a local (`(await repo.GetAsync(id)).Ship()`), an
+  awaited call wrapped in `.ConfigureAwait(false)` or in parentheses (the
+  local stays untyped), methods inherited from a base interface
+  (`IRepository<T>`), and overloads with different return types (left
+  unlinked). A static call (`OrderLine.Create()`) binds to the caller's own
+  member when that member also declares a type of that name; only the return
+  type is read in the declaring member.
 
 - **gRPC client calls link to the server method** (C#). A call on a
   generated gRPC client (`basketClient.DeleteBasketAsync(req)` where
