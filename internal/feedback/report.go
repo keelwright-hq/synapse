@@ -208,7 +208,7 @@ type Card struct {
 
 // Suggestion is a draft synapse.yaml with the evidence for each guess.
 type Suggestion struct {
-	YAML    string   `json:"yaml"`
+	YAML string `json:"yaml"`
 	// File is the same draft with real names and paths, for
 	// synapse.suggested.yaml on the user's machine. It is never in the
 	// report.

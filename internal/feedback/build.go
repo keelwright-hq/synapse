@@ -508,7 +508,9 @@ func (b *builder) typeHints() {
 			}
 		}
 		if links > 0 {
-			sort.Slice(decls, func(i, j int) bool { return decls[i].member+string(decls[i].node.ID) < decls[j].member+string(decls[j].node.ID) })
+			sort.Slice(decls, func(i, j int) bool {
+				return decls[i].member+string(decls[i].node.ID) < decls[j].member+string(decls[j].node.ID)
+			})
 			hints = append(hints, hint{name, decls, links})
 		}
 	}
@@ -582,4 +584,3 @@ func snippet(root, p string, line int) []string {
 	}
 	return out
 }
-

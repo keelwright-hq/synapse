@@ -86,7 +86,7 @@ type httpMember struct {
 	callers []graph.Node
 	modules []graph.Node
 	// mocks are the routes in test or mock code left out as providers.
-	mocks []httpRoute
+	mocks   []httpRoute
 	aliases map[string][]string
 	service graph.Node
 }

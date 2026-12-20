@@ -4,6 +4,42 @@
 
 ### Added
 
+- **`synapse feedback coverage`: a report of what Synapse could not link in
+  your repos, and why** (all languages). It reads the index and writes
+  `synapse-feedback.md` and `synapse-feedback.json`. Names are replaced with
+  stable placeholders by default, so you can read it and send it to us:
+
+  ```
+  synapse --repo myapp index . && synapse feedback coverage
+  synapse feedback coverage --workspace synapse.yaml
+  synapse feedback coverage ~/code/web ~/code/orders-api   # also writes synapse.suggested.yaml
+  ```
+
+  Per repo: files per language, languages with no parser, files that failed
+  to parse (the failing step only), routes per language, client call sites,
+  edge counts, and C#, Swift and Clojure interface methods with no callers.
+  Across repos: the member-to-member service map with how each link matched,
+  every client call linked to no route with the reason (`no_route`,
+  `dynamic_path`, `tie_members`, `own_member`, `mock_only`, `base_prefix` and
+  others), routes no call links to, env vars read for base URLs that no
+  member declares, spec operations bound and unbound, and precision hints
+  (a spec operation bound to more than 3 implementers, a client or test
+  code bound as `implements`, a type link made by name where the name is
+  declared more than once, a `path_suffix` link where a third member's route
+  differs only in the first segment). With sibling folders it also drafts
+  `synapse.yaml`, with the evidence for each `base_env` and `gateway_prefix`
+  guess; nothing is applied. `--names` keeps real names and `--snippets`
+  adds up to 5 lines per item; the report header says which were used. No
+  network call. To get the reasons, index again with this version: the
+  binder now records why each client call stayed unlinked (prop
+  `http_unlinked`), and `index` saves its run stats to `index-stats.json`
+  beside the graph.
+
+  Not yet: library and framework names (call sites are counted as direct or
+  through a wrapper), unresolved receivers by syntax (lambda parameters,
+  `var` from an awaited call), interface methods outside C#, Swift and
+  Clojure, and links Synapse made wrongly beyond the four hints.
+
 - **C# calls link through another member's method return type** (C#). In a
   workspace, a local typed by `var` from a method call whose declared return
   type is in another member now types its calls. On dotnet/eShop,
