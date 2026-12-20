@@ -272,6 +272,19 @@ it is registered with `AddSubscription<E, H>()` / `Subscribe<E, H>()`.
   code does. An event built by a factory method is not linked.
 - Edge props: `event`, `via=new`, `match=cs_message`, provenance `INFERRED`.
 
+## gRPC (C#)
+
+C#: a call on a generated gRPC client (`Basket.BasketClient` held in a
+field, property, parameter or local with a declared type, also through a
+`using` alias) gets a `calls` edge to the `override` of that RPC in the class
+deriving `Basket.BasketBase`, in any workspace member. A link needs a
+`.proto` in the workspace that declares the service and RPC.
+
+- Edge props: `match=grpc`, `rpc=Basket.DeleteBasket`.
+- **Limits:** services are matched by name without the proto package;
+  `var c = new Basket.BasketClient(channel)` is not tracked; streaming RPCs
+  link like unary ones.
+
 ## Output
 
 ```text
