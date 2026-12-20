@@ -117,6 +117,10 @@ const (
 	// PropGlobal is "1" on a C# `global using` import: it applies to every
 	// file of the project.
 	PropGlobal = "global"
+	// PropInNamespace is "1" on a C# using directive written inside a
+	// namespace (after `namespace X;` or in its block). C# searches those
+	// before the usings at the top of the file and global usings.
+	PropInNamespace = "in_namespace"
 
 	// DispatchImplementation: the target overrides or implements the method
 	// the call names on the receiver's declared type.

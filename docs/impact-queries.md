@@ -149,6 +149,21 @@ the called method (`T`, or `Task<T>` and `ValueTask<T>` when awaited), also
 when the method or its return type is in another member;
 `order.SetPaidStatus()` then links like a call through a field.
 
+When several types share a name, the order of C# name lookup picks one:
+the file's own namespace, then the `using` directives written inside that
+namespace (after `namespace X;` or in its block), then each enclosing
+namespace, then the global namespace, then the `using` directives at the top
+of the file together with the project's `global using` directives. At each
+using level an alias (`using Order = Ns.Order;`) beats a using of the
+namespace. This holds inside one repository and across members: in
+dotnet/eShop, a handler with `using eShop.Ordering.Domain.AggregatesModel.OrderAggregate;`
+links to the domain `Order`, not to the `Order` read model its own member
+declares and sees only through a global using. Two types at the same rank
+stay unlinked. Type names that are qualified in code (`Domain.Order`) and
+nested namespaces (`namespace A { namespace B { } }`, where only the inner
+name is recorded) are not used to pick yet; calls through a variable of a
+same-named type still bind by name alone.
+
 A C# type that no indexed file declares, such as an interface from a NuGet
 package, gets one external node, `type:external#IPeopleClient`, with no file.
 `affected IPeopleClient` then lists the files that inject, register or
