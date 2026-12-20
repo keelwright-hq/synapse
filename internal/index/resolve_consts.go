@@ -18,6 +18,8 @@ type constScope struct {
 	goFuncs map[string][]graph.Node
 	// jvmPkgs holds the package each Java or Kotlin file declares, by path.
 	jvmPkgs map[string]string
+	// cs holds C# namespaces and usings, to pick among same-named types.
+	cs *csNameScope
 }
 
 // pickGoFuncValue resolves a Go const_refs entry that names a function
