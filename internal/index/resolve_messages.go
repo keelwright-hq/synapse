@@ -25,7 +25,7 @@ type msgType struct {
 	member  int
 	node    graph.Node
 	params  []string
-	handles [][2]string // kind, message key
+	handles [][3]string // kind, message key, receiving method ("" = Handle)
 	bases   []string    // generic base type keys
 }
 
@@ -50,6 +50,10 @@ type msgLink struct {
 	fromMember, toMember int
 	from, to             graph.Node
 	messages, via        map[string]bool
+	// eventTypes are the sender member's declarations of an event type the
+	// link carries, for a handler in another member (each service declares
+	// its own copy of an integration event).
+	eventTypes []graph.Node
 }
 
 // messageLinks links C# message sends to their handlers across members:
@@ -66,6 +70,11 @@ func messageLinks(members []msgMember) ([]*msgLink, int, error) {
 	// methods holds C# method nodes by "member\x00path\x00receiver".
 	methods := map[string][]graph.Node{}
 	var sends []msgSend
+	type msgSub struct {
+		member       int
+		key, handler string
+	}
+	var subs []msgSub
 	for mi, m := range members {
 		err := m.store.ForEachNode(func(n graph.Node) bool {
 			if !strings.HasSuffix(n.Path, ".cs") {
@@ -79,7 +88,11 @@ func messageLinks(members []msgMember) ([]*msgLink, int, error) {
 				}
 				for _, rec := range parse.DecodeRecords(n.Props[parse.PropMsgHandles]) {
 					if len(rec) >= 2 {
-						t.handles = append(t.handles, [2]string{rec[0], rec[1]})
+						h := [3]string{rec[0], rec[1], ""}
+						if len(rec) > 2 {
+							h[2] = rec[2]
+						}
+						t.handles = append(t.handles, h)
 					}
 				}
 				for _, rec := range parse.DecodeRecords(n.Props[parse.PropGenericBases]) {
@@ -98,6 +111,11 @@ func messageLinks(members []msgMember) ([]*msgLink, int, error) {
 			for _, rec := range parse.DecodeRecords(n.Props[parse.PropMsgSends]) {
 				if len(rec) >= 2 && rec[0] != "" {
 					sends = append(sends, msgSend{member: mi, from: n, key: rec[0], via: rec[1]})
+				}
+			}
+			for _, rec := range parse.DecodeRecords(n.Props[parse.PropMsgSubscribes]) {
+				if len(rec) >= 2 && rec[0] != "" && rec[1] != "" {
+					subs = append(subs, msgSub{member: mi, key: rec[0], handler: rec[1]})
 				}
 			}
 			return true
@@ -133,10 +151,7 @@ func messageLinks(members []msgMember) ([]*msgLink, int, error) {
 		if len(t.params) > 0 {
 			continue // an open generic handler handles nothing concrete
 		}
-		target := t.node
-		if hs := methodsNamed(methods[methodsKey(t.member, t.node.Path, t.node.Name)], "Handle"); len(hs) > 0 {
-			target = hs[0]
-		}
+		own := methods[methodsKey(t.member, t.node.Path, t.node.Name)]
 		seen := map[[2]string]bool{}
 		var walk func(cur *msgType, subst map[string]string, depth int)
 		walk = func(cur *msgType, subst map[string]string, depth int) {
@@ -146,7 +161,7 @@ func messageLinks(members []msgMember) ([]*msgLink, int, error) {
 					continue
 				}
 				seen[[2]string{h[0], key}] = true
-				receivers[key] = append(receivers[key], msgReceiver{member: t.member, node: target, kind: h[0]})
+				receivers[key] = append(receivers[key], msgReceiver{member: t.member, node: handlerTarget(t.node, own, h[2]), kind: h[0]})
 			}
 			if cur != t && len(cur.params) > 0 {
 				// What the generic base's methods send, as this class.
@@ -179,6 +194,38 @@ func messageLinks(members []msgMember) ([]*msgLink, int, error) {
 		walk(t, nil, 0)
 	}
 
+	// AddSubscription<TEvent, THandler>(): THandler handles TEvent, whether
+	// or not it lists a handler interface.
+	for _, sub := range subs {
+		hs := byName[handlerName(sub.handler)]
+		var pick []*msgType
+		for _, h := range hs {
+			if h.member == sub.member && len(h.params) == 0 {
+				pick = append(pick, h)
+			}
+		}
+		if len(pick) == 0 && len(hs) == 1 && len(hs[0].params) == 0 {
+			pick = hs
+		}
+		for _, h := range pick {
+			// The subscription names no interface: use the method the
+			// class's own handler interface names, else Handle, else Consume.
+			name := "Handle"
+			for _, hd := range h.handles {
+				if hd[2] != "" {
+					name = hd[2]
+					break
+				}
+			}
+			own := methods[methodsKey(h.member, h.node.Path, h.node.Name)]
+			target := handlerTarget(h.node, own, name)
+			if target.ID == h.node.ID && name == "Handle" {
+				target = handlerTarget(h.node, own, "Consume")
+			}
+			receivers[sub.key] = append(receivers[sub.key], msgReceiver{member: h.member, node: target, kind: parse.MsgKindEvent})
+		}
+	}
+
 	links := map[[2]string]*msgLink{}
 	for _, s := range sends {
 		cands := sendTargets(receivers[s.key], s.member, s.via)
@@ -194,6 +241,14 @@ func messageLinks(members []msgMember) ([]*msgLink, int, error) {
 			if l == nil {
 				l = &msgLink{fromMember: s.member, toMember: r.member, from: s.from, to: r.node, messages: map[string]bool{}, via: map[string]bool{}}
 				links[k] = l
+			}
+			if !l.messages[s.key] && r.kind == parse.MsgKindEvent && r.member != s.member {
+				outer, _ := splitTypeKey(s.key)
+				for _, t := range byName[outer] {
+					if t.member == s.member {
+						l.eventTypes = append(l.eventTypes, t.node)
+					}
+				}
 			}
 			l.messages[s.key] = true
 			via := s.via
@@ -304,6 +359,16 @@ func LinkWorkspaceMessages(members []WorkspaceMember, overlay graph.Store) (int,
 		if added {
 			n++
 		}
+		// The handler uses the sender's event type, so `affected` on that
+		// type lists the handlers in other members.
+		for _, et := range l.eventTypes {
+			if _, err := w.put(l.to, et, parse.EdgeReferences, map[string]string{
+				parse.PropProvenance: parse.ProvenanceInferred,
+				"match":              PropMatchMessage,
+			}); err != nil {
+				return n, err
+			}
+		}
 	}
 	return n, nil
 }
@@ -325,6 +390,18 @@ func csMethodReceiver(n graph.Node) string {
 		return ""
 	}
 	return rest[:j]
+}
+
+// handlerTarget is the class's method that receives a message: the one
+// named name ("" = Handle), or the class itself when it has none.
+func handlerTarget(class graph.Node, own []graph.Node, name string) graph.Node {
+	if name == "" {
+		name = "Handle"
+	}
+	if ms := methodsNamed(own, name); len(ms) > 0 {
+		return ms[0]
+	}
+	return class
 }
 
 func methodsNamed(ms []graph.Node, name string) []graph.Node {
@@ -407,14 +484,22 @@ func mentionsParam(key string, params []string) bool {
 	return false
 }
 
+// handlerName returns the class name in a handler type key (`Ns.Handler` and
+// generic arguments dropped).
+func handlerName(key string) string {
+	outer, _ := splitTypeKey(key)
+	return outer
+}
+
 // sendTargets picks the receivers a send reaches by its kind: Send and
 // CreateStream go to request handlers, and to those in the sender's own
 // member when it has any; Publish goes to every event (notification)
-// handler. A request handler never receives a Publish and an event handler
-// never receives a Send.
+// handler, as does constructing a message (`new E(...)`). A request handler
+// never receives a Publish and an event handler never receives a Send.
 func sendTargets(all []msgReceiver, member int, via string) []msgReceiver {
 	want := parse.MsgKindRequest
-	if via == parse.MsgViaPublish {
+	if via == parse.MsgViaPublish || via == parse.MsgViaNew {
+		// Constructing a message publishes it only to event handlers.
 		want = parse.MsgKindEvent
 	}
 	var cands, own []msgReceiver

@@ -249,6 +249,29 @@ generic wrapper handlers such as `IdentifiedCommand<T, R>`.
 - Edge props: `event` (the message type), `via` (`send`, `publish`,
   `send:inherited`), `match=cs_message`, provenance `INFERRED`.
 
+## Event bus (C#)
+
+C#: a class that handles event `E` gets a `triggers` edge from code that
+constructs an `E`, in any workspace member. A class handles `E` when it
+implements `IIntegrationEventHandler<E>` (eShop), `INotificationHandler<E>`,
+MassTransit `IConsumer<E>` or NServiceBus/Rebus `IHandleMessages<E>`, or when
+it is registered with `AddSubscription<E, H>()` / `Subscribe<E, H>()`.
+
+- **Target:** the handler's `Handle` method, `Consume` for `IConsumer<E>`, or
+  the class when it has neither.
+- **Why construction:** eShop-style code publishes through wrappers
+  (`AddAndSaveEventAsync(evt)`), so building the event counts as publishing
+  it. A `new E(...)` passed straight to `Send`/`Publish` is that send only.
+  Constructing a request (`IRequest`) never links; only sending it does.
+- **Across members:** each handler in another member also gets a
+  `references` edge to the sender's copy of the event type, so `affected E
+  --repo <sender>` lists the remote handlers.
+- **Limits:** events are matched by class name, not by topic or routing key,
+  so two unrelated events with the same class name link to each other's
+  handlers. A test that builds an event links to its handlers like production
+  code does. An event built by a factory method is not linked.
+- Edge props: `event`, `via=new`, `match=cs_message`, provenance `INFERRED`.
+
 ## Output
 
 ```text

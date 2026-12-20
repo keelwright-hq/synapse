@@ -128,6 +128,77 @@ public class RemotePing : IRequestHandler<Ping, bool> { public Task<bool> Handle
 	}
 }
 
+// Event bus: building an integration event publishes it to handlers in other
+// members, found by IIntegrationEventHandler<T> or AddSubscription<T, H>();
+// each member declares its own copy of the event type. Constructing a
+// request does not link it.
+func TestLinkWorkspaceEventBus(t *testing.T) {
+	ordering, catalog, webapp := t.TempDir(), t.TempDir(), t.TempDir()
+	writeFile(t, ordering, "Events.cs", `namespace Ordering;
+public record OrderPaidIntegrationEvent(int OrderId) : IntegrationEvent;
+public record ShipCommand(int OrderId) : IRequest<bool>;
+public class PaidHandler {
+    private readonly IOrderingIntegrationEventService _events;
+    public async Task Handle(int id) {
+        var evt = new OrderPaidIntegrationEvent(id);
+        await _events.AddAndSaveEventAsync(evt);
+        var cmd = new ShipCommand(id);
+    }
+}`)
+	writeFile(t, catalog, "Handlers.cs", `namespace Catalog;
+public record OrderPaidIntegrationEvent(int OrderId) : IntegrationEvent;
+public class OrderPaidHandler : IIntegrationEventHandler<OrderPaidIntegrationEvent> {
+    public Task Handle(OrderPaidIntegrationEvent e) => Task.CompletedTask;
+}
+public class ShipHandler : IRequestHandler<ShipCommand, bool> {
+    public Task<bool> Handle(ShipCommand c, CancellationToken t) => null;
+}`)
+	writeFile(t, webapp, "Program.cs", `builder.AddEventBus("bus")
+    .AddSubscription<OrderPaidIntegrationEvent, OrderPaidUiHandler>();`)
+	writeFile(t, webapp, "OrderPaidUiHandler.cs", `namespace WebApp;
+public record OrderPaidIntegrationEvent(int OrderId) : IntegrationEvent;
+public class OrderPaidUiHandler {
+    public Task Handle(OrderPaidIntegrationEvent e) => Task.CompletedTask;
+}`)
+
+	var members []index.WorkspaceMember
+	for _, m := range []struct{ name, root string }{{"ordering", ordering}, {"catalog", catalog}, {"webapp", webapp}} {
+		s := memory.New()
+		if _, err := index.New(s).Run(m.root, index.Options{Repo: m.name}); err != nil {
+			t.Fatal(err)
+		}
+		members = append(members, index.WorkspaceMember{Name: m.name, Store: s})
+	}
+	overlay := memory.New()
+	if _, err := index.LinkWorkspaceMessages(members, overlay); err != nil {
+		t.Fatal(err)
+	}
+	es, err := overlay.OutEdges("repo://ordering/Events.cs#method:PaidHandler.Handle(int)", "triggers")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range es {
+		got = append(got, string(e.To)+" "+e.Props["via"])
+	}
+	sort.Strings(got)
+	want := []string{
+		"repo://catalog/Handlers.cs#method:OrderPaidHandler.Handle(OrderPaidIntegrationEvent) new",
+		"repo://webapp/OrderPaidUiHandler.cs#method:OrderPaidUiHandler.Handle(OrderPaidIntegrationEvent) new",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("PaidHandler.Handle triggers\n got %q\nwant %q", got, want)
+	}
+	// affected on the publisher's event type lists the remote handlers.
+	in, err := overlay.InEdges("repo://ordering/Events.cs#type:OrderPaidIntegrationEvent", "references")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(in) != 2 {
+		t.Errorf("references to ordering's OrderPaidIntegrationEvent = %+v, want the 2 handlers", in)
+	}
+}
+
 // Sends match handler kind: Send reaches request handlers only, Publish
 // reaches notification handlers only. A local INotificationHandler<Ping>
 // must not capture a Send whose request handler is in another member.
@@ -202,5 +273,66 @@ func writeFile(t *testing.T, root, rel, src string) {
 	}
 	if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A MassTransit IConsumer<E> receives E in Consume, not in a method that
+// happens to be named Handle. A method that both builds an event for the
+// bus and sends a message of the same type keeps the construction: only
+// the `new` passed straight to Send is the send.
+func TestLinkWorkspaceConsumerAndMixedSends(t *testing.T) {
+	ordering, billing := t.TempDir(), t.TempDir()
+	writeFile(t, ordering, "Paid.cs", `namespace Ordering;
+public record OrderPaid(int OrderId) : IntegrationEvent;
+public class PaidFlow {
+    private readonly IOrderingIntegrationEventService _events;
+    private readonly IMediator _m;
+    public async Task Both(int id) {
+        var evt = new OrderPaid(id);
+        await _events.AddAndSaveEventAsync(evt);
+        await _m.Send(new OrderPaid(id));
+    }
+    public async Task SendOnly(int id) {
+        await _m.Send(new OrderPaid(id));
+    }
+}`)
+	writeFile(t, billing, "PaidConsumer.cs", `namespace Billing;
+public record OrderPaid(int OrderId) : IntegrationEvent;
+public class PaidConsumer : IConsumer<OrderPaid> {
+    public Task Consume(ConsumeContext<OrderPaid> ctx) => Task.CompletedTask;
+    public void Handle(int unrelated) { }
+}`)
+
+	var members []index.WorkspaceMember
+	for _, m := range []struct{ name, root string }{{"ordering", ordering}, {"billing", billing}} {
+		s := memory.New()
+		if _, err := index.New(s).Run(m.root, index.Options{Repo: m.name}); err != nil {
+			t.Fatal(err)
+		}
+		members = append(members, index.WorkspaceMember{Name: m.name, Store: s})
+	}
+	overlay := memory.New()
+	if _, err := index.LinkWorkspaceMessages(members, overlay); err != nil {
+		t.Fatal(err)
+	}
+	targets := func(from string) []string {
+		t.Helper()
+		es, err := overlay.OutEdges(graph.NodeID(from), "triggers")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, e := range es {
+			out = append(out, string(e.To)+" "+e.Props["via"])
+		}
+		sort.Strings(out)
+		return out
+	}
+	want := []string{"repo://billing/PaidConsumer.cs#method:PaidConsumer.Consume(ConsumeContext<OrderPaid>) new"}
+	if got := targets("repo://ordering/Paid.cs#method:PaidFlow.Both(int)"); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("Both triggers\n got %q\nwant %q", got, want)
+	}
+	if got := targets("repo://ordering/Paid.cs#method:PaidFlow.SendOnly(int)"); len(got) != 0 {
+		t.Errorf("SendOnly: Send(new E()) must not count as a construction for the bus, got %q", got)
 	}
 }
