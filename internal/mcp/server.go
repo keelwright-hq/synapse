@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
@@ -94,7 +95,7 @@ const Instructions = `Synapse indexes this code's calls, imports, type uses, HTT
 Results give paths and lines; Read only those. Grep for text (strings, comments, config).`
 
 // symbolArg describes every argument that names a graph node.
-const symbolArg = "Name, repo:// URI, route (GET /x) or constant value"
+const symbolArg = "Name, Ns.Type, repo:// URI, route (GET /x) or constant value"
 
 // readOnly marks a tool as a read-only, closed-world query. mcp-go defaults
 // to destructive and open-world.
@@ -113,6 +114,7 @@ func ServeStdio(s *server.MCPServer) error {
 }
 
 func registerTools(s *server.MCPServer, opts Options) {
+	paths := rank.AbsolutePaths(opts.RootDir, opts.RepoRoots)
 	getSymbol := mcp.NewTool("get_symbol",
 		mcp.WithDescription("One node: kind, file, lines, props"),
 		readOnly(),
@@ -125,17 +127,18 @@ func registerTools(s *server.MCPServer, opts Options) {
 		}
 		store, _, closeFn, err := opts.acquireSession()
 		if err != nil {
-			return toolErr(err), nil
+			return seedErr("get_symbol", "symbol", err, paths), nil
 		}
 		defer closeFn()
 		id, err := rank.ResolveSeed(store, sym)
 		if err != nil {
-			return toolErr(err), nil
+			return seedErr("get_symbol", "symbol", err, paths), nil
 		}
 		node, err := store.GetNode(id)
 		if err != nil {
-			return toolErr(err), nil
+			return seedErr("get_symbol", "symbol", err, paths), nil
 		}
+		node.Path = rank.Brief(node, paths).Path
 		return jsonResult(node)
 	})
 
@@ -156,12 +159,12 @@ func registerTools(s *server.MCPServer, opts Options) {
 		}
 		store, openWarnings, closeFn, err := opts.acquireSession()
 		if err != nil {
-			return toolErr(err), nil
+			return seedErr("get_neighborhood", "symbol", err, paths), nil
 		}
 		defer closeFn()
 		id, err := rank.ResolveSeed(store, sym)
 		if err != nil {
-			return toolErr(err), nil
+			return seedErr("get_neighborhood", "symbol", err, paths), nil
 		}
 		depth := intArg(req, "depth", 2)
 		maxNodes := intArg(req, "max_nodes", 32)
@@ -177,8 +180,9 @@ func registerTools(s *server.MCPServer, opts Options) {
 			IncludeExternal: boolArg(req, "include_external", false),
 		})
 		if err != nil {
-			return toolErr(err), nil
+			return seedErr("get_neighborhood", "symbol", err, paths), nil
 		}
+		res.MapPaths(paths)
 		res.Warnings = mergeWarnings(openWarnings, append(res.Warnings, takeFedWarnings(store)...))
 		return jsonResult(res)
 	})
@@ -197,12 +201,12 @@ func registerTools(s *server.MCPServer, opts Options) {
 		limit := intArg(req, "limit", 20)
 		store, openWarnings, closeFn, err := opts.acquireSession()
 		if err != nil {
-			return toolErr(err), nil
+			return seedErr("co_changes", "path", err, paths), nil
 		}
 		defer closeFn()
 		hits, err := rank.CoChanges(store, path, limit)
 		if err != nil {
-			return toolErr(err), nil
+			return seedErr("co_changes", "path", err, paths), nil
 		}
 		res := map[string]any{"path": path, "co_changes": hits, "warnings": mergeWarnings(openWarnings, takeFedWarnings(store))}
 		if fileNode, err := rank.CoChangeFileNode(store, path); err == nil {
@@ -225,12 +229,12 @@ func registerTools(s *server.MCPServer, opts Options) {
 		limit := intArg(req, "limit", 20)
 		store, openWarnings, closeFn, err := opts.acquireSession()
 		if err != nil {
-			return toolErr(err), nil
+			return seedErr("hot_paths", "symbol", err, paths), nil
 		}
 		defer closeFn()
 		hits, err := rank.HotPaths(store, sym, limit)
 		if err != nil {
-			return toolErr(err), nil
+			return seedErr("hot_paths", "symbol", err, paths), nil
 		}
 		return jsonResult(map[string]any{"symbol": sym, "hot_paths": hits, "warnings": mergeWarnings(openWarnings, takeFedWarnings(store))})
 	})
@@ -249,12 +253,12 @@ func registerTools(s *server.MCPServer, opts Options) {
 		limit := intArg(req, "limit", 20)
 		store, openWarnings, closeFn, err := opts.acquireSession()
 		if err != nil {
-			return toolErr(err), nil
+			return seedErr("docs_for_symbol", "symbol", err, paths), nil
 		}
 		defer closeFn()
 		hits, err := rank.DocsForSymbolWithRoots(store, sym, opts.RootDir, opts.RepoRoots, limit)
 		if err != nil {
-			return toolErr(err), nil
+			return seedErr("docs_for_symbol", "symbol", err, paths), nil
 		}
 		return jsonResult(map[string]any{"symbol": sym, "docs": hits, "warnings": mergeWarnings(openWarnings, takeFedWarnings(store))})
 	})
@@ -280,18 +284,19 @@ func registerTools(s *server.MCPServer, opts Options) {
 			}
 			store, openWarnings, closeFn, err := opts.acquireSession()
 			if err != nil {
-				return toolErr(err), nil
+				return seedErr(tool.name, "symbol", err, paths), nil
 			}
 			defer closeFn()
 			seed, err := rank.ResolveSeed(store, sym)
 			if err != nil {
-				return toolErr(err), nil
+				return seedErr(tool.name, "symbol", err, paths), nil
 			}
 			res, err := query(store, seed, intArg(req, "depth", 1), intArg(req, "limit", 100))
 			if err != nil {
-				return toolErr(err), nil
+				return seedErr(tool.name, "symbol", err, paths), nil
 			}
 			res.Note = rank.SeedNote(store, sym, res)
+			res.MapPaths(paths)
 			return jsonResult(map[string]any{"symbol": sym, "result": res, "warnings": mergeWarnings(openWarnings, takeFedWarnings(store))})
 		})
 	}
@@ -314,20 +319,20 @@ func registerTools(s *server.MCPServer, opts Options) {
 		}
 		store, openWarnings, closeFn, err := opts.acquireSession()
 		if err != nil {
-			return toolErr(err), nil
+			return seedErr("shortest_path", "from", err, paths), nil
 		}
 		defer closeFn()
 		from, err := rank.ResolveSeed(store, fromArg)
 		if err != nil {
-			return toolErr(err), nil
+			return seedErr("shortest_path", "from", err, paths), nil
 		}
 		to, err := rank.ResolveSeed(store, toArg)
 		if err != nil {
-			return toolErr(err), nil
+			return seedErr("shortest_path", "to", err, paths), nil
 		}
 		res, err := rank.ShortestPath(store, from, to, intArg(req, "max_hops", 8))
 		if err != nil {
-			return toolErr(err), nil
+			return seedErr("shortest_path", "from", err, paths), nil
 		}
 		return jsonResult(map[string]any{"path": res, "warnings": mergeWarnings(openWarnings, takeFedWarnings(store))})
 	})
@@ -346,14 +351,18 @@ func registerTools(s *server.MCPServer, opts Options) {
 		limit := intArg(req, "limit", 20)
 		store, _, closeFn, err := opts.acquireSession()
 		if err != nil {
-			return toolErr(err), nil
+			return seedErr("search_graph", "query", err, paths), nil
 		}
 		defer closeFn()
-		nodes, err := rank.Search(store, q, limit)
+		nodes, total, err := rank.SearchRanked(store, q, limit)
 		if err != nil {
-			return toolErr(err), nil
+			return seedErr("search_graph", "query", err, paths), nil
 		}
-		return jsonResult(nodes)
+		out := map[string]any{"results": rank.Briefs(nodes, paths), "total": total}
+		if total > len(nodes) {
+			out["truncated"] = true
+		}
+		return jsonResult(out)
 	})
 
 	resolveAPI := mcp.NewTool("resolve_api",
@@ -368,15 +377,15 @@ func registerTools(s *server.MCPServer, opts Options) {
 		}
 		store, openWarnings, closeFn, err := opts.acquireSession()
 		if err != nil {
-			return toolErr(err), nil
+			return seedErr("resolve_api", "query", err, paths), nil
 		}
 		defer closeFn()
 		res, err := rank.ResolveAPI(store, q)
 		if err != nil {
-			return toolErr(err), nil
+			return seedErr("resolve_api", "query", err, paths), nil
 		}
 		res.Warnings = mergeWarnings(openWarnings, takeFedWarnings(store))
-		return jsonResult(res)
+		return jsonResult(res.Brief(paths))
 	})
 
 
@@ -461,6 +470,44 @@ func jsonResult(v any) (*mcp.CallToolResult, error) {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
 	return mcp.NewToolResultText(string(b)), nil
+}
+
+// seedErr turns a failed lookup into the next call to make. An ambiguous
+// name lists the refs to pass back as arg; a name that matches nothing lists
+// similar declarations, or says what to try instead. Agents in the eShop
+// bench gave up after a bare "ambiguous" or "not found" (bench/harness,
+// agent_run.py, q2 transcripts).
+func seedErr(tool, arg string, err error, paths rank.PathMapper) *mcp.CallToolResult {
+	var (
+		amb *rank.AmbiguousError
+		nf  *rank.NotFoundError
+		b   strings.Builder
+	)
+	switch {
+	case errors.As(err, &amb):
+		amb.MapPaths(paths)
+		fmt.Fprintf(&b, "%d matches for %q. Call %s again with %s set to one of these refs (best first):", amb.Total, amb.Query, tool, arg)
+		rank.WriteCandidates(&b, amb.Candidates)
+		if amb.Total > len(amb.Candidates) {
+			fmt.Fprintf(&b, "\n  +%d more: narrow with Namespace.Type or Type.Member, or call search_graph", amb.Total-len(amb.Candidates))
+		}
+		return mcp.NewToolResultError(b.String())
+	case errors.As(err, &nf):
+		nf.MapPaths(paths)
+		fmt.Fprintf(&b, "No symbol named %q.", nf.Query)
+		if len(nf.Suggestions) > 0 {
+			fmt.Fprintf(&b, " Call %s again with %s set to one of these refs:", tool, arg)
+			rank.WriteCandidates(&b, nf.Suggestions)
+			return mcp.NewToolResultError(b.String())
+		}
+		b.WriteString(" Call search_graph with part of the name to find its ref; use Grep only for text such as strings or config.")
+		return mcp.NewToolResultError(b.String())
+	case errors.Is(err, graph.ErrNotFound) && tool == "resolve_api":
+		return mcp.NewToolResultError(fmt.Sprintf("No API operation matches: %v. Pass METHOD /path as the route is declared (GET /api/items/{id}), an operation id or a gRPC method, or call search_graph with part of the path.", err))
+	case errors.Is(err, graph.ErrNotFound):
+		return mcp.NewToolResultError(fmt.Sprintf("not found: %v. Call search_graph with part of the name to find its ref.", err))
+	}
+	return toolErr(err)
 }
 
 func toolErr(err error) *mcp.CallToolResult {

@@ -4,6 +4,45 @@
 
 ### Added
 
+- **MCP answers an agent can act on without going back to Grep** (MCP;
+  qualified names: C#, Java, Kotlin, Go, PHP). In the eShop agent bench
+  (`bench/harness/agent_run.py`, q2 transcripts) agents failed 15 Read calls
+  on member-relative paths, gave up after bare "ambiguous" errors, and could
+  not pass `eShop.WebAppComponents.Services.ICatalogService`. Now:
+  - MCP paths are absolute: `/work/eshop/src/WebApp/Services/CatalogService.cs`,
+    not `Services/CatalogService.cs` in member `webapp`. (A first version
+    printed paths relative to `--root`; agents joined the member name to them
+    and read `webapp/src/WebApp/...`.) `query affected|dependencies
+    --workspace` text output prints paths from the current directory;
+    `--json` keeps member paths.
+  - An ambiguous name lists ranked candidates and says which call to repeat
+    with which ref, without the CLI-only `--repo` hint. `resolve_api` lists
+    the matching operations instead of "ambiguous operation (multiple matches
+    found)".
+  - A name that matches nothing suggests declarations with the same name in
+    another case or the last part of a qualified name, or points to
+    `search_graph`:
+
+    ```
+    affected symbol="Wrong.ITenantStore"
+    → No symbol named "Wrong.ITenantStore". Call affected again with symbol set to one of these refs:
+        1. repo://identity/src/ITenantStore.cs#type:ITenantStore L3
+    ```
+  - Names may carry their namespace or package, or its end:
+    `Identity.Tenants.ITenantStore`, `Tenants.ITenantStore.Find`.
+  - `search_graph` ranks a qualified or exact name first, then other case,
+    prefix and substring matches (name matching is now case-insensitive),
+    declarations before external type stubs and tests; it returns
+    `{results, total, truncated}`.
+  - `search_graph` and `resolve_api` return short nodes (`ref`, `kind`,
+    `name`, `repo`, `path`, `line`, a few props) without `git_*`,
+    `call_args`, `var_types` and other index props, which were 2,000 to 6,500
+    characters per result on eShop. `get_symbol` still returns every prop.
+  Not done: `shortest_path` steps keep member-relative paths; a namespace
+  split over nested blocks matches by its innermost part only; same-named C#
+  types are not yet told apart by `using` scope. No benchmark has been rerun
+  on this change.
+
 - **The real-agent bench scores answer quality first, and has 15 tasks on
   dotnet/eShop** (bench only; no Synapse behaviour changes).
   `bench/harness/agent_run.py` now reports per mode the correct runs (every
@@ -219,6 +258,18 @@
   out on purpose), a package-level `var s Service` using a type of its own
   package (cross-package package-level uses do link), dot imports (`import . "pkg"`), type aliases
   (`type A = B`), and packages outside the indexed repo.
+
+### Breaking
+
+- **MCP `search_graph` and `resolve_api` return a new shape** (all
+  languages). `search_graph` returns `{"results": [...], "total": N,
+  "truncated": true}` instead of an array of full nodes, and both tools
+  return short nodes: `ref` (pass it back as a symbol), `kind`, `name`,
+  `repo`, `path`, `line`, `end_line`, `test` and a few props, instead of
+  `id`, `props.repo_uri` and every index prop. `resolve_api` hits drop
+  `repo_uri`, `edge` and `note`; `match` stays. Clients that parsed full nodes should
+  call `get_symbol` with the `ref`. MCP paths are now absolute. The CLI
+  `--json` output is unchanged.
 
 ## v0.6.1
 

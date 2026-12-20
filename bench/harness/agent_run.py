@@ -526,6 +526,8 @@ def main(argv=None):
         "tasks": results,
         "totals": totals,
     }
+    # A missing --out folder must not lose a run that took hours.
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
     with open(out_path, "w") as f:
         json.dump(doc, f, indent=1)
         f.write("\n")

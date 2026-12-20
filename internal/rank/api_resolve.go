@@ -1,6 +1,7 @@
 package rank
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -111,7 +112,8 @@ func resolveOperation(store graph.Store, query string) (graph.Node, error) {
 		return graph.Node{}, fmt.Errorf("rank: empty api query")
 	}
 
-	if id, err := ResolveSeed(store, query); err == nil {
+	id, seedErr := ResolveSeed(store, query)
+	if seedErr == nil {
 		n, err := store.GetNode(id)
 		if err != nil {
 			return graph.Node{}, err
@@ -129,9 +131,6 @@ func resolveOperation(store graph.Store, query string) (graph.Node, error) {
 		}
 		if operationMatchesQuery(n, q) {
 			matches = append(matches, n)
-			if len(matches) >= 2 {
-				return false
-			}
 		}
 		return true
 	})
@@ -145,9 +144,17 @@ func resolveOperation(store graph.Store, query string) (graph.Node, error) {
 		return matches[0], nil
 	}
 	if len(matches) == 0 {
+		// A route-shaped query that matched several code routes
+		// ("GET /api/items" served by two members) is ambiguous between
+		// operations: list those.
+		var amb *AmbiguousError
+		if errors.As(seedErr, &amb) && allOperations(amb.Candidates) {
+			return graph.Node{}, amb
+		}
 		return graph.Node{}, fmt.Errorf("%w: operation %q", graph.ErrNotFound, query)
 	}
-	return graph.Node{}, fmt.Errorf("rank: ambiguous operation %q (multiple matches found); use a repo:// URI", query)
+	// Ranked candidates, each with the repo:// URI to pass back.
+	return graph.Node{}, newAmbiguousError(query, matches)
 }
 
 func operationMatchesQuery(n graph.Node, q string) bool {
@@ -191,4 +198,13 @@ func noteFromMatch(match string) string {
 	default:
 		return "contract edge"
 	}
+}
+
+func allOperations(cands []Candidate) bool {
+	for _, c := range cands {
+		if c.Kind != parse.KindOperation {
+			return false
+		}
+	}
+	return len(cands) > 0
 }

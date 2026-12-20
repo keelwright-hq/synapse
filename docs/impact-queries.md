@@ -25,7 +25,11 @@ results ([mcp.md](mcp.md)). In a workspace, the walk crosses repos
 | A string constant, by name (`ORDERS_TOPIC`) or by value (`"orders.created"`) | The constant and the code that uses it |
 
 A seed is matched in this order: a `repo://` URI or node ID, then a name, then
-a member named by its type, then a route, then a constant's value. A member
+a member named by its type, then a name qualified by its namespace or package,
+then a route, then a constant's value. A qualified seed
+(`Identity.Tenants.ITenantStore`, `Tenants.ITenantStore.Find`) matches a
+declaration whose file declares that namespace or one ending in it (C#, Java,
+Kotlin, Go, PHP). A member
 seed is written `Type.Method`, `Type::method` or, in Go, `(*T).Method`
 (`ITenantStore.Find`, `Indexer.resolveTypeEdges`); `Inner.run` finds
 `Outer.Inner.run` when nothing matches exactly, and overloads are listed as
@@ -39,6 +43,10 @@ the query prints up to 10 candidates, best first (definitions before files
 and modules, test and mock code last and flagged), each with the `repo://` ID
 to pass back, and exits 0. With `--json` it prints
 `{"ambiguous": true, "candidates": [...]}`.
+
+When a seed matches nothing, the error lists declarations with the same name
+in another case, or named by the last part of a qualified seed
+(`Wrong.ITenantStore` suggests every `ITenantStore`).
 
 ### String constants
 

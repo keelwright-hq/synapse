@@ -83,8 +83,9 @@ func TestMCPResolveAPIWorkspaceOpenAPIandGRPC(t *testing.T) {
 	if !strings.Contains(text, "providers") || !strings.Contains(text, "consumers") {
 		t.Fatalf("openapi resolve missing providers/consumers: %s", text)
 	}
-	if !strings.Contains(text, "matched via") && !strings.Contains(text, "contract edge") {
-		t.Fatalf("openapi resolve missing heuristic note: %s", text)
+	// How each hit was linked (a heuristic): operation_id or path_literal.
+	if !strings.Contains(text, `\"match\":\"operation_id\"`) || !strings.Contains(text, `\"match\":\"path_literal\"`) {
+		t.Fatalf("openapi resolve missing match kinds: %s", text)
 	}
 
 	// gRPC resolve_api
