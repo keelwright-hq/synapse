@@ -24,7 +24,10 @@
   without the proto package, so two services with the same name in
   different packages both link; the client must be a field, property,
   parameter or local with a declared type (not `var c = new
-  Basket.BasketClient(channel)`); streaming RPCs link like unary ones.
+  Basket.BasketClient(channel)`); a `global using` alias declared in
+  another file is not seen (aliases are read per file); a `partial` server
+  whose `: BasketBase` and `override` are in different files does not link;
+  streaming RPCs link like unary ones.
 - **C# typed clients link to the service their base address names** (C#,
   workspace). A typed client whose `BaseAddress` is set in another file of
   the same member (`builder.Services.AddHttpClient<OrderingService>(o =>

@@ -282,8 +282,10 @@ deriving `Basket.BasketBase`, in any workspace member. A link needs a
 
 - Edge props: `match=grpc`, `rpc=Basket.DeleteBasket`.
 - **Limits:** services are matched by name without the proto package;
-  `var c = new Basket.BasketClient(channel)` is not tracked; streaming RPCs
-  link like unary ones.
+  `var c = new Basket.BasketClient(channel)` is not tracked; a `global using`
+  alias in another file is not seen; a `partial` server whose `: BasketBase`
+  and `override` are in different files does not link; streaming RPCs link
+  like unary ones.
 
 ## Output
 

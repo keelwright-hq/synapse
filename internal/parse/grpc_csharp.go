@@ -73,6 +73,8 @@ func extractCSharpGRPC(b *builder, root *tree_sitter.Node, module graph.NodeID) 
 			if nm, t := field(n, "name"), field(n, "type"); nm != nil {
 				if s := service(t); s != "" {
 					vars[b.text(nm)] = s
+				} else {
+					delete(vars, b.text(nm)) // shadows an outer client
 				}
 			}
 		case "variable_declaration":
@@ -89,8 +91,46 @@ func extractCSharpGRPC(b *builder, root *tree_sitter.Node, module graph.NodeID) 
 				}
 				if s != "" {
 					vars[b.text(nm)] = s
+				} else {
+					delete(vars, b.text(nm)) // shadows an outer client
 				}
 			}
+		}
+	}
+	scoped := func(vars map[string]string) map[string]string {
+		out := make(map[string]string, len(vars))
+		for k, v := range vars {
+			out[k] = v
+		}
+		return out
+	}
+	// addParams adds a method's, local function's or lambda's own
+	// parameters; an implicitly typed lambda parameter shadows an outer client.
+	addParams := func(vars map[string]string, n *tree_sitter.Node) {
+		ps := field(n, "parameters")
+		if ps == nil {
+			return
+		}
+		if ps.Kind() == "identifier" || ps.Kind() == "implicit_parameter" {
+			delete(vars, b.text(ps))
+			return
+		}
+		for i := uint(0); i < ps.NamedChildCount(); i++ {
+			p := ps.NamedChild(i)
+			if p == nil {
+				continue
+			}
+			if p.Kind() == "identifier" {
+				delete(vars, b.text(p))
+				continue
+			}
+			if p.Kind() == "parameter" && field(p, "type") == nil {
+				if nm := field(p, "name"); nm != nil {
+					delete(vars, b.text(nm))
+				}
+				continue
+			}
+			addVars(vars, p)
 		}
 	}
 
@@ -145,16 +185,23 @@ func extractCSharpGRPC(b *builder, root *tree_sitter.Node, module graph.NodeID) 
 					owner = id
 				}
 			}
-			mv := map[string]string{}
-			for k, v := range vars {
-				mv[k] = v
+			// Only the member's own parameters here; locals are added as
+			// the walk reaches them, so a call sees only clients declared
+			// before it in an enclosing block.
+			vars = scoped(vars)
+			addParams(vars, n)
+		case "lambda_expression", "anonymous_method_expression":
+			vars = scoped(vars)
+			addParams(vars, n)
+		case "block", "for_statement", "foreach_statement", "using_statement", "switch_section", "catch_clause":
+			vars = scoped(vars)
+		case "variable_declaration":
+			// The initializer runs before the name is in scope.
+			for i := uint(0); i < n.NamedChildCount(); i++ {
+				walk(n.NamedChild(i), owner, vars)
 			}
-			walkNamed(n, func(c *tree_sitter.Node) {
-				if c.Kind() == "parameter" || c.Kind() == "variable_declaration" {
-					addVars(mv, c)
-				}
-			})
-			vars = mv
+			addVars(vars, n)
+			return
 		case "invocation_expression":
 			fn := field(n, "function")
 			if fn != nil && fn.Kind() == "member_access_expression" {
