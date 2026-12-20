@@ -15,6 +15,7 @@
   through a delegate or a renamed alias gets no site. API contract hops
   (`calls_api`, `handled_by`) have none. The CLI text output is unchanged.
   Answers grow: on eShop by 16% to 41% in characters.
+
 - **`synapse feedback coverage`: a report of what Synapse could not link in
   your repos, and why** (all languages). It reads the index and writes
   `synapse-feedback.md` and `synapse-feedback.json`. Names are replaced with
