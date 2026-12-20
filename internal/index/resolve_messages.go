@@ -25,7 +25,7 @@ type msgType struct {
 	member  int
 	node    graph.Node
 	params  []string
-	handles [][2]string // kind, message key
+	handles [][3]string // kind, message key, receiving method ("" = Handle)
 	bases   []string    // generic base type keys
 }
 
@@ -88,7 +88,11 @@ func messageLinks(members []msgMember) ([]*msgLink, int, error) {
 				}
 				for _, rec := range parse.DecodeRecords(n.Props[parse.PropMsgHandles]) {
 					if len(rec) >= 2 {
-						t.handles = append(t.handles, [2]string{rec[0], rec[1]})
+						h := [3]string{rec[0], rec[1], ""}
+						if len(rec) > 2 {
+							h[2] = rec[2]
+						}
+						t.handles = append(t.handles, h)
 					}
 				}
 				for _, rec := range parse.DecodeRecords(n.Props[parse.PropGenericBases]) {
@@ -147,10 +151,7 @@ func messageLinks(members []msgMember) ([]*msgLink, int, error) {
 		if len(t.params) > 0 {
 			continue // an open generic handler handles nothing concrete
 		}
-		target := t.node
-		if hs := methodsNamed(methods[methodsKey(t.member, t.node.Path, t.node.Name)], "Handle"); len(hs) > 0 {
-			target = hs[0]
-		}
+		own := methods[methodsKey(t.member, t.node.Path, t.node.Name)]
 		seen := map[[2]string]bool{}
 		var walk func(cur *msgType, subst map[string]string, depth int)
 		walk = func(cur *msgType, subst map[string]string, depth int) {
@@ -160,7 +161,7 @@ func messageLinks(members []msgMember) ([]*msgLink, int, error) {
 					continue
 				}
 				seen[[2]string{h[0], key}] = true
-				receivers[key] = append(receivers[key], msgReceiver{member: t.member, node: target, kind: h[0]})
+				receivers[key] = append(receivers[key], msgReceiver{member: t.member, node: handlerTarget(t.node, own, h[2]), kind: h[0]})
 			}
 			if cur != t && len(cur.params) > 0 {
 				// What the generic base's methods send, as this class.
@@ -207,28 +208,26 @@ func messageLinks(members []msgMember) ([]*msgLink, int, error) {
 			pick = hs
 		}
 		for _, h := range pick {
-			target := h.node
-			if ms := methodsNamed(methods[methodsKey(h.member, h.node.Path, h.node.Name)], "Handle"); len(ms) > 0 {
-				target = ms[0]
+			// The subscription names no interface: use the method the
+			// class's own handler interface names, else Handle, else Consume.
+			name := "Handle"
+			for _, hd := range h.handles {
+				if hd[2] != "" {
+					name = hd[2]
+					break
+				}
+			}
+			own := methods[methodsKey(h.member, h.node.Path, h.node.Name)]
+			target := handlerTarget(h.node, own, name)
+			if target.ID == h.node.ID && name == "Handle" {
+				target = handlerTarget(h.node, own, "Consume")
 			}
 			receivers[sub.key] = append(receivers[sub.key], msgReceiver{member: h.member, node: target, kind: parse.MsgKindEvent})
 		}
 	}
 
-	// A message built where it is sent (`Send(new Ping())`) is that send,
-	// not also a publish by construction.
-	explicit := map[string]bool{}
-	for _, s := range sends {
-		if s.via != parse.MsgViaNew {
-			explicit[strconv.Itoa(s.member)+"\x00"+string(s.from.ID)+"\x00"+s.key] = true
-		}
-	}
-
 	links := map[[2]string]*msgLink{}
 	for _, s := range sends {
-		if s.via == parse.MsgViaNew && explicit[strconv.Itoa(s.member)+"\x00"+string(s.from.ID)+"\x00"+s.key] {
-			continue
-		}
 		cands := sendTargets(receivers[s.key], s.member, s.via)
 		if len(cands) == 0 {
 			continue
@@ -391,6 +390,18 @@ func csMethodReceiver(n graph.Node) string {
 		return ""
 	}
 	return rest[:j]
+}
+
+// handlerTarget is the class's method that receives a message: the one
+// named name ("" = Handle), or the class itself when it has none.
+func handlerTarget(class graph.Node, own []graph.Node, name string) graph.Node {
+	if name == "" {
+		name = "Handle"
+	}
+	if ms := methodsNamed(own, name); len(ms) > 0 {
+		return ms[0]
+	}
+	return class
 }
 
 func methodsNamed(ms []graph.Node, name string) []graph.Node {

@@ -14,7 +14,7 @@ import (
 // extractor records both ends by message type; the index links them with
 // triggers edges (see internal/index/resolve_messages.go).
 const (
-	// PropMsgHandles (type): kind|message records, one per message type the
+	// PropMsgHandles (type): kind|message[|method] records, one per message type the
 	// class handles through a handler interface it lists as a base
 	// (`IRequestHandler<CreateOrderCommand, bool>` -> request|CreateOrderCommand).
 	// The message is a type key (see csharpTypeKey) and may name the class's
@@ -52,6 +52,11 @@ const (
 // csharpSubscribeMethods register a handler type for an event type.
 var csharpSubscribeMethods = map[string]bool{"AddSubscription": true, "Subscribe": true}
 
+// csharpHandlerMethods names the method that receives the message, for
+// handler interfaces whose method is not `Handle`. The name is the third
+// field of a PropMsgHandles record.
+var csharpHandlerMethods = map[string]string{"IConsumer": "Consume"}
+
 // csharpHandlerInterfaces maps a handler interface name to the kind of
 // message its first type argument is.
 var csharpHandlerInterfaces = map[string]string{
@@ -74,6 +79,7 @@ var csharpSendMethods = map[string]string{
 
 // extractCSharpMessaging records the handlers and the sends of one file.
 func extractCSharpMessaging(b *builder, root *tree_sitter.Node, module graph.NodeID) {
+	sentNew := map[uint]bool{} // start bytes of `new T()` passed straight to Send/Publish
 	var walk func(n *tree_sitter.Node, owner graph.NodeID, vars map[string]string, reqParam string)
 	walk = func(n *tree_sitter.Node, owner graph.NodeID, vars map[string]string, reqParam string) {
 		if n == nil {
@@ -121,12 +127,20 @@ func extractCSharpMessaging(b *builder, root *tree_sitter.Node, module graph.Nod
 			if o == "" {
 				o = module
 			}
-			csharpRecordSend(b, n, o, vars, reqParam)
+			if arg := csharpRecordSend(b, n, o, vars, reqParam); arg != nil {
+				sentNew[arg.StartByte()] = true
+			}
 			csharpRecordSubscribe(b, n, o)
 		case "object_creation_expression":
 			o := owner
 			if o == "" {
 				o = module
+			}
+			// `Send(new Ping())` is that send, not also a construction
+			// for the bus. Other constructions of the same type in the
+			// method still count.
+			if sentNew[n.StartByte()] {
+				break
 			}
 			if key := csharpTypeKey(b, field(n, "type")); key != "" && looksLikeTypeName(strings.SplitN(key, "<", 2)[0]) {
 				line := int(n.StartPosition().Row) + 1
@@ -204,7 +218,11 @@ func csharpRecordTypeShape(b *builder, n *tree_sitter.Node, id graph.NodeID) str
 				outer, args := csharpGenericParts(b, entry)
 				if kind, ok := csharpHandlerInterfaces[outer]; ok {
 					if len(args) > 0 && args[0] != "" {
-						b.addListProp(id, PropMsgHandles, EncodeRecord(kind, args[0]))
+						if m := csharpHandlerMethods[outer]; m != "" {
+							b.addListProp(id, PropMsgHandles, EncodeRecord(kind, args[0], m))
+						} else {
+							b.addListProp(id, PropMsgHandles, EncodeRecord(kind, args[0]))
+						}
 					}
 					continue
 				}
@@ -224,14 +242,16 @@ func csharpRecordTypeShape(b *builder, n *tree_sitter.Node, id graph.NodeID) str
 // parameter is constrained to a request (`where T : IRequest<R>`), an
 // argument of unknown type is taken to be that parameter: the class
 // forwards the request it wraps.
-func csharpRecordSend(b *builder, inv *tree_sitter.Node, owner graph.NodeID, vars map[string]string, reqParam string) {
+//
+// It returns the argument when it is a `new T(...)` and a send was recorded.
+func csharpRecordSend(b *builder, inv *tree_sitter.Node, owner graph.NodeID, vars map[string]string, reqParam string) *tree_sitter.Node {
 	fn := field(inv, "function")
 	if fn == nil || fn.Kind() != "member_access_expression" {
-		return
+		return nil
 	}
 	nameNode := field(fn, "name")
 	if nameNode == nil || nameNode.Kind() != "identifier" {
-		return
+		return nil
 	}
 	method := b.text(nameNode)
 	if strings.HasSuffix(method, "Async") {
@@ -239,11 +259,11 @@ func csharpRecordSend(b *builder, inv *tree_sitter.Node, owner graph.NodeID, var
 	}
 	via, ok := csharpSendMethods[method]
 	if !ok {
-		return
+		return nil
 	}
 	args := field(inv, "arguments")
 	if args == nil {
-		return
+		return nil
 	}
 	var first *tree_sitter.Node
 	for i := uint(0); i < args.NamedChildCount(); i++ {
@@ -253,7 +273,7 @@ func csharpRecordSend(b *builder, inv *tree_sitter.Node, owner graph.NodeID, var
 		}
 	}
 	if first == nil || first.NamedChildCount() == 0 {
-		return
+		return nil
 	}
 	expr := first.NamedChild(first.NamedChildCount() - 1)
 	key := ""
@@ -267,10 +287,14 @@ func csharpRecordSend(b *builder, inv *tree_sitter.Node, owner graph.NodeID, var
 		key = reqParam
 	}
 	if key == "" || !looksLikeTypeName(strings.SplitN(key, "<", 2)[0]) && key != reqParam {
-		return
+		return nil
 	}
 	line := int(inv.StartPosition().Row) + 1
 	b.addListProp(owner, PropMsgSends, EncodeRecord(key, via, strconv.Itoa(line)))
+	if expr.Kind() == "object_creation_expression" {
+		return expr
+	}
+	return nil
 }
 
 // csharpParamTypes returns a copy of vars with the declaration's parameters added.
