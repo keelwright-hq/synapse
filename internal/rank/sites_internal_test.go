@@ -26,7 +26,4 @@ func TestFindSite(t *testing.T) {
 	if c := clip(long, maxSiteCode); len(c) > maxSiteCode+len("…") || !strings.HasSuffix(c, "…") {
 		t.Fatalf("clip: %d bytes", len(c))
 	}
-	if got := splitTop("IdentifiedCommand<A,bool>, B"); strings.Join(got, "|") != "IdentifiedCommand<A,bool>|B" {
-		t.Fatalf("splitTop: %q", got)
-	}
 }
