@@ -44,6 +44,22 @@ type SymbolRef struct {
 	Edge  string       `json:"edge"`
 	Line  int          `json:"line,omitempty"`
 	Depth int          `json:"depth"`
+	// At and Code are the line where the use happens and its text, set by
+	// AddSites: in the symbol for affected, in the caller (In, when it is not
+	// the seed) for dependencies.
+	At   int    `json:"at,omitempty"`
+	Code string `json:"code,omitempty"`
+	In   string `json:"in,omitempty"`
+
+	site siteRef
+}
+
+// siteRef is what AddSites needs to find the line of one use: the using
+// declaration (its repo, file and line span) and the names to look for.
+type siteRef struct {
+	repo, path string
+	start, end int
+	tokens     []string
 }
 
 // ImpactResult is the file-grouped answer to an affected or dependencies query.
@@ -224,7 +240,7 @@ func walkDependencies(store graph.Store, seed graph.NodeID, depth, limit int, di
 	reached := map[nodeKey]SymbolRef{}
 	reachedNodes := map[nodeKey]graph.Node{}
 	// reach records other (in repo) as reached through label at depth d.
-	reach := func(repo string, id graph.NodeID, label string, d int, next *[]repoNode) error {
+	reach := func(repo string, id graph.NodeID, label string, d int, next *[]repoNode, via *siteVia) error {
 		k := nodeKey{repo, id}
 		if isOwn[k] {
 			return nil
@@ -249,6 +265,9 @@ func walkDependencies(store graph.Store, seed graph.NodeID, depth, limit int, di
 		}
 		if v.rs != nil {
 			ref.Repo = repo
+		}
+		if via != nil {
+			ref.site, ref.In = via.site(dir, repo, n, seed)
 		}
 		reached[k] = ref
 		reachedNodes[k] = n
@@ -299,7 +318,8 @@ func walkDependencies(store graph.Store, seed graph.NodeID, depth, limit int, di
 						other = e.To
 					}
 					or := otherRepo(e, dir, cur.repo)
-					if err := reach(or, other, edgeLabel(e), d, &next); err != nil {
+					via := &siteVia{edge: e, cur: cur}
+					if err := reach(or, other, edgeLabel(e), d, &next, via); err != nil {
 						return ImpactResult{}, err
 					}
 					if dir != "in" {
@@ -312,7 +332,7 @@ func walkDependencies(store graph.Store, seed graph.NodeID, depth, limit int, di
 						return ImpactResult{}, err
 					}
 					for _, o := range outer {
-						if err := reach(or, o.ID, edgeLabel(e), d, &next); err != nil {
+						if err := reach(or, o.ID, edgeLabel(e), d, &next, &siteVia{edge: e, cur: cur}); err != nil {
 							return ImpactResult{}, err
 						}
 					}
@@ -338,7 +358,7 @@ func walkDependencies(store graph.Store, seed graph.NodeID, depth, limit int, di
 					return ImpactResult{}, err
 				}
 				for _, e := range ends {
-					if err := reach(otherRepo(e, "in", opRepo), e.From, label, d, &next); err != nil {
+					if err := reach(otherRepo(e, "in", opRepo), e.From, label, d, &next, nil); err != nil {
 						return ImpactResult{}, err
 					}
 				}

@@ -4,6 +4,18 @@
 
 ### Added
 
+- **`affected` and `dependencies` show the line of each use** (MCP, all
+  languages). Every symbol now carries `at` and `code`, the line where the
+  call, reference or message send is written and its text, and, in
+  `dependencies`, `in`, the caller that line is in. On dotnet/eShop at
+  f75cb1d, `affected DeleteBasketAsync` lists
+  `"at":67,"code":"await repository.DeleteBasketAsync(userId);"` for
+  `BasketService.DeleteBasket`. The line is found by name in the using
+  declaration's source, so the first of several calls is shown, and a call
+  through a delegate or a renamed alias gets no site. API contract hops
+  (`calls_api`, `handled_by`) have none. The CLI text output is unchanged.
+  Answers grow: on eShop by 16% to 41% in characters.
+
 - **`synapse feedback coverage`: a report of what Synapse could not link in
   your repos, and why** (all languages). It reads the index and writes
   `synapse-feedback.md` and `synapse-feedback.json`. Names are replaced with
