@@ -129,3 +129,81 @@ public class OrderServiceTests {
 		}
 	}
 }
+
+// A call through `?.` resolves like the same call through `.`: before, the
+// callee was named `x?.Save` and never matched a method.
+func TestIndexerCSharpNullConditionalCalls(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, src string) {
+		t.Helper()
+		p := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("src/Repo.cs", `namespace Shop {
+public class Repo { public void Save() {} public Items First() { return null; } public Items Items { get; } public System.Threading.Tasks.Task<int> CountAsync() { return null; } }
+public class Items { public void Find(int id) {} }
+public class Audit { public void Save() {} }
+}`)
+	write("src/Service.cs", `namespace Shop {
+public class Service {
+    private readonly Repo _repo;
+    public Audit Log;
+    public void Field() { _repo?.Save(); }
+    public void ViaThis() { this._repo?.Save(); }
+    public void Param(Repo r) { r?.Save(); }
+    public void Local() { var r = new Repo(); r?.Save(); }
+    public void Chain() { _repo?.Items?.Find(1); }
+    public void Mixed() { _repo?.Items.Find(2); }
+    public async System.Threading.Tasks.Task Awaited() { await _repo?.CountAsync(); }
+    public void Other() { Log?.Save(); }
+    public void Returned() { var it = _repo?.First(); it.Find(3); }
+}
+}`)
+	store := memory.New()
+	if _, err := index.New(store).Run(root, index.Options{Workers: 2}); err != nil {
+		t.Fatal(err)
+	}
+	calls := func(id graph.NodeID) string {
+		t.Helper()
+		out, err := store.OutEdges(id, "calls")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var to []string
+		for _, e := range out {
+			to = append(to, string(e.To))
+		}
+		sort.Strings(to)
+		return strings.Join(to, ",")
+	}
+	const (
+		svc   = "method:src/Service.cs#Service."
+		save  = "method:src/Repo.cs#Repo.Save()"
+		find  = "method:src/Repo.cs#Items.Find(int)"
+		count = "method:src/Repo.cs#Repo.CountAsync()"
+	)
+	for _, c := range []struct {
+		caller graph.NodeID
+		want   string
+	}{
+		{svc + "Field()", save},
+		{svc + "ViaThis()", save},
+		{svc + "Param(Repo)", save},
+		{svc + "Local()", save},
+		{svc + "Chain()", find},
+		{svc + "Mixed()", find},
+		{svc + "Awaited()", count},
+		{svc + "Other()", "method:src/Repo.cs#Audit.Save()"},
+		// `var it = _repo?.First()` is typed from First's return type.
+		{svc + "Returned()", find + ",method:src/Repo.cs#Repo.First()"},
+	} {
+		if got := calls(c.caller); got != c.want {
+			t.Errorf("%s calls\n got %s\nwant %s", c.caller, got, c.want)
+		}
+	}
+}

@@ -643,6 +643,9 @@ func inCSharpLambda(n *tree_sitter.Node) bool {
 // edges record it: `Save`, `_orders.PlaceOrder`, `this.repo.Get`.
 func csharpInvocationName(b *builder, inv *tree_sitter.Node) string {
 	fn := field(inv, "function")
+	if name := csharpConditionalCallee(b, fn); name != "" {
+		return name
+	}
 	name := calleeName(b, fn)
 	if name == "" && fn != nil {
 		if fn.Kind() == "member_access_expression" {
@@ -654,6 +657,85 @@ func csharpInvocationName(b *builder, inv *tree_sitter.Node) string {
 		}
 	}
 	return name
+}
+
+// csharpConditionalCallee names a call through `?.` the way calleeName names
+// the same call through `.`: `x?.Run()` is `x.Run`, `_repo?.Items?.Find()` is
+// `_repo.Items.Find` and `a?.B.C()` is `a.B.C`. It returns "" when fn has no
+// `?.` in its receiver chain.
+func csharpConditionalCallee(b *builder, fn *tree_sitter.Node) string {
+	if fn == nil {
+		return ""
+	}
+	switch fn.Kind() {
+	case "conditional_access_expression":
+		member := csharpBindingName(b, fn)
+		if member == "" {
+			return ""
+		}
+		return csharpConditionalQualifier(b, field(fn, "condition")) + "." + member
+	case "member_access_expression":
+		recv := field(fn, "expression")
+		if recv == nil || recv.Kind() != "conditional_access_expression" {
+			return ""
+		}
+		name := field(fn, "name")
+		q := csharpConditionalQualifier(b, recv)
+		if name == nil || q == "_" {
+			return ""
+		}
+		return q + "." + b.text(name)
+	}
+	return ""
+}
+
+// csharpBindingName returns the member a conditional access binds: `Run` in
+// `x?.Run`.
+func csharpBindingName(b *builder, n *tree_sitter.Node) string {
+	for i := n.NamedChildCount(); i > 0; i-- {
+		c := n.NamedChild(i - 1)
+		if c != nil && c.Kind() == "member_binding_expression" {
+			if name := field(c, "name"); name != nil {
+				return b.text(name)
+			}
+			return ""
+		}
+	}
+	return ""
+}
+
+// csharpConditionalQualifier renders the receiver of a `?.` access with `.`
+// in place of `?.`. A receiver it cannot name is "_", as in calleeName.
+func csharpConditionalQualifier(b *builder, q *tree_sitter.Node) string {
+	if q == nil {
+		return "_"
+	}
+	switch q.Kind() {
+	case "conditional_access_expression":
+		member := csharpBindingName(b, q)
+		inner := csharpConditionalQualifier(b, field(q, "condition"))
+		if member == "" || inner == "_" {
+			return "_"
+		}
+		return inner + "." + member
+	case "await_expression":
+		// The grammar parses `await svc?.GetAsync()` as `(await svc)?.GetAsync()`.
+		if q.NamedChildCount() == 1 {
+			return csharpConditionalQualifier(b, q.NamedChild(0))
+		}
+		return "_"
+	case "member_access_expression":
+		if recv := field(q, "expression"); recv != nil && recv.Kind() == "conditional_access_expression" {
+			if name := csharpConditionalCallee(b, q); name != "" {
+				return name
+			}
+			return "_"
+		}
+	}
+	if name := qualifierName(b, q); name != "" {
+		return name
+	}
+	return "_"
 }
 
 // csharpDispatchModifiers are the method modifiers dispatch resolution reads.

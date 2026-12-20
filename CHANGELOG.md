@@ -105,7 +105,7 @@
   is declared, so the caller's file need not import its namespace, and a
   same-named type in the caller's member (eShop's `Order` read model) no
   longer blocks it. On eShop this adds 8 call edges (115 to 123 typed-receiver
-  edges), all to `Order` and `Buyer` methods. Not yet: `x?.Method()` calls,
+  edges), all to `Order` and `Buyer` methods. Not yet:
   a call used without a local (`(await repo.GetAsync(id)).Ship()`), an
   awaited call wrapped in `.ConfigureAwait(false)` or in parentheses (the
   local stays untyped), methods inherited from a base interface
@@ -494,6 +494,22 @@
   providers and consumers together). The CLI is unchanged.
 
 ### Fixed
+
+- **C# calls through `?.` link in chains and after `await`** (C#). A call
+  whose receiver chain has `?.` is now named like the same call with `.`, so
+  typed-receiver resolution applies: `_repo?.Items?.Find(1)`,
+  `_repo?.Items.Find(1)` and `await _repo?.CountAsync()` link to the method.
+  A plain `x?.Method()` already linked. Calls that stay unresolved no longer
+  leave symbols named after the source text (`Validations\n ?.Where(...)`,
+  `await _rabbitMQConnection?.CreateChannelAsync`): on dotnet/eShop at
+  f75cb1d, 30 such symbols are gone and the 37 calls now read `_.Select`,
+  `_rabbitMQConnection.CreateChannelAsync` and the like. eShop gains no new
+  links to its own methods: the receivers are framework types or untyped
+  locals (`catalogItem?.RemoveStock()` after `FindAsync`). Not yet: `var x =
+  await svc?.GetAsync()` is not typed from `Task<T>`; a `?.` call on a call
+  (`items?.Where()?.Select()`) is named `_.Select` and not linked through the
+  return type; and MediatR and HTTP client detection skip `?.` calls
+  (`_mediator?.Send`, `_http?.GetAsync`).
 
 - **Same-named C# types resolve by namespace and usings** (C#). A type name
   that several types share now links to the one C# name lookup finds from
