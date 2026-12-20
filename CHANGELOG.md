@@ -15,6 +15,42 @@
   This adds 616 characters to the tool definitions in workspace mode and
   67 in single-repo mode. Not yet: `--depth` above 1 and `--endpoint`.
 
+- **`synapse feedback coverage`: a report of what Synapse could not link in
+  your repos, and why** (all languages). It reads the index and writes
+  `synapse-feedback.md` and `synapse-feedback.json`. Names are replaced with
+  stable placeholders by default, so you can read it and send it to us:
+
+  ```
+  synapse --repo myapp index . && synapse feedback coverage
+  synapse feedback coverage --workspace synapse.yaml
+  synapse feedback coverage ~/code/web ~/code/orders-api   # also writes synapse.suggested.yaml
+  ```
+
+  Per repo: files per language, languages with no parser, files that failed
+  to parse (the failing step only), routes per language, client call sites,
+  edge counts, and C#, Swift and Clojure interface methods with no callers.
+  Across repos: the member-to-member service map with how each link matched,
+  every client call linked to no route with the reason (`no_route`,
+  `dynamic_path`, `tie_members`, `own_member`, `same_origin_suffix`,
+  `mock_only`, `base_prefix` and others), routes no call links to, env vars read for base URLs that no
+  member declares, spec operations bound and unbound, and precision hints
+  (a spec operation bound to more than 3 implementers, a client or test
+  code bound as `implements`, a type link made by name where the name is
+  declared more than once, a `path_suffix` link where a third member's route
+  differs only in the first segment). With sibling folders it also drafts
+  `synapse.yaml`, with the evidence for each `base_env` and `gateway_prefix`
+  guess; nothing is applied. `--names` keeps real names and `--snippets`
+  adds up to 5 lines per item; the report header says which were used. No
+  network call. To get the reasons, index again with this version: the
+  binder now records why each client call stayed unlinked (prop
+  `http_unlinked`), and `index` saves its run stats to `index-stats.json`
+  beside the graph.
+
+  Not yet: library and framework names (call sites are counted as direct or
+  through a wrapper), unresolved receivers by syntax (lambda parameters,
+  `var` from an awaited call), interface methods outside C#, Swift and
+  Clojure, and links Synapse made wrongly beyond the four hints.
+
 - **C# calls link through another member's method return type** (C#). In a
   workspace, a local typed by `var` from a method call whose declared return
   type is in another member now types its calls. On dotnet/eShop,
@@ -423,6 +459,28 @@
   providers and consumers together). The CLI is unchanged.
 
 ### Fixed
+
+- **Same-named C# types resolve by namespace and usings** (C#). A type name
+  that several types share now links to the one C# name lookup finds from
+  the file: its own namespace, then usings written inside it, then enclosing
+  namespaces, then usings at the top of the file and global usings (an alias
+  beats a namespace using at each level). Before, a member linked
+  its own type of that name even when the file meant another member's, and a
+  repository with two such types linked neither. On dotnet/eShop at f75cb1d,
+  `affected` on the read-model `Order` no longer lists
+  `CreateOrderCommandHandler.Handle` and `CreateOrderDraftCommandHandler.Handle`,
+  which use the domain `Order`; they now appear under the domain type:
+
+  ```
+  synapse --workspace synapse.yaml query affected 'repo://ordering-api/Application/Queries/OrderViewModel.cs#type:Order'
+  seed=type:Application/Queries/OrderViewModel.cs#Order files=5 symbols=5
+  ```
+
+  On eShop this moves 3 reference edges, all to the domain `Order`. Two
+  types at the same rank stay as before. Not yet: names qualified in code
+  (`Domain.Order`), nested namespace blocks, and calls through a variable of
+  a same-named type, which still bind by name. C# files are parsed again
+  once after upgrading.
 
 - **A copied `.proto` no longer links a gRPC server to a client's copy**
   (all languages; checked on C#). When two members hold the same `.proto`

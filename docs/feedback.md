@@ -1,0 +1,122 @@
+# Feedback coverage report
+
+`synapse feedback coverage` reads an indexed graph and writes a report of
+what Synapse could not link, and why. It is meant to be sent to the Synapse
+maintainers so a gap in your code can be rebuilt on a synthetic fixture
+without your code. It makes no network call and uploads nothing.
+
+```bash
+# one repo
+synapse --repo myapp index . && synapse feedback coverage
+
+# repos that work together: an existing workspace
+synapse index --workspace synapse.yaml && synapse feedback coverage --workspace synapse.yaml
+
+# sibling folders with no synapse.yaml yet: indexes them as one workspace
+# under .synapse/feedback-workspace and writes synapse.suggested.yaml
+synapse feedback coverage ~/code/web ~/code/orders-api ~/code/billing
+```
+
+Output, in `--out` (default `.`): `synapse-feedback.md`,
+`synapse-feedback.json` and, for sibling folders, `synapse.suggested.yaml`.
+`--max-items` caps the items listed per section (default 25).
+
+## Redaction
+
+On by default. Read the file before you share it.
+
+- Members, files, symbols and env vars become stable placeholders:
+  `member#2/…/File#41.cs`, `Type#3.Method#7`, `ENV#4`, `Var#2`, `host#1`.
+  One name gets the same placeholder everywhere in one report.
+- Routes keep only their shape: generic segments (`api`, `v1`, `health`)
+  stay, parameters become `{param}` and other literals `{seg}`.
+- Language names are kept.
+- `--names` keeps real names. `--snippets` adds up to 5 source lines around
+  each item. The report header says which were used.
+- `synapse.suggested.yaml` is for your machine and keeps real names and
+  paths. The draft inside the report is redacted.
+
+## Sections
+
+Per member:
+
+| Section | Content |
+|---|---|
+| Files by language | File nodes in the graph |
+| Not indexed (no parser), files that failed | From the last `index` run (`index-stats.json` beside the graph). The step that failed, never the source |
+| Routes by language | Code routes, and routes in test or mock code |
+| Client call sites | Direct calls to an HTTP client, and calls through a wrapper function. Library names are not recorded yet |
+| Edges by kind | Out edges per kind |
+| Interface and abstract methods | C#, Swift and Clojure only. Methods with no `calls` edge in, and those whose type nothing inherits from |
+
+Across members:
+
+| Section | Content |
+|---|---|
+| Service map | Member → member links: call sites (HTTP, gRPC, base-URL env reads, client types) with how each matched (`declared_env`, `path_suffix`, `whole_path`, `host`, `env_read`, `client_type`, gRPC), and message sites (MediatR, event bus) counted apart |
+| Calls that linked to no route | Count per reason, and one item per call with its shape |
+| Routes no call links to | Per member. Labelled "could not link": many are called from outside the set |
+| Env vars and hosts | Env vars read for a base URL that no member declares in `http.base_env`, absolute-URL calls, base hosts that name no member |
+| Contracts and shared types | OpenAPI, Protobuf and GraphQL operations, bound and bound from another member; type edges between members; external type stubs |
+| Precision hints | Links that are probably wrong (below) |
+| Suggested synapse.yaml | Several members only |
+
+### Unlinked reasons
+
+The binder records the reason on the calling symbol at index time (prop
+`http_unlinked`), following the same steps it took: exact path for a
+root-relative call, suffix inference, then the exact path for an absolute
+URL. A graph built before this version has none: the report
+counts those calls as `unknown_reindex`.
+
+| Reason | Meaning |
+|---|---|
+| `no_route` | No route in the indexed set serves the path. With one repo, every call to another service lands here |
+| `dynamic_path` | Too few specific literal segments to pick a target. Suffix inference needs two; an absolute URL with one links only when one other member serves that exact path. The members with a route that ends with the path are named |
+| `tie_members` | Two or more other members serve the path |
+| `tie_routes` | One member serves it with routes that tie |
+| `own_member` | The call is not root-relative and its own member serves the path, so it is not inferred to another member |
+| `same_origin_suffix` | A root-relative call whose own member serves a longer path ending with it (`/orders/summary` against `/api/orders/summary`). Same-origin needs the exact path, and inference stops because its own member serves it |
+| `own_and_other` | The caller's own member and another one serve it |
+| `mock_only` | Only a route in test or mock code serves it |
+| `base_prefix` | A route ends with the path, but the part before it is not a prefix the member's routes share |
+| `same_origin_tie` | A root-relative call its own member serves with routes that tie |
+| `declared_no_route` | The base URL reads a member's `base_env`, but none of its routes match |
+| `host_no_route` | The base URL's host names a member, but none of its routes match |
+| `several_envs` | The base URL reads the `base_env` of more than one member |
+
+### Precision hints
+
+For triage, not verdicts. The report does not otherwise find links Synapse
+made wrongly. Each kind lists at most `--max-items`; the count per kind is
+always given.
+
+- A spec operation bound as implemented by more than 3 symbols.
+- A client, or code in a test or mock path, bound as `implements` to a spec
+  operation.
+- A type name declared more than once that type references or inherits
+  point at, where the link was made by name: from another member, or in a
+  language without scoped type resolution (Go, Java and Kotlin resolve by
+  scope and are left out).
+- A `path_suffix` link where a third member has a route that differs from
+  the call's path only in its first segment.
+
+### Suggested synapse.yaml
+
+- `base_env`: an env var the calling code reads (`env_reads` or a settings
+  alias) whose calls match routes of exactly one other member, for at least
+  half of its calls, and none of another member.
+- `gateway_prefix`: calls through a member's `base_env` that match its
+  routes only once one leading prefix (one or two segments) is removed, for
+  at least two calls, all with the same prefix.
+
+Each guess carries its evidence as a comment. Nothing is applied.
+
+## Not covered yet
+
+- Library and framework names.
+- Receivers left unresolved, by syntax (lambda parameter, `var` from an
+  awaited call, field of interface type).
+- Interface methods outside C#, Swift and Clojure.
+- Sharing the report (`synapse feedback share`) and the local MCP counters
+  are planned separately.
