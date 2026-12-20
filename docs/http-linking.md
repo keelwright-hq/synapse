@@ -215,7 +215,10 @@ synapse query affected listUsers --workspace synapse.yaml --repo api           #
 synapse query dependencies loadUsers --workspace synapse.yaml --repo web       # reaches api's handler
 ```
 
-`--consumers-of` and `--calls-from` list links between members. They end
+`--consumers-of` and `--calls-from` list links between members: HTTP and
+gRPC calls, and messages sent to a handler in another member (C# MediatR and
+event bus, see [impact-queries.md](impact-queries.md)), printed as
+`messages=N events=...` with the handler on each site. They end
 with `plus N same-member call(s)` when the member also calls its own routes,
 and `--calls-from` with `N unlinked call(s) match only a mock route` when
 some of its calls reach a path that only a mock serves. `--endpoint

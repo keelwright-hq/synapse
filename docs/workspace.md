@@ -114,8 +114,8 @@ or a `repo://` URI.
 
 `affected` and `dependencies` always open the whole workspace, so their walk
 can cross from a route handler to its clients in other members; there `--repo`
-only picks the member the seed is in. `query services` lists HTTP
-dependencies between members:
+only picks the member the seed is in. `query services` lists HTTP, gRPC
+and message (C# MediatR and event bus) dependencies between members:
 
 ```bash
 ./synapse query services --workspace path/to/synapse.yaml --consumers-of api --sites 5
