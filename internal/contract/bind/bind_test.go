@@ -3,6 +3,7 @@ package bind_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/keelwright-hq/synapse/internal/contract/bind"
@@ -318,3 +319,146 @@ paths:
 }
 
 
+
+const basketProto = `syntax = "proto3";
+package BasketApi;
+service Basket {
+  rpc GetBasket(GetBasketRequest) returns (CustomerBasketResponse);
+}
+message GetBasketRequest {}
+message CustomerBasketResponse {}
+`
+
+func writeFile(t *testing.T, root, rel, body string) {
+	t.Helper()
+	p := filepath.Join(root, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func contractEdges(t *testing.T, s graph.Store) []graph.Edge {
+	t.Helper()
+	var out []graph.Edge
+	var ids []graph.NodeID
+	if err := s.ForEachNode(func(n graph.Node) bool { ids = append(ids, n.ID); return true }); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range ids {
+		for _, typ := range []graph.EdgeType{parse.EdgeImplements, parse.EdgeConsumes} {
+			es, err := s.OutEdges(id, typ)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, es...)
+		}
+	}
+	return out
+}
+
+// eShop keeps a copy of basket.proto in ClientApp next to its generated
+// client. The server must implement only its own copy, and the client must
+// consume the server's copy, not implement its own.
+func TestBindGRPCProtoCopies(t *testing.T) {
+	serverRoot, clientRoot := t.TempDir(), t.TempDir()
+	writeFile(t, serverRoot, "Proto/basket.proto", basketProto)
+	writeFile(t, serverRoot, "Grpc/BasketService.cs", `namespace eShop.Basket.API.Grpc;
+public class BasketService : Basket.BasketBase
+{
+    public override Task<CustomerBasketResponse> GetBasket(GetBasketRequest request, ServerCallContext context) => null;
+}
+`)
+	writeFile(t, clientRoot, "Protos/basket.proto", basketProto)
+	writeFile(t, clientRoot, "Protos/BasketGrpc.cs", `namespace eShop.ClientApp.BasketGrpcClient;
+public static partial class Basket
+{
+    public partial class BasketClient : grpc::ClientBase<BasketClient>
+    {
+        public virtual CustomerBasketResponse GetBasket(GetBasketRequest request, grpc::Metadata headers = null) => GetBasket(request, new grpc::CallOptions(headers));
+        public virtual CustomerBasketResponse GetBasket(GetBasketRequest request, grpc::CallOptions options) => null;
+    }
+}
+`)
+	serverStore, clientStore, overlay := memory.New(), memory.New(), memory.New()
+	if _, err := index.New(serverStore).Run(serverRoot, index.Options{Repo: "basket-api", Workers: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := index.New(clientStore).Run(clientRoot, index.Options{Repo: "clientapp", Workers: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := bind.Bind(bind.Options{
+		Members: []bind.Member{
+			{Name: "basket-api", Root: serverRoot, Store: serverStore},
+			{Name: "clientapp", Root: clientRoot, Store: clientStore},
+		},
+		Overlay: overlay,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	serverEdges := contractEdges(t, serverStore)
+	if len(serverEdges) != 1 || serverEdges[0].Type != parse.EdgeImplements ||
+		serverEdges[0].To != "operation:Proto/basket.proto#Basket.GetBasket" {
+		t.Fatalf("basket-api: want one implements edge to its own basket.proto, got %+v", serverEdges)
+	}
+	if es := contractEdges(t, clientStore); len(es) != 0 {
+		t.Fatalf("clientapp: the client must not implement or consume its own copy, got %+v", es)
+	}
+	overlayEdges := contractEdges(t, overlay)
+	if len(overlayEdges) != 2 {
+		t.Fatalf("overlay: want 2 consumes edges (one per client overload), got %+v", overlayEdges)
+	}
+	for _, e := range overlayEdges {
+		if e.Type != parse.EdgeConsumes ||
+			!strings.HasPrefix(string(e.From), "repo://clientapp/") ||
+			e.To != "repo://basket-api/Proto/basket.proto#operation:Basket.GetBasket" {
+			t.Fatalf("overlay: want clientapp consumes basket-api's basket.proto, got %+v", e)
+		}
+	}
+}
+
+// With no server in the workspace, a client consumes the copy next to it.
+func TestBindGRPCClientWithoutServer(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "Protos/basket.proto", basketProto)
+	writeFile(t, root, "client.go", `package main
+type basketClient struct{}
+func (c *basketClient) GetBasket() {}
+`)
+	store := memory.New()
+	if _, err := index.New(store).Run(root, index.Options{Repo: "app", Workers: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := bind.Bind(bind.Options{Members: []bind.Member{{Name: "app", Root: root, Store: store}}}); err != nil {
+		t.Fatal(err)
+	}
+	es := contractEdges(t, store)
+	if len(es) != 1 || es[0].Type != parse.EdgeConsumes || es[0].To != "operation:Protos/basket.proto#Basket.GetBasket" {
+		t.Fatalf("want one consumes edge to the local copy, got %+v", es)
+	}
+}
+
+// A directory named after CallOptions must not make its methods clients.
+func TestBindGRPCCallOptionInPathIsNotClient(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "Protos/basket.proto", basketProto)
+	writeFile(t, root, "CallOptionsDemo/BasketService.cs", `public class BasketService : Basket.BasketBase
+{
+    public override Task<CustomerBasketResponse> GetBasket(GetBasketRequest request, ServerCallContext context) => null;
+}
+`)
+	store := memory.New()
+	if _, err := index.New(store).Run(root, index.Options{Repo: "app", Workers: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := bind.Bind(bind.Options{Members: []bind.Member{{Name: "app", Root: root, Store: store}}}); err != nil {
+		t.Fatal(err)
+	}
+	es := contractEdges(t, store)
+	if len(es) != 1 || es[0].Type != parse.EdgeImplements {
+		t.Fatalf("want one implements edge, got %+v", es)
+	}
+}

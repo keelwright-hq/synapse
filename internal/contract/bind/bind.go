@@ -204,9 +204,16 @@ func Bind(opts Options) error {
 	}
 
 	// 1) operationId ↔ symbol name (plus GraphQL resolver name variants):
-	// same repo → implements; other repo → consumes.
+	// same repo → implements; other repo → consumes. gRPC operations follow
+	// bindGRPCByName instead, because one .proto is often copied into the
+	// clients that call it.
+	var grpcOps []operationRef
 	for _, op := range ops {
 		if op.opID == "" {
+			continue
+		}
+		if isGRPCOp(op) {
+			grpcOps = append(grpcOps, op)
 			continue
 		}
 		wants := operationNameFolds(op)
@@ -224,6 +231,12 @@ func Bind(opts Options) error {
 				}
 			}
 		}
+	}
+	// gRPC path literals bind to the served copies of a .proto (see
+	// grpcTargets), not to every copy.
+	served, err := bindGRPCByName(grpcOps, syms, put)
+	if err != nil {
+		return err
 	}
 
 	// 2) Path string literals in source → consumes from enclosing function/method.
@@ -288,7 +301,7 @@ func Bind(opts Options) error {
 				if !lineInSpan(sym.node, h.line) {
 					continue
 				}
-				for _, op := range opsForPath {
+				for _, op := range grpcPathTargets(opsForPath, sym.repo, served) {
 					if err := put(sym.repo, sym.store, sym.node, op.repo, op.node, parse.EdgeConsumes, MatchPathLiteral); err != nil {
 						return err
 					}

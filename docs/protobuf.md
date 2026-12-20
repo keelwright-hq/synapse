@@ -32,6 +32,15 @@ repo://api/messages.proto#field:User.name
 `grpc_path` is the conventional method path `/{package}.{Service}/{Method}`
 (also mirrored as `path` for binder literal matching).
 
+## Binding
+
+An RPC binds to code by name (`operation_id`). A server-side method
+implements the RPC in its own member's `.proto`. A client method (type named
+`*Client` or `*Stub`, or a C#/Java/Kotlin method with a `CallOptions`
+parameter) consumes the copy of the `.proto` whose member has a server, so a
+`.proto` copied into a client does not link the server to the client's copy.
+Copies are grouped by `grpc_path`.
+
 ## Imports
 
 Parsing uses [protocompile](https://github.com/bufbuild/protocompile) with
