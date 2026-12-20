@@ -4,6 +4,30 @@
 
 ### Added
 
+- **C# calls link through another member's method return type** (C#). In a
+  workspace, a local typed by `var` from a method call whose declared return
+  type is in another member now types its calls. On dotnet/eShop,
+  `var order = await _orderRepository.GetAsync(id); order.SetPaidStatus();`
+  in ordering-api now links to `Order.SetPaidStatus` in ordering-domain:
+
+  ```
+  synapse --workspace synapse.yaml query affected SetPaidStatus
+  ordering-api:
+    src/Ordering.API/Application/Commands/SetPaidOrderStatusCommandHandler.cs: [calls] SetPaidOrderStatusCommandHandler.Handle L19
+  ```
+
+  It covers `T` and, when awaited, `Task<T>` / `ValueTask<T>` returns; a
+  receiver typed in the caller's member or another one; static calls
+  (`OrderLine.Create()`); and chains of such locals
+  (`var line = order.FirstLine()`). The return type is read where the method
+  is declared, so the caller's file need not import its namespace, and a
+  same-named type in the caller's member (eShop's `Order` read model) no
+  longer blocks it. On eShop this adds 8 call edges (115 to 123 typed-receiver
+  edges), all to `Order` and `Buyer` methods. Not yet: `x?.Method()` calls,
+  a call used without a local (`(await repo.GetAsync(id)).Ship()`), methods
+  inherited from a base interface (`IRepository<T>`), and overloads with
+  different return types (left unlinked).
+
 - **gRPC client calls link to the server method** (C#). A call on a
   generated gRPC client (`basketClient.DeleteBasketAsync(req)` where
   `basketClient` is a `Basket.BasketClient`, also through a `using` alias)

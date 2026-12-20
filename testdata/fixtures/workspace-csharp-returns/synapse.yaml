@@ -1,0 +1,9 @@
+# C# calls through locals typed by another member's method return type:
+# `var order = await _orders.GetAsync(id); order.SetPaidStatus();`.
+# Synthetic code.
+version: 1
+repos:
+  - name: domain
+    path: domain
+  - name: api
+    path: api
