@@ -339,8 +339,9 @@
   of ClientApp's copy, and ClientApp's generated `BasketClient.GetBasket` as
   an `implements` of its own copy. Now a server method implements only the
   copy in its own member; a client method (type named `*Client` or `*Stub`,
-  or taking gRPC call options) never implements and consumes the copy whose
-  member has a server, else its own copy. Copies are matched by gRPC path
+  or a C#/Java/Kotlin method with a `CallOptions` parameter) never
+  implements and consumes the copy whose member has a server, else its own
+  copy. Copies are matched by gRPC path
   (`/{package}.{Service}/{Method}`); gRPC path literals follow the same rule.
   On eShop (f75cb1d) the name binder wrote 26 edges; the 9 wrong ones above
   are gone and the other 17 are unchanged:
@@ -351,9 +352,13 @@
   ```
 
   Limits: a server method on a type named `*Client` or `*Stub` is read as a
-  client; a client method with another name and no call-options parameter is
-  read as a server and binds to its own copy only; copies that differ in
-  `package` are separate RPCs.
+  client; a client method with another type name and no `CallOptions`
+  parameter (Go ids carry no parameters, so a Go client needs the `*Client`
+  receiver) is read as a server and binds to its own copy only; a member
+  "has a server" when any non-client method there has the RPC's name, so a
+  `GetBasket` helper next to a copied `.proto` makes clients consume that
+  copy too; a server whose `.proto` lives only in another member gets no
+  edge; copies that differ in `package` are separate RPCs.
 
 - **Kotlin `fun interface` declarations are indexed** (Kotlin). The vendored
   Kotlin grammar did not parse the `fun` modifier, so a `fun interface`

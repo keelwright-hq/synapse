@@ -23,8 +23,8 @@ func grpcKey(op operationRef) string {
 // isGRPCClientSymbol reports whether sym looks like a generated or hand-written
 // gRPC client method rather than a server implementation: its type is named
 // *Client or *Stub (C# Basket.BasketClient, Go basketClient, Java
-// BasketBlockingStub), or it takes call options (C# CallOptions, Go
-// grpc.CallOption).
+// BasketBlockingStub), or its id lists a call-options parameter (C#
+// CallOptions).
 func isGRPCClientSymbol(n graph.Node) bool {
 	if n.Kind == parse.KindMethod {
 		recv := strings.ToLower(methodReceiver(n))
@@ -32,7 +32,13 @@ func isGRPCClientSymbol(n graph.Node) bool {
 			return true
 		}
 	}
-	return strings.Contains(string(n.ID), "CallOption")
+	// Parameter types are in the id after '#' for C#, Java and Kotlin; a Go
+	// id has none, so a Go client is found by its *Client receiver only.
+	id := string(n.ID)
+	if i := strings.LastIndexByte(id, '#'); i >= 0 {
+		id = id[i+1:]
+	}
+	return strings.Contains(id, "CallOption")
 }
 
 // methodReceiver returns the innermost type name of a method: from the node

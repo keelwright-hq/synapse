@@ -440,3 +440,25 @@ func (c *basketClient) GetBasket() {}
 		t.Fatalf("want one consumes edge to the local copy, got %+v", es)
 	}
 }
+
+// A directory named after CallOptions must not make its methods clients.
+func TestBindGRPCCallOptionInPathIsNotClient(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "Protos/basket.proto", basketProto)
+	writeFile(t, root, "CallOptionsDemo/BasketService.cs", `public class BasketService : Basket.BasketBase
+{
+    public override Task<CustomerBasketResponse> GetBasket(GetBasketRequest request, ServerCallContext context) => null;
+}
+`)
+	store := memory.New()
+	if _, err := index.New(store).Run(root, index.Options{Repo: "app", Workers: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := bind.Bind(bind.Options{Members: []bind.Member{{Name: "app", Root: root, Store: store}}}); err != nil {
+		t.Fatal(err)
+	}
+	es := contractEdges(t, store)
+	if len(es) != 1 || es[0].Type != parse.EdgeImplements {
+		t.Fatalf("want one implements edge, got %+v", es)
+	}
+}
