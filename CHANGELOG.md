@@ -9,7 +9,8 @@
   `IConsumer<E>` or NServiceBus/Rebus `IHandleMessages<E>`, or that is
   registered with `AddSubscription<E, H>()` / `Subscribe<E, H>()`, now
   handles `E`; code that constructs an `E` (`new OrderStatusChangedToPaidIntegrationEvent(...)`)
-  gets a `triggers` edge to every such handler, in any workspace member.
+  gets a `triggers` edge to every such handler (its `Handle` method, or
+  `Consume` for `IConsumer<E>`), in any workspace member.
   Building the event counts as publishing it, because eShop-style code
   publishes through wrappers (`AddAndSaveEventAsync(evt)`). Each handler in
   another member also gets a `references` edge to the sender's own copy of
@@ -28,7 +29,9 @@
   events with the same class name link to each other's handlers; a test that
   builds an event links to its handlers like production code does; an event
   built by a factory method is not linked; constructing a request
-  (`IRequest`) never links, only sending it does.
+  (`IRequest`) never links, only sending it does. A `new E(...)` passed
+  straight to `Send`/`Publish` is that send only. Re-indexing picks this
+  up without deleting `.synapse/`.
 
 - **MediatR sends link to their handlers** (C#). `mediator.Send(x)` and
   `mediator.Publish(x)` now get a `triggers` edge to the `Handle` method of
