@@ -49,7 +49,10 @@ func siteTokens(e graph.Edge, used graph.Node) []string {
 	if e.Type == parse.EdgeTriggers {
 		// event holds "IdentifiedCommand<CreateOrderCommand,bool>" or
 		// "OrderPlaced"; via holds "send", "publish:inherited", "step".
-		for _, t := range splitTop(e.Props["event"]) {
+		for _, t := range splitEvents(e.Props["event"]) {
+			if t = strings.TrimSpace(t); t == "" {
+				continue
+			}
 			if i := strings.IndexByte(t, '<'); i > 0 {
 				t = t[:i]
 			}
@@ -172,31 +175,3 @@ func clip(s string, n int) string {
 	return s[:n] + "…"
 }
 
-// splitTop splits a comma-separated list at the commas outside <...>.
-func splitTop(v string) []string {
-	var out []string
-	depth, start := 0, 0
-	for i := 0; i <= len(v); i++ {
-		if i < len(v) {
-			switch v[i] {
-			case '<':
-				depth++
-				continue
-			case '>':
-				depth--
-				continue
-			case ',':
-				if depth > 0 {
-					continue
-				}
-			default:
-				continue
-			}
-		}
-		if t := strings.TrimSpace(v[start:i]); t != "" {
-			out = append(out, t)
-		}
-		start = i + 1
-	}
-	return out
-}
