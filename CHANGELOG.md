@@ -332,6 +332,29 @@
 
 ### Fixed
 
+- **A copied `.proto` no longer links a gRPC server to a client's copy**
+  (all languages; checked on C#). When two members hold the same `.proto`
+  (dotnet/eShop keeps `basket.proto` in both Basket.API and ClientApp), the
+  name binder linked basket-api's `BasketService.GetBasket` as a `consumes`
+  of ClientApp's copy, and ClientApp's generated `BasketClient.GetBasket` as
+  an `implements` of its own copy. Now a server method implements only the
+  copy in its own member; a client method (type named `*Client` or `*Stub`,
+  or taking gRPC call options) never implements and consumes the copy whose
+  member has a server, else its own copy. Copies are matched by gRPC path
+  (`/{package}.{Service}/{Method}`); gRPC path literals follow the same rule.
+  On eShop (f75cb1d) the name binder wrote 26 edges; the 9 wrong ones above
+  are gone and the other 17 are unchanged:
+
+  ```
+  basket-api  BasketService.GetBasket   implements  basket-api/Proto/basket.proto#Basket.GetBasket
+  clientapp   BasketClient.GetBasket    consumes    basket-api/Proto/basket.proto#Basket.GetBasket
+  ```
+
+  Limits: a server method on a type named `*Client` or `*Stub` is read as a
+  client; a client method with another name and no call-options parameter is
+  read as a server and binds to its own copy only; copies that differ in
+  `package` are separate RPCs.
+
 - **Kotlin `fun interface` declarations are indexed** (Kotlin). The vendored
   Kotlin grammar did not parse the `fun` modifier, so a `fun interface`
   produced no type, its methods were filed as top-level functions, and
