@@ -4,6 +4,27 @@
 
 ### Added
 
+- **gRPC client calls link to the server method** (C#). A call on a
+  generated gRPC client (`basketClient.DeleteBasketAsync(req)` where
+  `basketClient` is a `Basket.BasketClient`, also through a `using` alias)
+  now gets a `calls` edge (`match=grpc`, `rpc=Basket.DeleteBasket`) to the
+  `override DeleteBasket` in the class deriving `Basket.BasketBase`, in the
+  same member or another one. `dependencies` then continues into the server
+  code; on dotnet/eShop:
+
+  ```
+  synapse --workspace synapse.yaml query dependencies 'repo://webapp/Services/BasketService.cs#method:BasketService.DeleteBasketAsync()' --depth 3
+    basket-api:
+      src/Basket.API/Grpc/BasketService.cs: [calls] BasketService.DeleteBasket L59, ...
+      src/Basket.API/Repositories/RedisBasketRepository.cs: ... [calls_impl] RedisBasketRepository.DeleteBasketAsync L18
+  ```
+
+  Limits: C# clients and servers only; a link needs a `.proto` in the
+  workspace that declares the service and RPC; services are matched by name
+  without the proto package, so two services with the same name in
+  different packages both link; the client must be a field, property,
+  parameter or local with a declared type (not `var c = new
+  Basket.BasketClient(channel)`); streaming RPCs link like unary ones.
 - **C# typed clients link to the service their base address names** (C#,
   workspace). A typed client whose `BaseAddress` is set in another file of
   the same member (`builder.Services.AddHttpClient<OrderingService>(o =>

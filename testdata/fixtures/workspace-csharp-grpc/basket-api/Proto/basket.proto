@@ -1,0 +1,15 @@
+syntax = "proto3";
+
+option csharp_namespace = "Shop.Basket.API.Grpc";
+
+package BasketApi;
+
+service Basket {
+    rpc GetBasket(GetBasketRequest) returns (BasketResponse) {}
+    rpc DeleteBasket(DeleteBasketRequest) returns (DeleteBasketResponse) {}
+}
+
+message GetBasketRequest {}
+message BasketResponse {}
+message DeleteBasketRequest {}
+message DeleteBasketResponse {}

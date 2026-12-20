@@ -24,6 +24,7 @@ func extractCSharp(path string, src []byte, root *tree_sitter.Node) Result {
 	walkCSharp(b, root, mid, "")
 	extractHTTPCSharp(b, root, mid)
 	extractCSharpMessaging(b, root, mid)
+	extractCSharpGRPC(b, root, mid)
 	return b.result("csharp")
 }
 

@@ -403,6 +403,11 @@ func (idx *Indexer) Run(root string, opts Options) (Stats, error) {
 			stats.Errors++
 			log.Error("index resolve messages failed", "err", err)
 		}
+		if err := idx.resolveGRPC(log); err != nil {
+			errs = append(errs, fmt.Errorf("resolve grpc: %w", err))
+			stats.Errors++
+			log.Error("index resolve grpc failed", "err", err)
+		}
 	}
 
 	stats.Unsupported = unsupported
