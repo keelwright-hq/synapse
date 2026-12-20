@@ -97,7 +97,7 @@ Results give paths and lines; Read only those. Grep for text (strings, comments,
 
 // servicesInstruction is added to Instructions in workspace mode, where the
 // services tool exists.
-const servicesInstruction = "\n- which services a service calls or is called by (HTTP, gRPC, events), with handlers: services"
+const servicesInstruction = "\n- service-to-service calls (HTTP, gRPC, events) and their handlers: services"
 
 // instructionsFor returns the instructions for a server with these options.
 func instructionsFor(opts Options) string {
@@ -436,10 +436,10 @@ func registerTools(s *server.MCPServer, opts Options) {
 // them; who sends it events) had no MCP route and agents grepped.
 func registerServices(s *server.MCPServer, opts Options, paths rank.PathMapper) {
 	tool := mcp.NewTool("services",
-		mcp.WithDescription("Workspace members a member calls, or that call it, over HTTP, gRPC, events and MediatR: each call site, route, event and handler"),
+		mcp.WithDescription("Members a member calls, or that call it, over HTTP, gRPC, events and MediatR: call sites, routes, events, handlers"),
 		readOnly(),
 		mcp.WithString("member", mcp.Required(), mcp.Description("Workspace member name")),
-		mcp.WithString("direction", mcp.Description("calls (default): what it calls and which handlers its events reach; callers: who calls it or sends it events")),
+		mcp.WithString("direction", mcp.Description("calls (default): what it calls and which handlers get its events; callers: who calls it or sends it events")),
 	)
 	s.AddTool(tool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		member, err := req.RequireString("member")

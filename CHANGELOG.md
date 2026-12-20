@@ -22,7 +22,7 @@
   the events ordering-api publishes, and `direction: "callers"` all 3
   publishers that send it events (7,256 and 9,907 characters). The
   `affected` description and the server instructions now mention handlers.
-  This adds 616 characters to the tool definitions in workspace mode and
+  This adds 582 characters to the tool definitions in workspace mode and
   67 in single-repo mode. Not yet: `--depth` above 1 and `--endpoint`.
 
 - **`triggers` results name the message** (C#, JavaScript, TypeScript). A
