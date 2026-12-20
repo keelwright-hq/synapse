@@ -413,6 +413,28 @@
 
 ### Fixed
 
+- **Same-named C# types resolve by namespace and usings** (C#). A type name
+  that several types share now links to the one C# name lookup finds from
+  the file: its own namespace, then usings written inside it, then enclosing
+  namespaces, then usings at the top of the file and global usings (an alias
+  beats a namespace using at each level). Before, a member linked
+  its own type of that name even when the file meant another member's, and a
+  repository with two such types linked neither. On dotnet/eShop at f75cb1d,
+  `affected` on the read-model `Order` no longer lists
+  `CreateOrderCommandHandler.Handle` and `CreateOrderDraftCommandHandler.Handle`,
+  which use the domain `Order`; they now appear under the domain type:
+
+  ```
+  synapse --workspace synapse.yaml query affected 'repo://ordering-api/Application/Queries/OrderViewModel.cs#type:Order'
+  seed=type:Application/Queries/OrderViewModel.cs#Order files=5 symbols=5
+  ```
+
+  On eShop this moves 3 reference edges, all to the domain `Order`. Two
+  types at the same rank stay as before. Not yet: names qualified in code
+  (`Domain.Order`), nested namespace blocks, and calls through a variable of
+  a same-named type, which still bind by name. C# files are parsed again
+  once after upgrading.
+
 - **A copied `.proto` no longer links a gRPC server to a client's copy**
   (all languages; checked on C#). When two members hold the same `.proto`
   (dotnet/eShop keeps `basket.proto` in both Basket.API and ClientApp), the

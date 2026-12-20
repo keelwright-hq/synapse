@@ -46,6 +46,7 @@ type csWorkspaceMember struct {
 	methods      map[string][]graph.Node // receiver type name -> methods
 	propTypes    map[string]map[string][]string
 	hier         *typeHierarchy
+	scope        *csNameScope
 	// routes counts the member's own HTTP routes (not test or mock ones).
 	routes int
 }
@@ -60,6 +61,7 @@ func loadCSWorkspaceMember(m WorkspaceMember) (*csWorkspaceMember, error) {
 		methods:         map[string][]graph.Node{},
 		propTypes:       map[string]map[string][]string{},
 		hier:            newTypeHierarchy(),
+		scope:           newCSNameScope(),
 	}
 	err := m.Store.ForEachNode(func(n graph.Node) bool {
 		if IsExternalType(n) {
@@ -97,8 +99,10 @@ func loadCSWorkspaceMember(m WorkspaceMember) (*csWorkspaceMember, error) {
 			}
 		case parse.KindPackage:
 			cm.namespaces[n.Path] = append(cm.namespaces[n.Path], n.Name)
+			cm.scope.add(n)
 		case parse.KindImport:
 			cm.usings[n.Path] = append(cm.usings[n.Path], n.Name)
+			cm.scope.add(n)
 			if n.Props[parse.PropGlobal] == "1" {
 				cm.globalUsings = append(cm.globalUsings, n.Name)
 			}
@@ -207,6 +211,44 @@ func LinkWorkspaceTypes(members []WorkspaceMember, overlay graph.Store) (Workspa
 		return hits[0], true
 	}
 
+	// outranked finds the type another member declares that C# name lookup
+	// prefers over cm's own types of that name, from code in path: the
+	// domain Order that `using ...OrderAggregate;` brings in, over a
+	// read-model Order the member declares and sees only through a global
+	// using. The member's own index linked its own type without knowing the
+	// other one.
+	outranked := func(cm *csWorkspaceMember, path, name string) (remoteType, bool) {
+		local := csRankHidden
+		for _, t := range cm.types[name] {
+			if r := cm.scope.rank(path, name, cm.namespaces[t.Path]); r < local {
+				local = r
+			}
+		}
+		var (
+			best     remoteType
+			bestRank = csRankHidden
+			tie      bool
+		)
+		for _, other := range cms {
+			if other == cm {
+				continue
+			}
+			for _, t := range other.types[name] {
+				r := cm.scope.rank(path, name, other.namespaces[t.Path])
+				switch {
+				case r < bestRank:
+					best, bestRank, tie = remoteType{member: other, node: t}, r, false
+				case r == bestRank && r < csRankHidden:
+					tie = true
+				}
+			}
+		}
+		if tie || bestRank >= local {
+			return remoteType{}, false
+		}
+		return best, true
+	}
+
 	w := overlayWriter{overlay: overlay}
 
 	// owner is the member that keeps the external node for a name.
@@ -260,7 +302,29 @@ func LinkWorkspaceTypes(members []WorkspaceMember, overlay graph.Store) (Workspa
 			} {
 				for _, name := range strings.Split(user.Props[spec.prop], ",") {
 					name = strings.TrimSpace(name)
-					if name == "" || len(cm.types[name]) > 0 {
+					if name == "" {
+						continue
+					}
+					if len(cm.types[name]) > 0 {
+						rt, ok := outranked(cm, user.Path, name)
+						if !ok {
+							continue
+						}
+						for _, own := range cm.types[name] {
+							if err := cm.Store.DeleteEdge(user.ID, own.ID, spec.typ); err != nil && err != graph.ErrNotFound {
+								return stats, err
+							}
+						}
+						added, err := w.put(user, rt.node, spec.typ, map[string]string{
+							parse.PropProvenance: parse.ProvenanceInferred,
+							"match":              "cs_type",
+						})
+						if err != nil {
+							return stats, err
+						}
+						if added {
+							stats.TypeEdges++
+						}
 						continue
 					}
 					if rt, ok := resolve(cm, user.Path, name); ok {
