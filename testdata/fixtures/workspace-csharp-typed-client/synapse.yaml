@@ -1,0 +1,12 @@
+# A C# typed client (webapp's OrderingService) whose BaseAddress is set in
+# another file to an Aspire service reference, https+http://ordering-api.
+# billing-api serves the same paths, so only the host tells the two apart.
+# Synthetic code.
+version: 1
+repos:
+  - name: ordering-api
+    path: ordering-api
+  - name: billing-api
+    path: billing-api
+  - name: webapp
+    path: webapp

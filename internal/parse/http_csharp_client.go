@@ -40,6 +40,7 @@ func extractHTTPCSharpClients(b *builder, rec *httpRecorder, root *tree_sitter.N
 		rec:    rec,
 		b:      b,
 		consts: map[string]*tree_sitter.Node{},
+		fields: map[string]map[string]*tree_sitter.Node{},
 		named:  map[string]*tree_sitter.Node{},
 		typed:  map[string]*tree_sitter.Node{},
 		scopes: map[uint]*csScope{},
@@ -53,6 +54,10 @@ type csClients struct {
 	b   *builder
 	// consts are same-file const and static readonly strings by name.
 	consts map[string]*tree_sitter.Node
+	// fields are readonly instance fields by class name, then field name:
+	// each class has its own (two typed clients in one file may both have
+	// a remoteServiceBaseUrl).
+	fields map[string]map[string]*tree_sitter.Node
 	// named and typed are BaseAddress expressions registered in this file
 	// with AddHttpClient("name", ...) and AddHttpClient<T>(...).
 	named  map[string]*tree_sitter.Node
@@ -143,17 +148,37 @@ func (x *csClients) prepass(root *tree_sitter.Node) {
 					mods += " " + x.b.text(c)
 				}
 			}
-			isConst := strings.Contains(mods, "const") || strings.Contains(mods, "static") && strings.Contains(mods, "readonly")
-			if !isConst {
+			// A readonly instance field is set once (`private readonly
+			// string remoteServiceBaseUrl = "/api/Orders/";`); its
+			// initializer is its value unless a constructor assigns it.
+			static := strings.Contains(mods, "const") || strings.Contains(mods, "static") && strings.Contains(mods, "readonly")
+			instance := !static && n.Kind() == "field_declaration" && strings.Contains(mods, "readonly")
+			if !static && !instance {
 				return
+			}
+			cls := ""
+			if instance {
+				if cls = csEnclosingClass(x.b, n); cls == "" {
+					return
+				}
 			}
 			walkNamed(n, func(d *tree_sitter.Node) {
 				if d.Kind() != "variable_declarator" {
 					return
 				}
-				if v := declValue(d); v != nil {
-					x.consts[x.b.text(field(d, "name"))] = v
+				v := declValue(d)
+				if v == nil {
+					return
 				}
+				name := x.b.text(field(d, "name"))
+				if !instance {
+					x.consts[name] = v
+					return
+				}
+				if x.fields[cls] == nil {
+					x.fields[cls] = map[string]*tree_sitter.Node{}
+				}
+				x.fields[cls][name] = v
 			})
 		case "invocation_expression":
 			fn := field(n, "function")
@@ -179,6 +204,11 @@ func (x *csClients) prepass(root *tree_sitter.Node) {
 				walkNamed(name, func(c *tree_sitter.Node) {
 					if c.Parent() != nil && c.Parent().Kind() == "type_argument_list" {
 						x.typed[x.b.text(c)] = base
+						// The typed client's class may be in another file:
+						// record a literal base for the index.
+						if lit, ok := x.eval(base, &csScope{params: map[string]int{}, locals: map[string]*tree_sitter.Node{}}, 0).literal(); ok {
+							x.b.addListProp(moduleID(x.b.path), PropHTTPTypedBases, EncodeRecord(x.b.text(c), lit))
+						}
 					}
 				})
 			}
@@ -625,8 +655,62 @@ func (x *csClients) call(n *tree_sitter.Node, cls *csClass, scope *csScope) {
 			return
 		}
 	}
-	url := x.join(base, scope, x.eval(urlNode, scope, 0))
+	path := x.eval(urlNode, scope, 0)
+	url := x.join(base, scope, path)
+	if base == nil && x.classClient(field(fn, "expression"), cls, scope) && len(url) > 0 && url[0].dyn && url[0].param < 0 && len(url[0].tokens) == 0 {
+		// A typed client whose BaseAddress is set in another file
+		// (AddHttpClient<OrderingService>(...) in Program.cs): the index
+		// replaces this token with that base.
+		url = append(strVal{}, url...)
+		url[0].tokens = []string{TypedClientToken(cls.name)}
+		if len(path) > 0 && !path[0].dyn && strings.HasPrefix(path[0].lit, "/") {
+			url[0].tokens = append(url[0].tokens, TypedClientRootedToken)
+		}
+	}
 	x.rec.direct(method, url, nil, lineOf(n), scopeNode(scope))
+}
+
+// classClient reports a receiver that is the class's own HttpClient field,
+// property or primary-constructor parameter, not a method's parameter or local.
+func (x *csClients) classClient(recv *tree_sitter.Node, cls *csClass, scope *csScope) bool {
+	if recv == nil || cls == nil || cls.name == "" {
+		return false
+	}
+	name := ""
+	switch recv.Kind() {
+	case "identifier":
+		name = x.b.text(recv)
+		if scope != nil {
+			if _, isParam := scope.params[name]; isParam || scope.locals[name] != nil {
+				return false
+			}
+		}
+	case "member_access_expression":
+		name = x.memberName(recv)
+	}
+	return name != "" && cls.clients[name]
+}
+
+// classField is the initializer of the scope's class's readonly field name.
+func (x *csClients) classField(scope *csScope, name string) *tree_sitter.Node {
+	if scope == nil || scope.cls == nil {
+		return nil
+	}
+	return x.fields[scope.cls.name][name]
+}
+
+// csEnclosingClass names the class, record or struct that declares n.
+func csEnclosingClass(b *builder, n *tree_sitter.Node) string {
+	for p := n.Parent(); p != nil; p = p.Parent() {
+		switch p.Kind() {
+		case "class_declaration", "record_declaration", "struct_declaration":
+			if nm := field(p, "name"); nm != nil {
+				return b.text(nm)
+			}
+			return ""
+		}
+	}
+	return ""
 }
 
 func scopeNode(s *csScope) *tree_sitter.Node {
@@ -861,18 +945,28 @@ func (x *csClients) eval(n *tree_sitter.Node, scope *csScope, depth int) strVal 
 				return x.eval(v, scope, depth+1)
 			}
 		}
+		if v := x.classField(scope, name); v != nil {
+			return x.eval(v, nil, depth+1)
+		}
 		if v := x.consts[name]; v != nil {
 			return x.eval(v, nil, depth+1)
 		}
 		return dynVal(name)
 	case "member_access_expression":
 		name := x.b.text(field(n, "name"))
+		if e := field(n, "expression"); e != nil && (e.Kind() == "this" || e.Kind() == "this_expression") {
+			if v := x.classField(scope, name); v != nil {
+				return x.eval(v, nil, depth+1)
+			}
+		}
 		if v := x.consts[name]; v != nil {
 			return x.eval(v, nil, depth+1)
 		}
 		return dynVal(name)
-	case "object_creation_expression":
-		if !strings.HasSuffix(x.b.text(field(n, "type")), "Uri") {
+	case "object_creation_expression", "implicit_object_creation_expression":
+		// `new Uri(...)`, or target-typed `new(...)` assigned to a Uri
+		// (`o.BaseAddress = new("https+http://ordering-api")`).
+		if n.Kind() == "object_creation_expression" && !strings.HasSuffix(x.b.text(field(n, "type")), "Uri") {
 			return dynVal()
 		}
 		args := csArgs(n)

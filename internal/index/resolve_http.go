@@ -655,6 +655,19 @@ func (idx *Indexer) resolveClients(callers []graph.Node, byName map[string][]gra
 		}
 	}
 
+	typed, err := idx.typedClientBases()
+	if err != nil {
+		return 0, err
+	}
+	if len(typed) > 0 {
+		for id, recs := range recsOf {
+			for i := range recs {
+				recs[i].tokens, recs[i].tail = applyTypedClientBase(typed, recs[i].tokens, recs[i].tail)
+			}
+			recsOf[id] = recs
+		}
+	}
+
 	for round := 0; round < maxWrapperDepth; round++ {
 		changed := false
 		for _, c := range callers {
@@ -825,4 +838,85 @@ func followReexports(modules map[string]graph.Node, files map[string]bool, mod, 
 		mod, name = next, nextName
 	}
 	return mod, name
+}
+
+// typedClientBases reads the literal BaseAddress of each C# typed client
+// registered in this repo (AddHttpClient<T>(c => c.BaseAddress = ...)), by
+// TypedClientToken. A class registered with two different bases is left out.
+func (idx *Indexer) typedClientBases() (map[string]string, error) {
+	out := map[string]string{}
+	clash := map[string]bool{}
+	err := idx.store.ForEachNode(func(n graph.Node) bool {
+		if n.Kind != parse.KindModule {
+			return true
+		}
+		for _, rec := range parse.DecodeRecords(n.Props[parse.PropHTTPTypedBases]) {
+			if len(rec) < 2 || rec[0] == "" {
+				continue
+			}
+			tok := parse.TypedClientToken(rec[0])
+			if prev, ok := out[tok]; ok && prev != rec[1] {
+				clash[tok] = true
+			}
+			out[tok] = rec[1]
+		}
+		return true
+	})
+	for tok := range clash {
+		delete(out, tok)
+	}
+	return out, err
+}
+
+// applyTypedClientBase swaps a typed client's TypedClientToken for what its
+// registered base says: an absolute base (`https+http://ordering-api`, an
+// Aspire service reference) becomes AbsoluteURLToken plus the host's
+// HostToken, and its path goes before the call's tail; any other base drops
+// the token.
+func applyTypedClientBase(typed map[string]string, tokens []string, tail string) ([]string, string) {
+	var out []string
+	base := ""
+	rooted := false
+	for _, t := range tokens {
+		if t == parse.TypedClientRootedToken {
+			rooted = true
+			continue
+		}
+		if strings.HasPrefix(t, parse.TypedClientPrefix) {
+			if b, ok := typed[t]; ok {
+				base = b
+			}
+			continue
+		}
+		out = append(out, t)
+	}
+	if len(out) == len(tokens) {
+		return tokens, tail
+	}
+	if _, rest, ok := strings.Cut(base, "://"); ok && len(out) == 0 {
+		host, basePath, _ := strings.Cut(rest, "/")
+		if i := strings.LastIndexByte(host, ':'); i >= 0 {
+			host = host[:i] // port
+		}
+		// HttpClient resolves the call against the base as a URI
+		// reference: a path starting with "/" keeps only the base's host;
+		// a relative one replaces the base path's last segment unless the
+		// base ends with "/".
+		if !rooted {
+			if i := strings.LastIndexByte(basePath, '/'); i >= 0 {
+				basePath = basePath[:i]
+			} else {
+				basePath = ""
+			}
+			if basePath = strings.Trim(basePath, "/"); basePath != "" {
+				tail = parse.NormalizeHTTPPath("/" + basePath + tail)
+			}
+		}
+		out = []string{parse.AbsoluteURLToken}
+		if host != "" {
+			out = append(out, parse.HostToken(host))
+		}
+		sort.Strings(out)
+	}
+	return out, tail
 }

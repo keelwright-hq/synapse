@@ -102,7 +102,7 @@ public class Billing
 		"method:Edge/Gateway.cs#OrdersGateway.Get(int) http_calls direct|||GET|SERVICES__ORDERS|/api/orders/{}||22",
 		"method:Edge/Gateway.cs#OrdersGateway.Ping() http_calls direct|||GET|SERVICES__ORDERS|/health/deep||25",
 		// A primary-constructor HttpClient with no base: not same-origin.
-		"method:Edge/Gateway.cs#Shipping.Rates() http_calls direct|||GET||/rates/current||37",
+		"method:Edge/Gateway.cs#Shipping.Rates() http_calls direct|||GET|TYPEDCLIENT_SHIPPING|/rates/current||37",
 		"module:Edge/Gateway.cs env_reads SERVICES__ORDERS,PEOPLE_URL",
 	}
 	// _orders.GetAsync(id) (IOrdersClient) is not an HTTP call.
@@ -167,10 +167,35 @@ public class Jobs
 }
 `
 	want := []string{
-		"method:Jobs.cs#Jobs.Run(IEnumerable<string>) http_calls direct|||GET||/api/orders/open||11,direct|||POST||/api/jobs/run||12",
+		"method:Jobs.cs#Jobs.Run(IEnumerable<string>) http_calls direct|||GET|TYPEDCLIENT_JOBS|/api/orders/open||11,direct|||POST|TYPEDCLIENT_JOBS|/api/jobs/run||12",
 	}
 	got := httpProps(t, "Jobs.cs", src)
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("got:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// A readonly instance field belongs to its class: two typed clients in one
+// file that both name remoteServiceBaseUrl keep their own paths.
+func TestHTTPCSharpClientReadonlyFieldPerClass(t *testing.T) {
+	src := `namespace WebApp;
+public class OrderingService(HttpClient httpClient)
+{
+    private readonly string remoteServiceBaseUrl = "/api/Orders/";
+    public Task List() => httpClient.GetAsync(remoteServiceBaseUrl);
+}
+public class BasketService(HttpClient httpClient)
+{
+    private readonly string remoteServiceBaseUrl = "/api/Basket/";
+    public Task Get() => httpClient.GetAsync(this.remoteServiceBaseUrl);
+}
+`
+	want := []string{
+		"method:Services.cs#BasketService.Get() http_calls direct|||GET|TYPEDCLIENT_BASKETSERVICE;TYPEDCLIENT__ROOTED|/api/Basket||10",
+		"method:Services.cs#OrderingService.List() http_calls direct|||GET|TYPEDCLIENT_ORDERINGSERVICE;TYPEDCLIENT__ROOTED|/api/Orders||5",
+	}
+	got := httpProps(t, "Services.cs", src)
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("got:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }

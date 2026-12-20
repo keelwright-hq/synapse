@@ -28,6 +28,7 @@ const (
 	MatchEnvRead     = "env_read"     // member reads another member's env var
 	MatchSameOrigin  = "same_origin"  // root-relative call to its own member's route
 	MatchWholePath   = "whole_path"   // absolute-URL call; one member serves the exact path
+	MatchHost        = "host"         // base URL's host is a member name (https+http://ordering-api)
 )
 
 // Service nodes stand for a whole member in env_read edges.
@@ -159,6 +160,11 @@ func bindHTTP(opts Options, routes map[string][]graph.Node, write edgeWriter) (H
 			return st, err
 		}
 	}
+	// hostNames maps each member's HostToken to its name.
+	hostNames := map[string]string{}
+	for _, m := range opts.Members {
+		hostNames[hostMemberToken(m.Name)] = m.Name
+	}
 	for env := range envClash {
 		delete(envOwner, env)
 		st.EnvClashes = append(st.EnvClashes, env)
@@ -190,6 +196,21 @@ func bindHTTP(opts Options, routes map[string][]graph.Node, write edgeWriter) (H
 				}
 				st.Clients++
 				method, tokens, tail, line := rec[0], expandAliases(parse.SplitTokens(rec[1]), hm.aliases), rec[2], rec[3]
+				// A host token names a member when the base URL's host is
+				// the member's name (Aspire: https+http://ordering-api);
+				// otherwise it is dropped and the call binds as before.
+				var hostMember string
+				kept := tokens[:0:0]
+				for _, t := range tokens {
+					if strings.HasPrefix(t, parse.HostTokenPrefix) {
+						if name, ok := hostNames[t]; ok {
+							hostMember = name
+						}
+						continue
+					}
+					kept = append(kept, t)
+				}
+				tokens = kept
 				targets := map[string]string{} // member -> env
 				for _, t := range tokens {
 					if owner, ok := envOwner[t]; ok {
@@ -199,6 +220,23 @@ func bindHTTP(opts Options, routes map[string][]graph.Node, write edgeWriter) (H
 				extra := map[string]string{"tail": tail, "line": line}
 				var hits []httpRoute
 				var match, provenance string
+				if hostMember != "" && len(targets) == 0 && hostMember != hm.m.Name {
+					t := byName[hostMember]
+					hits = matchRoutes(t.routes, nil, method, pathSegments(stripGateway(t.m.HTTP, tail)), 1)
+					if len(hits) == 0 {
+						st.Unmatched++
+						continue
+					}
+					st.Declared++
+					extra["host"] = strings.ToLower(strings.TrimPrefix(hostMemberToken(hostMember), parse.HostTokenPrefix))
+					for _, r := range hits {
+						if err := write(hm.m.Name, hm.m.Store, c, r.repo, r.node, parse.EdgeConsumes,
+							httpEdgeProps(parse.ProvenanceExtracted, MatchHost, extra)); err != nil {
+							return st, err
+						}
+					}
+					continue
+				}
 				switch len(targets) {
 				case 0:
 					var ambiguous bool
@@ -618,3 +656,5 @@ func genericSegment(s string) bool {
 	}
 	return len(s) >= 2 && s[0] == 'v' && strings.Trim(s[1:], "0123456789") == ""
 }
+
+func hostMemberToken(member string) string { return parse.HostToken(member) }
