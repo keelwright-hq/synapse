@@ -18,6 +18,13 @@ func TestImpactSites(t *testing.T) {
 	if _, err := index.New(store).Run(root, index.Options{Workers: 2}); err != nil {
 		t.Fatal(err)
 	}
+	// A nil mapper opens paths as stored (relative to the working
+	// directory): no panic, and no sites for paths that do not open.
+	if seed, err := rank.ResolveSeed(store, "OrdersApi.CreateOrder"); err == nil {
+		if res, err := rank.Dependencies(store, seed, 1, 0); err == nil {
+			res.AddSites(nil)
+		}
+	}
 	sites := func(res rank.ImpactResult) map[string]rank.SymbolRef {
 		res.AddSites(rank.AbsolutePaths(root, nil))
 		out := map[string]rank.SymbolRef{}

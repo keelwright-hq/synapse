@@ -118,8 +118,13 @@ func (r *ImpactResult) AddSites(abs PathMapper) {
 
 // findSite returns the first line in [start, end] (1-based) that names one
 // of tokens as a whole word, trying tokens in order, skipping comment lines.
+// A declaration with no end line is searched on its start line only, so the
+// hit cannot land in a later declaration.
 func findSite(lines []string, start, end int, tokens []string) (int, string) {
-	if end < start || end > len(lines) {
+	if end < start {
+		end = start
+	}
+	if end > len(lines) {
 		end = len(lines)
 	}
 	for _, tok := range tokens {
