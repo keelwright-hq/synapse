@@ -130,16 +130,18 @@ func registerTools(s *server.MCPServer, opts Options) {
 			return seedErr("get_symbol", "symbol", err, paths), nil
 		}
 		defer closeFn()
-		id, err := rank.ResolveSeed(store, sym)
-		if err != nil {
-			return seedErr("get_symbol", "symbol", err, paths), nil
-		}
-		node, err := store.GetNode(id)
-		if err != nil {
-			return seedErr("get_symbol", "symbol", err, paths), nil
-		}
-		node.Path = rank.Brief(node, paths).Path
-		return jsonResult(node)
+		return answerOrPick(store, "get_symbol", "symbol", sym, paths, func(sym string) (any, error) {
+			id, err := rank.ResolveSeed(store, sym)
+			if err != nil {
+				return nil, err
+			}
+			node, err := store.GetNode(id)
+			if err != nil {
+				return nil, err
+			}
+			node.Path = rank.Brief(node, paths).Path
+			return node, nil
+		}), nil
 	})
 
 	getNeighborhood := mcp.NewTool("get_neighborhood",
@@ -162,29 +164,31 @@ func registerTools(s *server.MCPServer, opts Options) {
 			return seedErr("get_neighborhood", "symbol", err, paths), nil
 		}
 		defer closeFn()
-		id, err := rank.ResolveSeed(store, sym)
-		if err != nil {
-			return seedErr("get_neighborhood", "symbol", err, paths), nil
-		}
 		depth := intArg(req, "depth", 2)
 		maxNodes := intArg(req, "max_nodes", 32)
 		budget := intArg(req, "budget", 0)
-		res, err := rank.Neighborhood(store, id, rank.Options{
-			Depth:     depth,
-			MaxNodes:  maxNodes,
-			Budget:    budget,
-			RootDir:   opts.RootDir,
-			RepoRoots: opts.RepoRoots,
-			Explain:   boolArg(req, "explain", false),
+		return answerOrPick(store, "get_neighborhood", "symbol", sym, paths, func(sym string) (any, error) {
+			id, err := rank.ResolveSeed(store, sym)
+			if err != nil {
+				return nil, err
+			}
+			res, err := rank.Neighborhood(store, id, rank.Options{
+				Depth:     depth,
+				MaxNodes:  maxNodes,
+				Budget:    budget,
+				RootDir:   opts.RootDir,
+				RepoRoots: opts.RepoRoots,
+				Explain:   boolArg(req, "explain", false),
 
-			IncludeExternal: boolArg(req, "include_external", false),
-		})
-		if err != nil {
-			return seedErr("get_neighborhood", "symbol", err, paths), nil
-		}
-		res.MapPaths(paths)
-		res.Warnings = mergeWarnings(openWarnings, append(res.Warnings, takeFedWarnings(store)...))
-		return jsonResult(res)
+				IncludeExternal: boolArg(req, "include_external", false),
+			})
+			if err != nil {
+				return nil, err
+			}
+			res.MapPaths(paths)
+			res.Warnings = mergeWarnings(openWarnings, append(res.Warnings, takeFedWarnings(store)...))
+			return res, nil
+		}), nil
 	})
 
 	coChanges := mcp.NewTool("co_changes",
@@ -232,11 +236,13 @@ func registerTools(s *server.MCPServer, opts Options) {
 			return seedErr("hot_paths", "symbol", err, paths), nil
 		}
 		defer closeFn()
-		hits, err := rank.HotPaths(store, sym, limit)
-		if err != nil {
-			return seedErr("hot_paths", "symbol", err, paths), nil
-		}
-		return jsonResult(map[string]any{"symbol": sym, "hot_paths": hits, "warnings": mergeWarnings(openWarnings, takeFedWarnings(store))})
+		return answerOrPick(store, "hot_paths", "symbol", sym, paths, func(sym string) (any, error) {
+			hits, err := rank.HotPaths(store, sym, limit)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"symbol": sym, "hot_paths": hits, "warnings": mergeWarnings(openWarnings, takeFedWarnings(store))}, nil
+		}), nil
 	})
 
 	docsForSymbol := mcp.NewTool("docs_for_symbol",
@@ -256,11 +262,13 @@ func registerTools(s *server.MCPServer, opts Options) {
 			return seedErr("docs_for_symbol", "symbol", err, paths), nil
 		}
 		defer closeFn()
-		hits, err := rank.DocsForSymbolWithRoots(store, sym, opts.RootDir, opts.RepoRoots, limit)
-		if err != nil {
-			return seedErr("docs_for_symbol", "symbol", err, paths), nil
-		}
-		return jsonResult(map[string]any{"symbol": sym, "docs": hits, "warnings": mergeWarnings(openWarnings, takeFedWarnings(store))})
+		return answerOrPick(store, "docs_for_symbol", "symbol", sym, paths, func(sym string) (any, error) {
+			hits, err := rank.DocsForSymbolWithRoots(store, sym, opts.RootDir, opts.RepoRoots, limit)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"symbol": sym, "docs": hits, "warnings": mergeWarnings(openWarnings, takeFedWarnings(store))}, nil
+		}), nil
 	})
 
 	for _, tool := range []struct {
@@ -287,17 +295,24 @@ func registerTools(s *server.MCPServer, opts Options) {
 				return seedErr(tool.name, "symbol", err, paths), nil
 			}
 			defer closeFn()
-			seed, err := rank.ResolveSeed(store, sym)
-			if err != nil {
-				return seedErr(tool.name, "symbol", err, paths), nil
+			depth, limit := intArg(req, "depth", 1), intArg(req, "limit", 100)
+			run := func(ref string) (rank.ImpactResult, error) {
+				seed, err := rank.ResolveSeed(store, ref)
+				if err != nil {
+					return rank.ImpactResult{}, err
+				}
+				res, err := query(store, seed, depth, limit)
+				if err != nil {
+					return rank.ImpactResult{}, err
+				}
+				res.Note = rank.SeedNote(store, ref, res)
+				res.MapPaths(paths)
+				return res, nil
 			}
-			res, err := query(store, seed, intArg(req, "depth", 1), intArg(req, "limit", 100))
-			if err != nil {
-				return seedErr(tool.name, "symbol", err, paths), nil
+			wrap := func(res rank.ImpactResult) any {
+				return map[string]any{"symbol": sym, "result": res, "warnings": mergeWarnings(openWarnings, takeFedWarnings(store))}
 			}
-			res.Note = rank.SeedNote(store, sym, res)
-			res.MapPaths(paths)
-			return jsonResult(map[string]any{"symbol": sym, "result": res, "warnings": mergeWarnings(openWarnings, takeFedWarnings(store))})
+			return impactOrPick(store, tool.name, sym, limit, paths, run, wrap), nil
 		})
 	}
 
@@ -322,19 +337,11 @@ func registerTools(s *server.MCPServer, opts Options) {
 			return seedErr("shortest_path", "from", err, paths), nil
 		}
 		defer closeFn()
-		from, err := rank.ResolveSeed(store, fromArg)
-		if err != nil {
-			return seedErr("shortest_path", "from", err, paths), nil
+		errRes, res, note := pathOrPick(store, fromArg, toArg, intArg(req, "max_hops", 8), paths)
+		if errRes != nil {
+			return errRes, nil
 		}
-		to, err := rank.ResolveSeed(store, toArg)
-		if err != nil {
-			return seedErr("shortest_path", "to", err, paths), nil
-		}
-		res, err := rank.ShortestPath(store, from, to, intArg(req, "max_hops", 8))
-		if err != nil {
-			return seedErr("shortest_path", "from", err, paths), nil
-		}
-		return jsonResult(map[string]any{"path": res, "warnings": mergeWarnings(openWarnings, takeFedWarnings(store))})
+		return withNote(mustJSON(map[string]any{"path": res, "warnings": mergeWarnings(openWarnings, takeFedWarnings(store))}), note), nil
 	})
 
 	searchGraph := mcp.NewTool("search_graph",
@@ -380,12 +387,14 @@ func registerTools(s *server.MCPServer, opts Options) {
 			return seedErr("resolve_api", "query", err, paths), nil
 		}
 		defer closeFn()
-		res, err := rank.ResolveAPI(store, q)
-		if err != nil {
-			return seedErr("resolve_api", "query", err, paths), nil
-		}
-		res.Warnings = mergeWarnings(openWarnings, takeFedWarnings(store))
-		return jsonResult(res.Brief(paths))
+		return answerOrPick(store, "resolve_api", "query", q, paths, func(q string) (any, error) {
+			res, err := rank.ResolveAPI(store, q)
+			if err != nil {
+				return nil, err
+			}
+			res.Warnings = mergeWarnings(openWarnings, takeFedWarnings(store))
+			return res.Brief(paths), nil
+		}), nil
 	})
 
 

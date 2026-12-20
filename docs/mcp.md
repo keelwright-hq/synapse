@@ -104,12 +104,16 @@ What these three walk, and how Swift calls through typed values resolve:
 
 Every `symbol`, `from` and `to` argument also takes a route (`/api/orders`,
 `GET /api/orders/{id}`, a full URL) or a string constant's value. When a name
-matches several nodes and none is the only production match, the tool returns
-an error listing up to 10 ranked candidates with their `repo://` IDs and the
-call to make again ("Call affected again with symbol set to one of these
-refs"); `resolve_api` lists operations the same way. A name that matches
-nothing lists declarations with the same name in another case, or with the
-last part of a qualified name; with none, the error points to `search_graph`.
+matches several nodes (up to 10), or none but a close declaration, the tool
+answers instead of failing. Copies of one type in several members (same name
+and same base types) are merged for `affected` and `dependencies`; methods are
+never merged. Otherwise the answer is for one match: production before tests,
+types before their constructors and files, then the match with the most
+dependency edges. A text block before the JSON names the match used and lists
+the others with their `repo://` refs and the call to make. `shortest_path`
+tries up to 3 matches per end and names the ones its path uses. With more than
+10 matches, or no close declaration, the tool returns an error that lists
+candidates, or names that contain the query.
 A name can carry its namespace or package (`eShop.Services.ICatalogService`,
 or the end of it, `Services.ICatalogService`): it matches a declaration whose
 file declares that namespace (C#, Java, Kotlin, Go, PHP; a namespace split

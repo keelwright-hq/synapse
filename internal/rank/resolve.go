@@ -20,6 +20,8 @@ type Candidate struct {
 	Line int          `json:"line,omitempty"`
 	// Test marks test, mock or fixture code (a mock route, a file under test/).
 	Test bool `json:"test,omitempty"`
+	// ctor marks a constructor listed with its own type (see PickSeeds).
+	ctor bool
 }
 
 // Ref is what to pass back as a seed to pick this candidate: its repo:// URI,
@@ -37,7 +39,13 @@ const maxCandidates = 10
 // WriteCandidates writes one numbered line per candidate: the ref to pass
 // back, then kind, path and line.
 func WriteCandidates(b *strings.Builder, cands []Candidate) {
+	WriteCandidatesFrom(b, cands, 1)
+}
+
+// WriteCandidatesFrom is WriteCandidates numbered from start.
+func WriteCandidatesFrom(b *strings.Builder, cands []Candidate, start int) {
 	for i, c := range cands {
+		i += start - 1
 		where := c.Path
 		if c.Line > 0 {
 			where = fmt.Sprintf("%s:%d", c.Path, c.Line)
