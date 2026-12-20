@@ -403,6 +403,11 @@ func (idx *Indexer) Run(root string, opts Options) (Stats, error) {
 			stats.Errors++
 			log.Error("index resolve messages failed", "err", err)
 		}
+		if err := idx.resolveGRPC(log); err != nil {
+			errs = append(errs, fmt.Errorf("resolve grpc: %w", err))
+			stats.Errors++
+			log.Error("index resolve grpc failed", "err", err)
+		}
 	}
 
 	stats.Unsupported = unsupported
@@ -528,7 +533,7 @@ func ownedNodeIDs(res parse.Result) []graph.NodeID {
 // extractor starts recording props that index-time resolution needs, so an
 // upgraded binary re-parses files whose content did not change instead of
 // resolving against nodes that lack those props.
-const extractVersion = "2026-12-csharp-http-typed-clients"
+const extractVersion = "2026-12-csharp-grpc-calls"
 
 func hashFile(path string) (string, error) {
 	f, err := os.Open(path)

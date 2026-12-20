@@ -374,6 +374,11 @@ func runWorkspaceIndex(cmd *cobra.Command) error {
 		return fmt.Errorf("index workspace messages: %w", err)
 	}
 	logger.Info("workspace messages linked", "triggers_edges", msgEdges)
+	grpcEdges, err := index.LinkWorkspaceGRPC(wsMembers, overlay)
+	if err != nil {
+		return fmt.Errorf("index workspace grpc: %w", err)
+	}
+	logger.Info("workspace grpc linked", "call_edges", grpcEdges)
 
 	var degraded []string
 	for _, m := range members {

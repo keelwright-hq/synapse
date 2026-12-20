@@ -1,0 +1,9 @@
+# A generated C# gRPC client in webapp (Basket.BasketClient, through a using
+# alias) and the server that overrides the RPCs in basket-api
+# (BasketService : Basket.BasketBase). Synthetic code.
+version: 1
+repos:
+  - name: basket-api
+    path: basket-api
+  - name: webapp
+    path: webapp
