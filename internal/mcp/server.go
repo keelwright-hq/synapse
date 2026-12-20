@@ -324,6 +324,7 @@ func registerTools(s *server.MCPServer, opts Options) {
 					return rank.ImpactResult{}, err
 				}
 				res.Note = rank.SeedNote(store, ref, res)
+				res.AddSites(paths)
 				res.MapPaths(paths)
 				return res, nil
 			}

@@ -130,6 +130,20 @@ absolute path leaves nothing to join. `repo` still names the member; node IDs
 and `repo://` URIs keep member-relative paths. `shortest_path` steps still
 print member-relative paths.
 
+**Use sites.** Each symbol in `affected` and `dependencies` has `line` (where
+it is declared) and, when the use is written by name, `at` and `code`: the
+line of the call, reference or message send and its text (trimmed, at most
+160 bytes). In `affected` the line is in the listed symbol; in `dependencies`
+it is in the caller, which `in` names when it is not the seed. For a
+`triggers` edge it is the first line that names the message type, else the
+`Send`/`Publish` call. In the q5 eShop bench, agents read files to cite the
+call (`_database.KeyDeleteAsync`, the event a handler receives) after
+Synapse had already found the method. The site is the first matching line
+in the declaration, so a method that calls the same name twice shows the
+first call. Hops across an API contract (`calls_api`, `handled_by`) carry no
+site. On eShop this adds 16% to 41% to these answers (for example
+`dependencies CheckoutAsync` at depth 5: 14,274 to 20,187 characters).
+
 **Short nodes.** `search_graph` and `resolve_api` return each node as `ref`
 (the `repo://` URI or ID to pass back), `kind`, `name`, `repo`, `path`,
 `line`, `end_line`, `test`, and only these props when set: `method`, `path`,

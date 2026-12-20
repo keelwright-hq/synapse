@@ -428,6 +428,9 @@ func runImpactQuery(cmd *cobra.Command, symbol string, query func(graph.Store, g
 			if sym.Line > 0 {
 				name = fmt.Sprintf("%s L%d", sym.Name, sym.Line)
 			} // else module-level code
+			if sym.Event != "" {
+				name += " (" + sym.Event + ")"
+			}
 			byEdge[sym.Edge] = append(byEdge[sym.Edge], name)
 		}
 		groups := make([]string, 0, len(edges))
