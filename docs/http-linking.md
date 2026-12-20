@@ -117,7 +117,14 @@ Calls are matched by the binder, in `synapse index` (one repo) and
 2. **Declared:** if the call's tokens name a `base_env` variable of exactly one
    member, the call targets that member. Its `gateway_prefix` is stripped from
    the tail. The edge has `provenance=EXTRACTED`, `match=declared_env`.
-3. **Inferred:** if no member is declared for the tokens, the tail is matched
+3. **Host:** a C# call whose base URL's host is a workspace member's name
+   (Aspire `https+http://ordering-api`, set on a typed client through
+   `AddHttpClient<T>` in any file of the same member) targets that member,
+   even when another member serves the same path. The edge has
+   `provenance=EXTRACTED`, `match=host`. A declared `base_env` (step 2) wins.
+   A host that is not a member name (a DNS name, `localhost:5001`) is
+   ignored.
+4. **Inferred:** if no member is declared for the tokens, the tail is matched
    against every member's routes.
    - It needs at least two specific path segments (`api`, `v1`, `health` and the
      like don't count), or one when the client wrote an absolute URL
