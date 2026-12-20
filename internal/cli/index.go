@@ -294,6 +294,11 @@ func runWorkspaceIndex(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
+	return indexWorkspace(cmd, ws, dataDir)
+}
+
+// indexWorkspace indexes every member of ws into dataDir and binds them.
+func indexWorkspace(cmd *cobra.Command, ws *config.Workspace, dataDir string) error {
 	logger := slog.New(slog.NewTextHandler(cmd.ErrOrStderr(), &slog.HandlerOptions{
 		Level: slog.LevelInfo,
 	}))

@@ -78,7 +78,15 @@ func explainUndeclared(members []*httpMember, self *httpMember, method string, t
 		need = 1
 	}
 	if specificSegments(tail) < need {
-		return UnlinkedDynamicPath, nil
+		// Name the members that would serve it, so triage can tell a
+		// generic helper from a short path to a real route.
+		var near []string
+		for _, hm := range members {
+			if hm != self && routeCandidates(hm.routes, hm.common, method, tail, 0) > 0 {
+				near = append(near, hm.m.Name)
+			}
+		}
+		return UnlinkedDynamicPath, near
 	}
 	selfServes := false
 	var owners, tied []string
