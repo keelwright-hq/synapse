@@ -141,6 +141,7 @@ func TestApplyTypedClientBase(t *testing.T) {
 		"TYPEDCLIENT_ORDERINGSERVICE": "https+http://ordering-api",
 		"TYPEDCLIENT_CATALOGSERVICE":  "http://catalog:8080/api/v2/",
 		"TYPEDCLIENT_ENVSERVICE":      "relative/",
+		"TYPEDCLIENT_NOSLASHSERVICE":  "http://catalog:8080/api/v2",
 	}
 	cases := []struct {
 		tokens     []string
@@ -149,7 +150,12 @@ func TestApplyTypedClientBase(t *testing.T) {
 		wantTail   string
 	}{
 		{[]string{"TYPEDCLIENT_ORDERINGSERVICE"}, "/api/Orders", "//,HOST_ORDERING_API", "/api/Orders"},
+		// Relative call path ("items"): appended to the base path.
 		{[]string{"TYPEDCLIENT_CATALOGSERVICE"}, "/items", "//,HOST_CATALOG", "/api/v2/items"},
+		// Rooted call path ("/items"): the base's path is dropped.
+		{[]string{"TYPEDCLIENT_CATALOGSERVICE", "TYPEDCLIENT__ROOTED"}, "/items", "//,HOST_CATALOG", "/items"},
+		// Base without a trailing slash: a relative path replaces its last segment.
+		{[]string{"TYPEDCLIENT_NOSLASHSERVICE"}, "/items", "//,HOST_CATALOG", "/api/items"},
 		{[]string{"TYPEDCLIENT_ENVSERVICE"}, "/x", "", "/x"},
 		{[]string{"TYPEDCLIENT_UNKNOWN"}, "/x", "", "/x"},
 		{[]string{"ORDERS_URL"}, "/x", "ORDERS_URL", "/x"},

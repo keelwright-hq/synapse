@@ -876,7 +876,12 @@ func (idx *Indexer) typedClientBases() (map[string]string, error) {
 func applyTypedClientBase(typed map[string]string, tokens []string, tail string) ([]string, string) {
 	var out []string
 	base := ""
+	rooted := false
 	for _, t := range tokens {
+		if t == parse.TypedClientRootedToken {
+			rooted = true
+			continue
+		}
 		if strings.HasPrefix(t, parse.TypedClientPrefix) {
 			if b, ok := typed[t]; ok {
 				base = b
@@ -893,9 +898,19 @@ func applyTypedClientBase(typed map[string]string, tokens []string, tail string)
 		if i := strings.LastIndexByte(host, ':'); i >= 0 {
 			host = host[:i] // port
 		}
-		basePath = strings.Trim(basePath, "/")
-		if basePath != "" {
-			tail = parse.NormalizeHTTPPath("/" + basePath + tail)
+		// HttpClient resolves the call against the base as a URI
+		// reference: a path starting with "/" keeps only the base's host;
+		// a relative one replaces the base path's last segment unless the
+		// base ends with "/".
+		if !rooted {
+			if i := strings.LastIndexByte(basePath, '/'); i >= 0 {
+				basePath = basePath[:i]
+			} else {
+				basePath = ""
+			}
+			if basePath = strings.Trim(basePath, "/"); basePath != "" {
+				tail = parse.NormalizeHTTPPath("/" + basePath + tail)
+			}
 		}
 		out = []string{parse.AbsoluteURLToken}
 		if host != "" {

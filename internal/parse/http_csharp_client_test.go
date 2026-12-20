@@ -174,3 +174,28 @@ public class Jobs
 		t.Fatalf("got:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+// A readonly instance field belongs to its class: two typed clients in one
+// file that both name remoteServiceBaseUrl keep their own paths.
+func TestHTTPCSharpClientReadonlyFieldPerClass(t *testing.T) {
+	src := `namespace WebApp;
+public class OrderingService(HttpClient httpClient)
+{
+    private readonly string remoteServiceBaseUrl = "/api/Orders/";
+    public Task List() => httpClient.GetAsync(remoteServiceBaseUrl);
+}
+public class BasketService(HttpClient httpClient)
+{
+    private readonly string remoteServiceBaseUrl = "/api/Basket/";
+    public Task Get() => httpClient.GetAsync(this.remoteServiceBaseUrl);
+}
+`
+	want := []string{
+		"method:Services.cs#BasketService.Get() http_calls direct|||GET|TYPEDCLIENT_BASKETSERVICE;TYPEDCLIENT__ROOTED|/api/Basket||10",
+		"method:Services.cs#OrderingService.List() http_calls direct|||GET|TYPEDCLIENT_ORDERINGSERVICE;TYPEDCLIENT__ROOTED|/api/Orders||5",
+	}
+	got := httpProps(t, "Services.cs", src)
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("got:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
