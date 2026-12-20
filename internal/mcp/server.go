@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -73,7 +74,7 @@ func New(opts Options) *server.MCPServer {
 		buildinfo.Version,
 		server.WithToolCapabilities(false),
 		server.WithResourceCapabilities(true, false),
-		server.WithInstructions(Instructions),
+		server.WithInstructions(instructionsFor(opts)),
 	)
 	registerTools(s, opts)
 	registerResources(s, opts)
@@ -86,13 +87,30 @@ func New(opts Options) *server.MCPServer {
 // half of the bench/harness/agent_run.py runs (SYN-143). Every character here
 // is paid on every run: keep it short.
 const Instructions = `Synapse indexes this code's calls, imports, type uses, HTTP routes and events, across all workspace repos. For how code connects, call it before Grep or Read: one call replaces a grep-and-read loop.
-- who calls, uses or breaks if X changes: affected
+- who calls, uses or breaks if X changes; who handles an event or command: affected
 - what X calls or needs: dependencies
 - how A reaches B: shortest_path
 - code to read around X: get_neighborhood
 - which services serve or call an API: resolve_api
 - find a name: search_graph
 Results give paths and lines; Read only those. Grep for text (strings, comments, config).`
+
+// servicesInstruction is added to Instructions in workspace mode, where the
+// services tool exists.
+const servicesInstruction = "\n- which services a service calls or is called by (HTTP, gRPC, events), with handlers: services"
+
+// instructionsFor returns the instructions for a server with these options.
+func instructionsFor(opts Options) string {
+	if len(opts.RepoRoots) == 0 {
+		return Instructions
+	}
+	// Before the closing "Results give paths..." line.
+	i := strings.Index(Instructions, "\nResults give")
+	if i < 0 {
+		return Instructions + servicesInstruction
+	}
+	return Instructions[:i] + servicesInstruction + Instructions[i:]
+}
 
 // symbolArg describes every argument that names a graph node.
 const symbolArg = "Name, Ns.Type, repo:// URI, route (GET /x) or constant value"
@@ -275,7 +293,7 @@ func registerTools(s *server.MCPServer, opts Options) {
 		name, desc string
 		query      func(graph.Store, graph.NodeID, int, int) (rank.ImpactResult, error)
 	}{
-		{"affected", "Who calls, uses or breaks if a symbol or route changes: callers (also over HTTP), event senders, references, subclasses, implementers; grouped by file with lines. A type includes its members", rank.Affected},
+		{"affected", "Who calls, uses or breaks if a symbol or route changes: callers (also over HTTP), handlers of an event or command and its senders, references, subclasses, implementers; grouped by file with lines. A type includes its members", rank.Affected},
 		{"dependencies", "What a symbol or route calls (also over HTTP), sends events to, references, inherits or implements; grouped by file with lines. A function includes its closures", rank.Dependencies},
 	} {
 		query := tool.query
@@ -398,7 +416,55 @@ func registerTools(s *server.MCPServer, opts Options) {
 		}), nil
 	})
 
+	if len(opts.RepoRoots) > 0 {
+		registerServices(s, opts, paths)
+	}
+}
 
+// registerServices adds the services tool (workspace mode only): query
+// services --calls-from / --consumers-of. In the q5 eShop bench, the two
+// breadth questions (which events ordering-api publishes and who handles
+// them; who sends it events) had no MCP route and agents grepped.
+func registerServices(s *server.MCPServer, opts Options, paths rank.PathMapper) {
+	tool := mcp.NewTool("services",
+		mcp.WithDescription("Workspace members a member calls, or that call it, over HTTP, gRPC, events and MediatR: each call site, route, event and handler"),
+		readOnly(),
+		mcp.WithString("member", mcp.Required(), mcp.Description("Workspace member name")),
+		mcp.WithString("direction", mcp.Description("calls (default): what it calls and which handlers its events reach; callers: who calls it or sends it events")),
+	)
+	s.AddTool(tool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		member, err := req.RequireString("member")
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		if _, ok := opts.RepoRoots[member]; !ok {
+			names := make([]string, 0, len(opts.RepoRoots))
+			for n := range opts.RepoRoots {
+				names = append(names, n)
+			}
+			sort.Strings(names)
+			return mcp.NewToolResultError(fmt.Sprintf("No workspace member %q. Call services again with member set to one of: %s", member, strings.Join(names, ", "))), nil
+		}
+		store, openWarnings, closeFn, err := opts.acquireSession()
+		if err != nil {
+			return toolErr(err), nil
+		}
+		defer closeFn()
+		var res rank.ServiceResult
+		switch dir := req.GetString("direction", "calls"); dir {
+		case "calls", "":
+			res, err = rank.ServiceCalls(store, member)
+		case "callers":
+			res, err = rank.ServiceConsumers(store, member, 1)
+		default:
+			return mcp.NewToolResultError(fmt.Sprintf("direction %q: use calls or callers", dir)), nil
+		}
+		if err != nil {
+			return toolErr(err), nil
+		}
+		res.MapPaths(paths)
+		return jsonResult(map[string]any{"result": res, "warnings": mergeWarnings(openWarnings, takeFedWarnings(store))})
+	})
 }
 
 func registerResources(s *server.MCPServer, opts Options) {

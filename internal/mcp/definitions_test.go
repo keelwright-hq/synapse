@@ -16,6 +16,11 @@ import (
 // characters with no instructions before SYN-143. Raise it only on purpose.
 const definitionBudget = 4600
 
+// workspaceDefinitionBudget is the same cap in workspace mode, which adds the
+// services tool and its instruction line (q5 eShop bench: the breadth
+// questions had no MCP route).
+const workspaceDefinitionBudget = 5200
+
 type toolDef struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description"`
@@ -28,7 +33,12 @@ type toolDef struct {
 
 func loadDefinitions(t *testing.T) (string, []toolDef) {
 	t.Helper()
-	s := mcpserver.New(mcpserver.Options{Store: memory.New(), RootDir: "."})
+	return loadDefinitionsWith(t, mcpserver.Options{Store: memory.New(), RootDir: "."})
+}
+
+func loadDefinitionsWith(t *testing.T, opts mcpserver.Options) (string, []toolDef) {
+	t.Helper()
+	s := mcpserver.New(opts)
 	var initMsg struct {
 		Result struct {
 			Instructions string `json:"instructions"`
@@ -52,6 +62,16 @@ func loadDefinitions(t *testing.T) (string, []toolDef) {
 
 func TestDefinitionsFitBudget(t *testing.T) {
 	instr, tools := loadDefinitions(t)
+	checkBudget(t, instr, tools, definitionBudget)
+	instr, tools = loadDefinitionsWith(t, mcpserver.Options{Store: memory.New(), RootDir: ".", RepoRoots: map[string]string{"a": "a"}})
+	checkBudget(t, instr, tools, workspaceDefinitionBudget)
+	if !strings.Contains(instr, ": services") {
+		t.Fatalf("workspace instructions do not name services: %q", instr)
+	}
+}
+
+func checkBudget(t *testing.T, instr string, tools []toolDef, definitionBudget int) {
+	t.Helper()
 	size := len(instr)
 	for _, tool := range tools {
 		b, _ := json.Marshal(map[string]any{"name": tool.Name, "description": tool.Description, "input_schema": tool.InputSchema})

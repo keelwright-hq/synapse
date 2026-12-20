@@ -82,11 +82,12 @@ read-only.
 
 | Tool | Answers |
 |------|---------|
-| `affected` | Who calls, uses or breaks if a symbol or route changes: callers (also over HTTP), event senders, references, subclasses and implementers, grouped by file (a type includes its members; a nested function's use also counts for the function that defines it) |
+| `affected` | Who calls, uses or breaks if a symbol or route changes: callers (also over HTTP), handlers of an event or command and its senders, references, subclasses and implementers, grouped by file (a type includes its members; a nested function's use also counts for the function that defines it) |
 | `dependencies` | What a symbol or route calls (also over HTTP), sends events to, references, inherits or implements, grouped by file (a function includes its nested functions and closures) |
 | `shortest_path` | Fewest-hop chain from one symbol to another |
 | `get_neighborhood` | Ranked callers, callees and related code with optional depth/budget/`explain`. Unresolved calls (builtins, library calls) are named in `external`, not listed as hits, unless `include_external` is true |
 | `resolve_api` | Handlers (`providers`) and callers (`consumers`) of an API operation: HTTP routes found in code, OpenAPI, GraphQL, gRPC. Nodes come in the short form below |
+| `services` | Workspace mode only. The members a member calls (`direction: calls`, the default) or that call it (`callers`) over HTTP, gRPC, events and MediatR messages, with each site: caller file and line, route, event and handler file (absolute paths). Same answer as `synapse query services --calls-from` / `--consumers-of` with every site. Depth 1 only; `--endpoint` has no MCP form yet |
 | `search_graph` | Nodes whose name (any case) or id contains a substring, best match first: `{results, total, truncated}`. Nodes come in the short form below |
 | `get_symbol` | One node by name, `repo://` URI or id |
 | `docs_for_symbol` | Doc edges + `props.doc` snippets for a symbol, route path or constant value; Markdown that quotes the value counts (`source: "text"` when found by text search, which also covers other workspace members) |
