@@ -310,11 +310,6 @@ func LinkWorkspaceTypes(members []WorkspaceMember, overlay graph.Store) (Workspa
 						if !ok {
 							continue
 						}
-						for _, own := range cm.types[name] {
-							if err := cm.Store.DeleteEdge(user.ID, own.ID, spec.typ); err != nil && err != graph.ErrNotFound {
-								return stats, err
-							}
-						}
 						added, err := w.put(user, rt.node, spec.typ, map[string]string{
 							parse.PropProvenance: parse.ProvenanceInferred,
 							"match":              "cs_type",
@@ -324,6 +319,17 @@ func LinkWorkspaceTypes(members []WorkspaceMember, overlay graph.Store) (Workspa
 						}
 						if added {
 							stats.TypeEdges++
+						}
+						// Drop the member's own edge only once the overlay
+						// holds the replacement: a node without a repo://
+						// URI gets none and keeps the edge it has.
+						if !w.has(user, rt.node, spec.typ) {
+							continue
+						}
+						for _, own := range cm.types[name] {
+							if err := cm.Store.DeleteEdge(user.ID, own.ID, spec.typ); err != nil && err != graph.ErrNotFound {
+								return stats, err
+							}
 						}
 						continue
 					}

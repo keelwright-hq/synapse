@@ -155,3 +155,36 @@ func TestLinkWorkspaceTypesPrefersUsingOverOwnSameNameType(t *testing.T) {
 		}
 	}
 }
+
+// Without a repo:// URI the user gets no overlay edge, so it keeps its own.
+func TestLinkWorkspaceTypesKeepsOwnEdgeWithoutURI(t *testing.T) {
+	domainRoot, apiRoot := t.TempDir(), t.TempDir()
+	writeFile(t, domainRoot, "Order.cs", csDomainOrder)
+	writeFile(t, apiRoot, "Queries/OrderViewModel.cs", csReadOrder)
+	writeFile(t, apiRoot, "GlobalUsings.cs", csGlobalUsings)
+	writeFile(t, apiRoot, "Commands/CreateHandler.cs", csCreateHandler)
+	var members []index.WorkspaceMember
+	for _, m := range []struct{ name, root string }{{"domain", domainRoot}, {"api", apiRoot}} {
+		s := memory.New()
+		if _, err := index.New(s).Run(m.root, index.Options{Repo: m.name}); err != nil {
+			t.Fatal(err)
+		}
+		members = append(members, index.WorkspaceMember{Name: m.name, Store: s})
+	}
+	api := members[1].Store
+	handle := graph.NodeID("method:Commands/CreateHandler.cs#CreateHandler.Handle()")
+	n, err := api.GetNode(handle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(n.Props, "repo_uri")
+	if err := api.PutNode(n); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := index.LinkWorkspaceTypes(members, memory.New()); err != nil {
+		t.Fatal(err)
+	}
+	if got := edgeTargets(t, api, handle, parse.EdgeReferences); !got["type:Queries/OrderViewModel.cs#Order"] {
+		t.Fatalf("edge dropped with no overlay replacement: %v", got)
+	}
+}
