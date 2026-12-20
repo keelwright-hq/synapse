@@ -139,3 +139,34 @@ func (e *AmbiguousError) MapPaths(m PathMapper) {
 		e.Candidates[i].Path = m.Map(repoOfURI(e.Candidates[i].URI), e.Candidates[i].Path)
 	}
 }
+
+// MapPaths rewrites every site path in r with m: the caller's file under its
+// member, the route and handler files under the member they are in.
+func (r *ServiceResult) MapPaths(m PathMapper) {
+	if m == nil {
+		return
+	}
+	for i := range r.Services {
+		l := &r.Services[i]
+		for j := range l.Sites {
+			st := &l.Sites[j]
+			// The far end (route or handler) is in the linked member for
+			// calls, in the queried member for callers.
+			end := l.Repo
+			if r.Direction != "calls" {
+				end = r.Member
+			}
+			// Map turns "" into the member directory: leave empty fields
+			// empty (a message site has no route file, an HTTP site no
+			// handler file).
+			for _, f := range []struct {
+				repo string
+				p    *string
+			}{{st.Repo, &st.Path}, {end, &st.RouteFile}, {end, &st.HandlerFile}} {
+				if *f.p != "" {
+					*f.p = m.Map(f.repo, *f.p)
+				}
+			}
+		}
+	}
+}

@@ -14,6 +14,17 @@
   name still gets the most connected match. The symbol argument description
   grows by 104 characters over all tools, in workspace mode only.
 
+- **MCP `services` tool** (workspace mode). Agents can now ask which members
+  a member calls, or which call it, over HTTP, gRPC, events and MediatR,
+  with every call site, event and handler file: the answer of
+  `query services --calls-from` / `--consumers-of`. On dotnet/eShop at
+  f75cb1d, `services {"member":"ordering-api"}` lists all 12 handler files of
+  the events ordering-api publishes, and `direction: "callers"` all 3
+  publishers that send it events (7,256 and 9,907 characters). The
+  `affected` description and the server instructions now mention handlers.
+  This adds 616 characters to the tool definitions in workspace mode and
+  67 in single-repo mode. Not yet: `--depth` above 1 and `--endpoint`.
+
 - **`triggers` results name the message** (C#, JavaScript, TypeScript). A
   symbol that `affected` or `dependencies` reaches over a `triggers` edge now
   carries `event`, the event or MediatR request type the edge stands for; the
