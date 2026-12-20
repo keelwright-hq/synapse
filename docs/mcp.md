@@ -116,7 +116,9 @@ tries up to 3 matches per end and names the ones its path uses. With more than
 candidates, or names that contain the query.
 In a workspace, a name can say which member it means: `webapp:CheckoutAsync`,
 or a member or project folder name in front (`WebApp.CheckoutAsync`,
-`Ordering.API.CreateOrderAsync`; case, dots and dashes are ignored). The
+`Ordering.API.CreateOrderAsync`; case, dots and dashes are ignored, and a
+name two members share after that, such as `web-app` and `webapp`, names
+neither). The
 `member:Name` form is looked up in that member first; a dotted prefix is
 used only when the whole name does not resolve, since it may be a namespace.
 Within the member the rules above apply. In the q5 eShop bench the most

@@ -29,12 +29,32 @@ func newMemberNames(roots map[string]string) memberNames {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	for _, name := range names {
-		for _, alias := range []string{name, filepath.Base(roots[name])} {
-			if k := normMember(alias); k != "" {
-				if _, taken := mn[k]; !taken {
-					mn[k] = name
-				}
+	// Member names first, then folder names; a key two members share
+	// (web-app and webapp) names neither, so the lookup falls back to the
+	// plain name instead of guessing.
+	clash := map[string]bool{}
+	for _, pass := range []func(string) string{
+		func(name string) string { return name },
+		func(name string) string { return filepath.Base(roots[name]) },
+	} {
+		added := map[string]string{}
+		for _, name := range names {
+			k := normMember(pass(name))
+			if k == "" {
+				continue
+			}
+			if _, done := mn[k]; done || clash[k] {
+				continue // set by member names, or already a clash
+			}
+			if other, ok := added[k]; ok && other != name {
+				clash[k] = true
+				continue
+			}
+			added[k] = name
+		}
+		for k, name := range added {
+			if !clash[k] {
+				mn[k] = name
 			}
 		}
 	}
