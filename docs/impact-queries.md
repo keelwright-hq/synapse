@@ -141,7 +141,11 @@ declares it in a namespace the file can see: a `using` in the file, a
 A call through a field, property or parameter of that type (`_store.Find(id)`
 with `ITenantStore _store`) links to the type's method, and for an interface,
 abstract or virtual method also to the implementations in that member
-(`calls_impl`).
+(`calls_impl`). A local typed by `var` from a call
+(`var order = await _orders.GetAsync(id)`) takes the declared return type of
+the called method (`T`, or `Task<T>` and `ValueTask<T>` when awaited), also
+when the method or its return type is in another member;
+`order.SetPaidStatus()` then links like a call through a field.
 
 A C# type that no indexed file declares, such as an interface from a NuGet
 package, gets one external node, `type:external#IPeopleClient`, with no file.

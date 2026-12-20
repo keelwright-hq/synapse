@@ -349,6 +349,7 @@ func linkWorkspaceCalls(cm *csWorkspaceMember, resolve func(*csWorkspaceMember, 
 	added := 0
 	for _, caller := range cm.callers {
 		argLists := parseCallArgs(caller.Props[parse.PropCallArgs])
+		locals := remoteFactoryLocals(cm, caller, argLists, resolve)
 		for _, callee := range strings.Split(caller.Props[propCallees], ",") {
 			callee = strings.TrimSpace(callee)
 			qualifier, method := splitCalleeQualifier(callee)
@@ -360,14 +361,16 @@ func linkWorkspaceCalls(cm *csWorkspaceMember, resolve func(*csWorkspaceMember, 
 			if strings.Contains(recv, ".") {
 				continue
 			}
-			types := varTypes(caller, recv, viaSelf, cm.propTypes, cm.hier)
-			if len(types) != 1 {
-				continue
-			}
-			typ := csBareTypeName(types[0])
-			rt, ok := resolve(cm, caller.Path, typ)
-			if !ok {
-				continue
+			rt, ok := locals[recv]
+			if viaSelf || !ok {
+				types := varTypes(caller, recv, viaSelf, cm.propTypes, cm.hier)
+				if len(types) != 1 {
+					continue
+				}
+				typ := csBareTypeName(types[0])
+				if rt, ok = resolve(cm, caller.Path, typ); !ok {
+					continue
+				}
 			}
 			targets := rt.member.methods[rt.node.Name]
 			var named []graph.Node
@@ -445,6 +448,123 @@ func linkWorkspaceCalls(cm *csWorkspaceMember, resolve func(*csWorkspaceMember, 
 		}
 	}
 	return added, nil
+}
+
+// remoteFactoryLocals types the `var x = recv.Method()` locals of caller
+// (`var order = await _orders.GetAsync(id)`) whose type the member's own index
+// cannot see: the method's declared return type (T, or Task<T> and
+// ValueTask<T> when awaited) names a type another member declares. The
+// method is found on the receiver's type, in this member or another, and
+// every overload the call can reach must return the same type. The return
+// type name is read where the method is declared, so the caller's file need
+// not import its namespace. Entries resolve in source order, so a later
+// `var y = x.Other()` can use x.
+func remoteFactoryLocals(cm *csWorkspaceMember, caller graph.Node, argLists map[string][][]string, resolve func(*csWorkspaceMember, string, string) (remoteType, bool)) map[string]remoteType {
+	raw := caller.Props[parse.PropVarCalls]
+	if raw == "" {
+		return nil
+	}
+	declared := map[string][]string{}
+	addVarTypes(declared, caller.Props[parse.PropVarTypes])
+	out := map[string]remoteType{}
+	for _, entry := range strings.Split(raw, ",") {
+		name, callee, ok := strings.Cut(entry, "=")
+		if !ok || name == "" || callee == "" || len(declared[name]) > 0 {
+			continue
+		}
+		if _, done := out[name]; done {
+			continue
+		}
+		awaited := strings.HasPrefix(callee, "await:")
+		callee = strings.TrimPrefix(callee, "await:")
+		qualifier, method := splitCalleeQualifier(callee)
+		if method == "" {
+			continue
+		}
+		// owner declares the receiver's type, named typ.
+		var owner *csWorkspaceMember
+		var typ string
+		viaSelf := strings.HasPrefix(qualifier, "this.")
+		recv := strings.TrimPrefix(qualifier, "this.")
+		switch {
+		case qualifier == "":
+			owner, typ = cm, methodReceiver(caller)
+		case strings.Contains(recv, "."):
+			continue
+		default:
+			if rt, ok := out[recv]; ok && !viaSelf {
+				owner, typ = rt.member, rt.node.Name
+				break
+			}
+			types := varTypes(caller, recv, viaSelf, cm.propTypes, cm.hier)
+			if len(types) == 0 && !viaSelf {
+				types = []string{recv} // a static call: Type.Create()
+			}
+			if len(types) != 1 {
+				continue
+			}
+			typ = csBareTypeName(types[0])
+			if len(cm.types[typ]) > 0 {
+				owner = cm
+			} else if rt, ok := resolve(cm, caller.Path, typ); ok {
+				owner, typ = rt.member, rt.node.Name
+			}
+		}
+		if owner == nil || typ == "" {
+			continue
+		}
+		var named []graph.Node
+		for _, m := range owner.methods[typ] {
+			if m.Name == method {
+				named = append(named, m)
+			}
+		}
+		named = narrowByArgCount(named, argLists[callee])
+		ret, decl := "", graph.Node{}
+		for i, m := range named {
+			r := m.Props[parse.PropReturns]
+			if i > 0 && r != ret {
+				ret = ""
+				break
+			}
+			ret, decl = r, m
+		}
+		if ret == "" || strings.HasPrefix(ret, "await:") != awaited {
+			continue
+		}
+		ret = csBareTypeName(strings.TrimPrefix(ret, "await:"))
+		if ret == "" || (owner == cm && len(cm.types[ret]) > 0) {
+			continue // this member's own index typed the local
+		}
+		if rt, ok := owner.declaredType(decl.Path, ret); ok {
+			out[name] = rt
+		} else if rt, ok := resolve(owner, decl.Path, ret); ok {
+			out[name] = rt
+		}
+	}
+	return out
+}
+
+// declaredType returns the one type named name that cm declares and that
+// code in file path can name: in a namespace the file sees, or in none.
+func (cm *csWorkspaceMember) declaredType(path, name string) (remoteType, bool) {
+	var hits []graph.Node
+	for _, t := range cm.types[name] {
+		nss := cm.namespaces[t.Path]
+		visible := len(nss) == 0 || len(cm.types[name]) == 1
+		for _, ns := range nss {
+			if cm.sees(path, ns) {
+				visible = true
+			}
+		}
+		if visible {
+			hits = append(hits, t)
+		}
+	}
+	if len(hits) != 1 {
+		return remoteType{}, false
+	}
+	return remoteType{member: cm, node: hits[0]}, true
 }
 
 // csBareTypeName strips nullable, array and generic parts and a namespace
