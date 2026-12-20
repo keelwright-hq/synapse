@@ -215,34 +215,23 @@ func messageLinks(members []msgMember) ([]*msgLink, int, error) {
 		}
 	}
 
+	// A message built where it is sent (`Send(new Ping())`) is that send,
+	// not also a publish by construction.
+	explicit := map[string]bool{}
+	for _, s := range sends {
+		if s.via != parse.MsgViaNew {
+			explicit[strconv.Itoa(s.member)+"\x00"+string(s.from.ID)+"\x00"+s.key] = true
+		}
+	}
+
 	links := map[[2]string]*msgLink{}
 	for _, s := range sends {
-		cands := receivers[s.key]
-		if s.via == parse.MsgViaNew {
-			// Constructing a message publishes it only to event handlers.
-			var events []msgReceiver
-			for _, r := range cands {
-				if r.kind == parse.MsgKindEvent {
-					events = append(events, r)
-				}
-			}
-			cands = events
-		}
-		if len(cands) == 0 {
+		if s.via == parse.MsgViaNew && explicit[strconv.Itoa(s.member)+"\x00"+string(s.from.ID)+"\x00"+s.key] {
 			continue
 		}
-		var own []msgReceiver
-		request := false
-		for _, r := range cands {
-			if r.kind == parse.MsgKindRequest {
-				request = true
-			}
-			if r.member == s.member {
-				own = append(own, r)
-			}
-		}
-		if request && len(own) > 0 {
-			cands = own
+		cands := sendTargets(receivers[s.key], s.member, s.via)
+		if len(cands) == 0 {
+			continue
 		}
 		for _, r := range cands {
 			if r.member == s.member && r.node.ID == s.from.ID {
@@ -489,4 +478,31 @@ func mentionsParam(key string, params []string) bool {
 func handlerName(key string) string {
 	outer, _ := splitTypeKey(key)
 	return outer
+}
+
+// sendTargets picks the receivers a send reaches by its kind: Send and
+// CreateStream go to request handlers, and to those in the sender's own
+// member when it has any; Publish goes to every event (notification)
+// handler, as does constructing a message (`new E(...)`). A request handler
+// never receives a Publish and an event handler never receives a Send.
+func sendTargets(all []msgReceiver, member int, via string) []msgReceiver {
+	want := parse.MsgKindRequest
+	if via == parse.MsgViaPublish || via == parse.MsgViaNew {
+		// Constructing a message publishes it only to event handlers.
+		want = parse.MsgKindEvent
+	}
+	var cands, own []msgReceiver
+	for _, r := range all {
+		if r.kind != want {
+			continue
+		}
+		cands = append(cands, r)
+		if r.member == member {
+			own = append(own, r)
+		}
+	}
+	if want == parse.MsgKindRequest && len(own) > 0 {
+		return own
+	}
+	return cands
 }
