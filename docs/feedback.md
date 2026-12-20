@@ -112,11 +112,42 @@ always given.
 
 Each guess carries its evidence as a comment. Nothing is applied.
 
+## Agent tool calls
+
+`synapse mcp` counts its own tool calls in `<data-dir>/usage.json`
+(`.synapse/usage.json` for one repo, the workspace `--data-dir` for a
+workspace). `feedback coverage` adds them up from its data dir and from
+`<member>/.synapse/usage.json` of each member, and writes one row per tool:
+
+| Column | Meaning |
+|---|---|
+| Calls | Tool calls |
+| Answered | Answers with items for the name as given |
+| Empty | Answers with no items (no callers, no hits, no path steps) |
+| Answered a picked match | The name matched several symbols, copies of one declaration, or none and the closest declaration was used; the answer says which |
+| Errors | Error results, listed below the table by kind: `error_not_found`, `error_ambiguous`, `error_no_path`, `error_args`, `error_other` |
+| After an error | The agent's next Synapse call within 5 minutes: the same tool (and how many of those did not fail), another Synapse tool, or none |
+
+The file holds tool names, outcome counts, answer sizes in buckets
+(`<1k` to `>=64k` characters), session count and the first and last day
+counted. It holds no query text, names or paths. Synapse sends it nowhere;
+it leaves the machine only inside a report you share.
+
+```bash
+synapse feedback usage            # print the counts for the repo in .
+synapse feedback usage --reset    # delete them
+synapse feedback coverage --no-usage   # leave them out of the report
+synapse mcp --no-usage            # or SYNAPSE_USAGE=off: do not count
+```
+
+The server sees only Synapse calls, so "none" after an error means the
+agent used another tool, such as Grep, or stopped; the counts cannot tell
+which.
+
 ## Not covered yet
 
 - Library and framework names.
 - Receivers left unresolved, by syntax (lambda parameter, `var` from an
   awaited call, field of interface type).
 - Interface methods outside C#, Swift and Clojure.
-- Sharing the report (`synapse feedback share`) and the local MCP counters
-  are planned separately.
+- Sharing the report (`synapse feedback share`) is planned separately.

@@ -139,6 +139,8 @@ func WriteMarkdown(w io.Writer, rep *Report) error {
 		p.cards(rep.Hints)
 	}
 
+	p.usage(rep.Usage)
+
 	if s := rep.Suggested; s != nil {
 		p.f("## Suggested synapse.yaml\n\n")
 		for _, g := range s.Guesses {

@@ -191,6 +191,15 @@ resolve_api query="GET /users"
 ```
 
 
+## Usage counts
+
+The server counts its tool calls in `<data-dir>/usage.json`: per tool,
+calls, empty answers, answers for a picked match, errors by kind, answer
+sizes, and the agent's next Synapse call after an error. It records no
+query text, names or paths and sends nothing. `synapse feedback coverage`
+and `synapse feedback usage` read it; see [feedback.md](feedback.md#agent-tool-calls).
+Turn it off with `synapse mcp --no-usage` or `SYNAPSE_USAGE=off`.
+
 ## Resources
 
 - `synapse://file/{path}` — file node JSON

@@ -35,6 +35,13 @@ func csharpWorkspaceServer(t *testing.T) (func(tool string, args map[string]any)
 // returns gives every text block of the result, joined by newlines.
 func workspaceServer(t *testing.T, ws string, names ...string) func(tool string, args map[string]any) (string, bool) {
 	t.Helper()
+	return workspaceServerWith(t, ws, nil, names...)
+}
+
+// workspaceServerWith is workspaceServer with opts changed by set (nil:
+// unchanged) before the server starts.
+func workspaceServerWith(t *testing.T, ws string, set func(*mcpserver.Options), names ...string) func(tool string, args map[string]any) (string, bool) {
+	t.Helper()
 	roots := map[string]string{}
 	var members []federated.Member
 	for _, name := range names {
@@ -50,7 +57,11 @@ func workspaceServer(t *testing.T, ws string, names ...string) func(tool string,
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := mcpserver.New(mcpserver.Options{Federated: fed, RootDir: ws, RepoRoots: roots})
+	opts := mcpserver.Options{Federated: fed, RootDir: ws, RepoRoots: roots}
+	if set != nil {
+		set(&opts)
+	}
+	s := mcpserver.New(opts)
 	_ = s.HandleMessage(context.Background(), []byte(`{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}`))
 	id := 0
 	return func(tool string, args map[string]any) (string, bool) {
@@ -70,6 +81,10 @@ func workspaceServer(t *testing.T, ws string, names ...string) func(tool string,
 		b, _ := json.Marshal(msg)
 		if err := json.Unmarshal(b, &resp); err != nil || len(resp.Result.Content) == 0 {
 			t.Fatalf("%s %v: bad response %s", tool, args, b)
+		}
+		// The usage outcome tag is for countCalls only.
+		if strings.Contains(string(b), "synapse/outcome") {
+			t.Fatalf("%s %v: outcome tag reached the client: %s", tool, args, b)
 		}
 		// A picked answer is a note block, then the JSON block.
 		var texts []string

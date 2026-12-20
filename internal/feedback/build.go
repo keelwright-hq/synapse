@@ -104,6 +104,7 @@ func Build(o Options) (*Report, error) {
 	if err := b.http(); err != nil {
 		return nil, fmt.Errorf("feedback: http: %w", err)
 	}
+	b.rep.Usage = usageReport(o.Usage, o.UsageFiles)
 	b.typeHints()
 	b.rep.HintCounts = sortedCounts(b.hintCounts)
 	if len(o.Members) > 1 {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/keelwright-hq/synapse/internal/cli"
 	"github.com/keelwright-hq/synapse/internal/feedback"
+	"github.com/keelwright-hq/synapse/internal/usage"
 )
 
 // runCoverage runs feedback coverage with its flags reset to their defaults
@@ -19,7 +20,7 @@ func runCoverage(t *testing.T, args ...string) (*feedback.Report, string, []byte
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{"names", "snippets", "out", "max-items"} {
+	for _, f := range []string{"names", "snippets", "out", "max-items", "no-usage"} {
 		if fl := c.Flags().Lookup(f); fl != nil {
 			_ = fl.Value.Set(fl.DefValue)
 			fl.Changed = false
@@ -178,5 +179,60 @@ func TestFeedbackCoverageServiceMapMessages(t *testing.T) {
 	section := md[strings.Index(md, "## Service map"):strings.Index(md, "## HTTP client calls")]
 	if strings.Contains(section, "triggers") || !strings.Contains(section, "| ordering | catalog | 0 | none | 2 |") {
 		t.Fatalf("service map section:\n%s", section)
+	}
+}
+
+// The MCP server's call counts (usage.json in the data dir) are part of the
+// report, and feedback usage shows and resets them.
+func TestFeedbackCoverageUsage(t *testing.T) {
+	root := filepath.Join(filepath.Dir(workspaceFixtureDir(t)), "workspace-mocks", "web")
+	data := t.TempDir()
+	runCLI(t, "--repo", "web", "--data-dir", data, "index", root)
+
+	rep, md, _ := runCoverage(t, "--data-dir", data, root)
+	if rep.Usage != nil || !strings.Contains(md, "No counts: no MCP server has written `usage.json`") {
+		t.Fatalf("usage with no file: %+v", rep.Usage)
+	}
+
+	rec := usage.NewRecorder(data)
+	rec.Record("affected", usage.ErrNotFound, 80)
+	rec.Record("search_graph", usage.OK, 300)
+	rec.Record("affected", usage.Picked, 5000)
+	rec.Record("affected", usage.Empty, 40)
+
+	rep, md, stdout := runCoverage(t, "--data-dir", data, root)
+	u := rep.Usage
+	if u == nil || u.Files != 1 || u.Sessions != 1 || len(u.Tools) != 2 || u.Tools[0].Tool != "affected" {
+		t.Fatalf("usage: %+v", u)
+	}
+	a := u.Tools[0]
+	if a.Calls != 3 || a.Errors != 1 || a.Picked != 1 || a.Empty != 1 || a.RetryOther != 1 || a.NoFollowUp != 0 {
+		t.Fatalf("affected: %+v", a)
+	}
+	if !strings.Contains(md, "## Agent tool calls (local counters)") || !strings.Contains(md, "| affected | 3 | 0 | 1 | 1 | 1 | 0 (0) | 1 | 0 |") {
+		t.Fatalf("usage section:\n%s", md)
+	}
+	if !strings.Contains(string(stdout), "agent usage: 4 MCP tool call(s), 1 error(s), from 1 usage.json file(s)") {
+		t.Fatalf("stdout: %s", stdout)
+	}
+
+	rep, _, _ = runCoverage(t, "--data-dir", data, "--no-usage", root)
+	if rep.Usage != nil {
+		t.Fatalf("--no-usage kept counts")
+	}
+
+	c, _, err := cli.RootCommand().Find([]string{"feedback", "usage"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = c.Flags().Set("reset", "false")
+	out := string(runCLI(t, "feedback", "usage", "--data-dir", data, root))
+	if !strings.Contains(out, "| search_graph | 1 | 1 |") {
+		t.Fatalf("feedback usage: %s", out)
+	}
+	out = string(runCLI(t, "feedback", "usage", "--data-dir", data, "--reset", root))
+	_ = c.Flags().Set("reset", "false")
+	if _, err := os.Stat(filepath.Join(data, usage.FileName)); !os.IsNotExist(err) || !strings.Contains(out, "deleted") {
+		t.Fatalf("reset: %v %s", err, out)
 	}
 }

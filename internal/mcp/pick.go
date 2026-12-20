@@ -7,6 +7,7 @@ import (
 
 	"github.com/keelwright-hq/synapse/internal/graph"
 	"github.com/keelwright-hq/synapse/internal/rank"
+	"github.com/keelwright-hq/synapse/internal/usage"
 	"github.com/mark3labs/mcp-go/mcp"
 )
 
@@ -39,7 +40,7 @@ func answerOrPick(store graph.Store, mn memberNames, tool, arg, query string, pa
 		return seedErr(tool, arg, err, paths)
 	}
 	p.MapPaths(paths)
-	return withNote(mustJSON(out), pickNote(tool, arg, p, mostConnected))
+	return tag(withNote(mustJSON(out), pickNote(tool, arg, p, mostConnected)), pickOutcome(p.NotFound, p.Copies))
 }
 
 // impactOrPick is answerOrPick for affected and dependencies: a name whose
@@ -74,15 +75,15 @@ func impactOrPick(store graph.Store, mn memberNames, tool, query string, limit i
 		merged = rank.MergeImpact(results, seeds, limit)
 	}
 	p.MapPaths(paths)
-	return withNote(mustJSON(wrap(merged)), pickNote(tool, "symbol", p, mostConnected))
+	return tag(withNote(mustJSON(wrap(merged)), pickNote(tool, "symbol", p, mostConnected)), pickOutcome(p.NotFound, p.Copies))
 }
 
 // pathOrPick answers shortest_path when from or to is ambiguous: it tries
 // the best few candidates of each side, best first, and keeps the shortest
 // path found.
-// It returns an error result, or the path and the note to put before it
-// ("" when both sides resolved).
-func pathOrPick(store graph.Store, mn memberNames, fromArg, toArg string, maxHops int, paths rank.PathMapper) (*mcp.CallToolResult, rank.PathResult, string) {
+// It returns an error result, or the path, the note to put before it and
+// the pick's usage outcome ("" and "" when both sides resolved).
+func pathOrPick(store graph.Store, mn memberNames, fromArg, toArg string, maxHops int, paths rank.PathMapper) (*mcp.CallToolResult, rank.PathResult, string, string) {
 	const perSide = 3
 	side := func(arg, q string) ([]string, *rank.Pick, *mcp.CallToolResult) {
 		ref, err := lookup(store, mn, q, func(r string) (string, error) {
@@ -110,11 +111,11 @@ func pathOrPick(store graph.Store, mn memberNames, fromArg, toArg string, maxHop
 	}
 	froms, fromPick, errRes := side("from", fromArg)
 	if errRes != nil {
-		return errRes, rank.PathResult{}, ""
+		return errRes, rank.PathResult{}, "", ""
 	}
 	tos, toPick, errRes := side("to", toArg)
 	if errRes != nil {
-		return errRes, rank.PathResult{}, ""
+		return errRes, rank.PathResult{}, "", ""
 	}
 	var (
 		best             rank.PathResult
@@ -125,11 +126,11 @@ func pathOrPick(store graph.Store, mn memberNames, fromArg, toArg string, maxHop
 		for _, t := range tos {
 			from, err := rank.ResolveSeed(store, f)
 			if err != nil {
-				return lookupErr(store, "shortest_path", "from", err, paths), rank.PathResult{}, ""
+				return lookupErr(store, "shortest_path", "from", err, paths), rank.PathResult{}, "", ""
 			}
 			to, err := rank.ResolveSeed(store, t)
 			if err != nil {
-				return lookupErr(store, "shortest_path", "to", err, paths), rank.PathResult{}, ""
+				return lookupErr(store, "shortest_path", "to", err, paths), rank.PathResult{}, "", ""
 			}
 			res, err := rank.ShortestPath(store, from, to, maxHops)
 			if err != nil {
@@ -145,16 +146,24 @@ func pathOrPick(store graph.Store, mn memberNames, fromArg, toArg string, maxHop
 	}
 	if best.Steps == nil {
 		if fromPick == nil && toPick == nil {
-			return seedErr("shortest_path", "from", firstErr, paths), rank.PathResult{}, ""
+			res := seedErr("shortest_path", "from", firstErr, paths)
+			if errors.Is(firstErr, graph.ErrNotFound) {
+				// Both ends resolved, so not found means no path.
+				tag(res, usage.ErrNoPath)
+			}
+			return res, rank.PathResult{}, "", ""
 		}
 		var b strings.Builder
 		fmt.Fprintf(&b, "No dependency path within %d hops from any of %s to any of %s. Tried:", maxHops, quoteRefs(froms), quoteRefs(tos))
 		b.WriteString("\n  from: " + strings.Join(froms, ", "))
 		b.WriteString("\n  to: " + strings.Join(tos, ", "))
 		b.WriteString("\nCall affected or dependencies on one end to see what it reaches.")
-		return mcp.NewToolResultError(b.String()), rank.PathResult{}, ""
+		return tag(mcp.NewToolResultError(b.String()), usage.ErrNoPath), rank.PathResult{}, "", ""
 	}
-	var notes []string
+	var (
+		notes   []string
+		outcome string
+	)
 	for _, s := range []struct {
 		arg, ref string
 		p        *rank.Pick
@@ -174,10 +183,13 @@ func pathOrPick(store graph.Store, mn memberNames, fromArg, toArg string, maxHop
 			}
 		}
 		s.p.Answered, s.p.Alternatives = used, rest
+		if outcome == "" {
+			outcome = pickOutcome(s.p.NotFound, s.p.Copies)
+		}
 		s.p.MapPaths(paths)
 		notes = append(notes, pickNote("shortest_path", s.arg, s.p, "the one the shortest path "+map[string]string{"from": "starts at", "to": "ends at"}[s.arg]))
 	}
-	return nil, best, strings.Join(notes, "\n")
+	return nil, best, strings.Join(notes, "\n"), outcome
 }
 
 func quoteRefs(refs []string) string {
@@ -242,7 +254,7 @@ func lookupErr(store graph.Store, tool, arg string, err error, paths rank.PathMa
 	if total > len(nodes) {
 		fmt.Fprintf(&b, "\n  +%d more: call search_graph", total-len(nodes))
 	}
-	return mcp.NewToolResultError(b.String())
+	return tag(mcp.NewToolResultError(b.String()), usage.ErrNotFound)
 }
 
 // withNote puts note before the result's content as its own text block.
