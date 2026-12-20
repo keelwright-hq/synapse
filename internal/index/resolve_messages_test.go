@@ -275,3 +275,64 @@ func writeFile(t *testing.T, root, rel, src string) {
 		t.Fatal(err)
 	}
 }
+
+// A MassTransit IConsumer<E> receives E in Consume, not in a method that
+// happens to be named Handle. A method that both builds an event for the
+// bus and sends a message of the same type keeps the construction: only
+// the `new` passed straight to Send is the send.
+func TestLinkWorkspaceConsumerAndMixedSends(t *testing.T) {
+	ordering, billing := t.TempDir(), t.TempDir()
+	writeFile(t, ordering, "Paid.cs", `namespace Ordering;
+public record OrderPaid(int OrderId) : IntegrationEvent;
+public class PaidFlow {
+    private readonly IOrderingIntegrationEventService _events;
+    private readonly IMediator _m;
+    public async Task Both(int id) {
+        var evt = new OrderPaid(id);
+        await _events.AddAndSaveEventAsync(evt);
+        await _m.Send(new OrderPaid(id));
+    }
+    public async Task SendOnly(int id) {
+        await _m.Send(new OrderPaid(id));
+    }
+}`)
+	writeFile(t, billing, "PaidConsumer.cs", `namespace Billing;
+public record OrderPaid(int OrderId) : IntegrationEvent;
+public class PaidConsumer : IConsumer<OrderPaid> {
+    public Task Consume(ConsumeContext<OrderPaid> ctx) => Task.CompletedTask;
+    public void Handle(int unrelated) { }
+}`)
+
+	var members []index.WorkspaceMember
+	for _, m := range []struct{ name, root string }{{"ordering", ordering}, {"billing", billing}} {
+		s := memory.New()
+		if _, err := index.New(s).Run(m.root, index.Options{Repo: m.name}); err != nil {
+			t.Fatal(err)
+		}
+		members = append(members, index.WorkspaceMember{Name: m.name, Store: s})
+	}
+	overlay := memory.New()
+	if _, err := index.LinkWorkspaceMessages(members, overlay); err != nil {
+		t.Fatal(err)
+	}
+	targets := func(from string) []string {
+		t.Helper()
+		es, err := overlay.OutEdges(graph.NodeID(from), "triggers")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, e := range es {
+			out = append(out, string(e.To)+" "+e.Props["via"])
+		}
+		sort.Strings(out)
+		return out
+	}
+	want := []string{"repo://billing/PaidConsumer.cs#method:PaidConsumer.Consume(ConsumeContext<OrderPaid>) new"}
+	if got := targets("repo://ordering/Paid.cs#method:PaidFlow.Both(int)"); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("Both triggers\n got %q\nwant %q", got, want)
+	}
+	if got := targets("repo://ordering/Paid.cs#method:PaidFlow.SendOnly(int)"); len(got) != 0 {
+		t.Errorf("SendOnly: Send(new E()) must not count as a construction for the bus, got %q", got)
+	}
+}
