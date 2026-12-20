@@ -56,6 +56,13 @@ func TestImpactSites(t *testing.T) {
 			t.Errorf("%s: at=%d code=%q in=%q, want %d %q %q", name, s.At, s.Code, s.In, want.at, want.code, want.in)
 		}
 	}
+	// A triggers edge names the message it carries.
+	if s := got["CreateOrderIdentifiedCommandHandler"]; s.Edge != "triggers" || s.Event != "IdentifiedCommand<CreateOrderCommand,bool>" {
+		t.Errorf("triggers event: edge=%s event=%q", s.Edge, s.Event)
+	}
+	if s := got["CreateOrderCommand"]; s.Event != "" {
+		t.Errorf("references edge has event %q", s.Event)
+	}
 	// Depth 2 names the caller the line is in.
 	if s := got["CreateOrderCommandHandler.Handle"]; s.In != "CreateOrderIdentifiedCommandHandler" || s.At == 0 {
 		t.Errorf("depth-2 handler: in=%q at=%d", s.In, s.At)

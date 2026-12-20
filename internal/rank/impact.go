@@ -50,6 +50,9 @@ type SymbolRef struct {
 	At   int    `json:"at,omitempty"`
 	Code string `json:"code,omitempty"`
 	In   string `json:"in,omitempty"`
+	// Event names the message types a triggers edge carries (the event or
+	// MediatR request), so the answer says which event links the two ends.
+	Event string `json:"event,omitempty"`
 
 	site siteRef
 }
@@ -268,6 +271,9 @@ func walkDependencies(store graph.Store, seed graph.NodeID, depth, limit int, di
 		}
 		if via != nil {
 			ref.site, ref.In = via.site(dir, repo, n, seed)
+			if via.edge.Type == parse.EdgeTriggers {
+				ref.Event = via.edge.Props["event"]
+			}
 		}
 		reached[k] = ref
 		reachedNodes[k] = n

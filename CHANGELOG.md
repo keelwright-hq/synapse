@@ -4,6 +4,19 @@
 
 ### Added
 
+- **`triggers` results name the message** (C#, JavaScript, TypeScript). A
+  symbol that `affected` or `dependencies` reaches over a `triggers` edge now
+  carries `event`, the event or MediatR request type the edge stands for; the
+  text output shows it in brackets. On dotnet/eShop at f75cb1d:
+
+  ```
+  synapse --workspace synapse.yaml query affected SetPaidStatus --depth 3
+    .../OrderStatusChangedToStockConfirmedIntegrationEventHandler.cs: [triggers] OrderStatusChangedToStockConfirmedIntegrationEventHandler.Handle L9 (OrderPaymentSucceededIntegrationEvent)
+  ```
+
+  A symbol reached by two edges shows the first one walked, so it may show a
+  `calls` label and no event. `shortest_path` steps do not name the event yet.
+
 - **`affected` and `dependencies` show the line of each use** (MCP, all
   languages). Every symbol now carries `at` and `code`, the line where the
   call, reference or message send is written and its text, and, in

@@ -2,7 +2,9 @@
 
 Three queries answer "what uses this", "what does this use" and "how does A
 reach B". They walk `calls`, `triggers`, `references`, `inherits` and `implements` edges,
-and group results by file.
+and group results by file. A symbol reached over a `triggers` edge names the
+message it carries: `event` in JSON and MCP, in brackets in the text output
+(`OrderPaymentSucceededIntegrationEventHandler.Handle L8 (SetPaidOrderStatusCommand)`).
 
 ```bash
 synapse query affected Store --root .            # what uses Store
