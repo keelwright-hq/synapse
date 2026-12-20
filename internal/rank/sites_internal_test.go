@@ -19,6 +19,13 @@ func TestFindSite(t *testing.T) {
 	if at, _ := findSite(lines, 1, 5, []string{"Missing", "SaveAll"}); at != 3 {
 		t.Fatalf("fallback token: %d", at)
 	}
+	// No end line: the start line only, not the rest of the file.
+	if at, _ := findSite(lines, 3, 0, []string{"Save"}); at != 0 {
+		t.Fatalf("no end line searched past start: %d", at)
+	}
+	if at, _ := findSite(lines, 4, 0, []string{"Save"}); at != 4 {
+		t.Fatalf("no end line, hit on start line: %d", at)
+	}
 	if at, _ := findSite(lines, 1, 99, []string{"Nope"}); at != 0 {
 		t.Fatalf("no match: %d", at)
 	}
