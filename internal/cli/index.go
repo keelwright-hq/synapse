@@ -117,6 +117,7 @@ or per member), to widen or narrow that window.`,
 			}
 			return err
 		}
+		saveIndexStats(resolvedDataDir, repo, path, stats)
 		var httpStats bind.HTTPStats
 		if err := bind.Bind(bind.Options{
 			Members:           []bind.Member{{Name: repo, Root: path, Store: store}},
@@ -334,6 +335,7 @@ func runWorkspaceIndex(cmd *cobra.Command) error {
 		total.Deleted += stats.Deleted
 		total.Errors += stats.Errors
 		fileErrs = append(fileErrs, stats.FileErrors...)
+		saveIndexStats(badger.RepoDir(dataDir, member.Name), member.Name, member.Path, stats)
 		if stats.Errors > 0 {
 			failed = append(failed, member.Name)
 		}

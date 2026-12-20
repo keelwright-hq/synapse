@@ -85,6 +85,8 @@ type httpMember struct {
 	common  map[string]bool
 	callers []graph.Node
 	modules []graph.Node
+	// mocks are the routes in test or mock code left out as providers.
+	mocks []httpRoute
 	aliases map[string][]string
 	service graph.Node
 }
@@ -126,11 +128,7 @@ func bindHTTP(opts Options, routes map[string][]graph.Node, write edgeWriter) (H
 			if op.Props["unmounted"] == "1" {
 				continue // prefix unknown: its path would match by accident
 			}
-			if op.Props["test"] == "1" && !opts.IncludeTestRoutes {
-				st.TestRoutes++
-				continue // a mock or test server is not the service it mocks
-			}
-			hm.routes = append(hm.routes, httpRoute{
+			r := httpRoute{
 				node: op, repo: m.Name, store: m.Store,
 				method:  op.Props["method"],
 				segs:    pathSegments(op.Props["path"]),
@@ -138,7 +136,15 @@ func bindHTTP(opts Options, routes map[string][]graph.Node, write edgeWriter) (H
 				key:     op.Path + "#" + op.Props["route"],
 				test:    op.Props["test"] == "1",
 				fold:    RouteFoldsCase(op.Path),
-			})
+			}
+			if r.test && !opts.IncludeTestRoutes {
+				st.TestRoutes++
+				// A mock or test server is not the service it mocks; it is
+				// kept only to say why a call it serves stayed unlinked.
+				hm.mocks = append(hm.mocks, r)
+				continue
+			}
+			hm.routes = append(hm.routes, r)
 		}
 		hm.common = commonPrefixes(hm.routes)
 		st.Routes += len(hm.routes)
@@ -190,6 +196,10 @@ func bindHTTP(opts Options, routes map[string][]graph.Node, write edgeWriter) (H
 
 	for _, hm := range members {
 		for _, c := range hm.callers {
+			var unlinked []string
+			miss := func(method, tail, line, reason string, detail ...string) {
+				unlinked = append(unlinked, parse.EncodeRecord(method, tail, line, reason, strings.Join(detail, ";")))
+			}
 			for _, rec := range parse.DecodeRecords(c.Props[parse.PropHTTPClients]) {
 				if len(rec) < 4 {
 					continue
@@ -225,6 +235,7 @@ func bindHTTP(opts Options, routes map[string][]graph.Node, write edgeWriter) (H
 					hits = matchRoutes(t.routes, nil, method, pathSegments(stripGateway(t.m.HTTP, tail)), 1)
 					if len(hits) == 0 {
 						st.Unmatched++
+						miss(method, tail, line, UnlinkedHostNoRoute, hostMember)
 						continue
 					}
 					st.Declared++
@@ -243,17 +254,31 @@ func bindHTTP(opts Options, routes map[string][]graph.Node, write edgeWriter) (H
 					hits, match, provenance, ambiguous = matchUndeclared(members, hm, method, pathSegments(tail), parse.IsSameOrigin(tokens), parse.IsAbsoluteURL(tokens))
 					if ambiguous {
 						st.Ambiguous++
+						miss(method, tail, line, UnlinkedSameOriginTie)
 						continue
+					}
+					if len(hits) == 0 {
+						reason, detail := explainUndeclared(members, hm, method, pathSegments(tail), parse.IsAbsoluteURL(tokens))
+						miss(method, tail, line, reason, detail...)
 					}
 				case 1:
 					for name, env := range targets {
 						t := byName[name]
 						hits = matchRoutes(t.routes, nil, method, pathSegments(stripGateway(t.m.HTTP, tail)), 1)
 						extra["env"] = env
+						if len(hits) == 0 {
+							miss(method, tail, line, UnlinkedDeclaredNoRoute, name)
+						}
 					}
 					match, provenance = MatchDeclaredEnv, parse.ProvenanceExtracted
 				default:
 					st.Ambiguous++
+					names := make([]string, 0, len(targets))
+					for name := range targets {
+						names = append(names, name)
+					}
+					sort.Strings(names)
+					miss(method, tail, line, UnlinkedSeveralEnvs, names...)
 					continue
 				}
 				if len(hits) == 0 {
@@ -274,6 +299,9 @@ func bindHTTP(opts Options, routes map[string][]graph.Node, write edgeWriter) (H
 						return st, err
 					}
 				}
+			}
+			if err := putUnlinked(hm.m.Store, c, unlinked); err != nil {
+				return st, err
 			}
 		}
 	}
