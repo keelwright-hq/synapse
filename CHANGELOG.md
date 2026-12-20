@@ -4,6 +4,33 @@
 
 ### Added
 
+- **MediatR sends link to their handlers** (C#). `mediator.Send(x)` and
+  `mediator.Publish(x)` now get a `triggers` edge to the `Handle` method of
+  each class that implements `IRequestHandler<X, ...>`,
+  `IStreamRequestHandler<X, ...>` or `INotificationHandler<X>`, so
+  `dependencies` and `affected` follow a command from the endpoint to its
+  handler. A request wrapped in a generic command
+  (`new IdentifiedCommand<CreateOrderCommand, bool>(...)`) reaches the class
+  that derives from the generic base handler
+  (`CreateOrderIdentifiedCommandHandler : IdentifiedCommandHandler<CreateOrderCommand, bool>`),
+  and that class reaches the inner command's handler, so on dotnet/eShop
+
+  ```
+  synapse --workspace synapse.yaml query dependencies CreateOrderAsync --repo ordering-api --depth 2
+    ...Commands/CreateOrderCommandHandler.cs: [triggers] CreateOrderCommandHandler.Handle L29, CreateOrderIdentifiedCommandHandler L57
+  ```
+
+  In a workspace, a notification reaches handlers in every member; a request
+  goes to handlers in the sender's own member when it has any. Limits: the
+  message type must be visible at the call (`new T(...)`, a parameter or
+  local with a declared type, or `var x = new T(...)`); a message built by a
+  factory or read from a property is not linked, except in a generic base
+  handler whose type parameter is constrained to `IRequest<R>`, where an
+  argument of unknown type is taken to be that parameter. Handlers matched
+  by type name; same-named message types in one member are not told apart.
+  `ISender`/`IPublisher` work because only the method name (`Send`,
+  `Publish`, `CreateStream`, with or without `Async`) is checked.
+
 - **MCP answers an agent can act on without going back to Grep** (MCP;
   qualified names: C#, Java, Kotlin, Go, PHP). In the eShop agent bench
   (`bench/harness/agent_run.py`, q2 transcripts) agents failed 15 Read calls

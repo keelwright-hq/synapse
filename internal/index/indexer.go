@@ -398,6 +398,11 @@ func (idx *Indexer) Run(root string, opts Options) (Stats, error) {
 			stats.Errors++
 			log.Error("index resolve events failed", "err", err)
 		}
+		if err := idx.resolveMessages(log); err != nil {
+			errs = append(errs, fmt.Errorf("resolve messages: %w", err))
+			stats.Errors++
+			log.Error("index resolve messages failed", "err", err)
+		}
 	}
 
 	stats.Unsupported = unsupported
