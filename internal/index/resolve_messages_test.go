@@ -48,8 +48,8 @@ func TestIndexerCSharpMediatR(t *testing.T) {
 		{"method:OrdersApi.cs#OrdersApi.CancelOrder(CancelOrderCommand)", []string{cancelHandle + " [CancelOrderCommand send]"}},
 		{"method:OrdersApi.cs#OrdersApi.CancelInline(int)", []string{cancelHandle + " [CancelOrderCommand send]"}},
 		{createHandle, []string{
-			"method:Handlers.cs#AuditOnOrderPlaced.Handle(OrderPlacedNotification,CancellationToken) [OrderPlacedNotification publish]",
-			"method:Handlers.cs#EmailOnOrderPlaced.Handle(OrderPlacedNotification,CancellationToken) [OrderPlacedNotification publish]",
+			"method:Handlers.cs#AuditOnOrderPlaced.Handle(OrderPlacedNotification,CancellationToken) [OrderPlacedNotification new,publish]",
+			"method:Handlers.cs#EmailOnOrderPlaced.Handle(OrderPlacedNotification,CancellationToken) [OrderPlacedNotification new,publish]",
 		}},
 		// The open generic base sends T: no handler, no edge.
 		{"method:Handlers.cs#IdentifiedCommandHandler.Handle(IdentifiedCommand<T,R>,CancellationToken)", nil},
@@ -125,6 +125,77 @@ public class RemotePing : IRequestHandler<Ping, bool> { public Task<bool> Handle
 	}
 	if len(local) != 1 || local[0].To != "method:Order.cs#LocalPing.Handle(Ping,CancellationToken)" {
 		t.Errorf("PingIt triggers %+v", local)
+	}
+}
+
+// Event bus: building an integration event publishes it to handlers in other
+// members, found by IIntegrationEventHandler<T> or AddSubscription<T, H>();
+// each member declares its own copy of the event type. Constructing a
+// request does not link it.
+func TestLinkWorkspaceEventBus(t *testing.T) {
+	ordering, catalog, webapp := t.TempDir(), t.TempDir(), t.TempDir()
+	writeFile(t, ordering, "Events.cs", `namespace Ordering;
+public record OrderPaidIntegrationEvent(int OrderId) : IntegrationEvent;
+public record ShipCommand(int OrderId) : IRequest<bool>;
+public class PaidHandler {
+    private readonly IOrderingIntegrationEventService _events;
+    public async Task Handle(int id) {
+        var evt = new OrderPaidIntegrationEvent(id);
+        await _events.AddAndSaveEventAsync(evt);
+        var cmd = new ShipCommand(id);
+    }
+}`)
+	writeFile(t, catalog, "Handlers.cs", `namespace Catalog;
+public record OrderPaidIntegrationEvent(int OrderId) : IntegrationEvent;
+public class OrderPaidHandler : IIntegrationEventHandler<OrderPaidIntegrationEvent> {
+    public Task Handle(OrderPaidIntegrationEvent e) => Task.CompletedTask;
+}
+public class ShipHandler : IRequestHandler<ShipCommand, bool> {
+    public Task<bool> Handle(ShipCommand c, CancellationToken t) => null;
+}`)
+	writeFile(t, webapp, "Program.cs", `builder.AddEventBus("bus")
+    .AddSubscription<OrderPaidIntegrationEvent, OrderPaidUiHandler>();`)
+	writeFile(t, webapp, "OrderPaidUiHandler.cs", `namespace WebApp;
+public record OrderPaidIntegrationEvent(int OrderId) : IntegrationEvent;
+public class OrderPaidUiHandler {
+    public Task Handle(OrderPaidIntegrationEvent e) => Task.CompletedTask;
+}`)
+
+	var members []index.WorkspaceMember
+	for _, m := range []struct{ name, root string }{{"ordering", ordering}, {"catalog", catalog}, {"webapp", webapp}} {
+		s := memory.New()
+		if _, err := index.New(s).Run(m.root, index.Options{Repo: m.name}); err != nil {
+			t.Fatal(err)
+		}
+		members = append(members, index.WorkspaceMember{Name: m.name, Store: s})
+	}
+	overlay := memory.New()
+	if _, err := index.LinkWorkspaceMessages(members, overlay); err != nil {
+		t.Fatal(err)
+	}
+	es, err := overlay.OutEdges("repo://ordering/Events.cs#method:PaidHandler.Handle(int)", "triggers")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range es {
+		got = append(got, string(e.To)+" "+e.Props["via"])
+	}
+	sort.Strings(got)
+	want := []string{
+		"repo://catalog/Handlers.cs#method:OrderPaidHandler.Handle(OrderPaidIntegrationEvent) new",
+		"repo://webapp/OrderPaidUiHandler.cs#method:OrderPaidUiHandler.Handle(OrderPaidIntegrationEvent) new",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("PaidHandler.Handle triggers\n got %q\nwant %q", got, want)
+	}
+	// affected on the publisher's event type lists the remote handlers.
+	in, err := overlay.InEdges("repo://ordering/Events.cs#type:OrderPaidIntegrationEvent", "references")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(in) != 2 {
+		t.Errorf("references to ordering's OrderPaidIntegrationEvent = %+v, want the 2 handlers", in)
 	}
 }
 

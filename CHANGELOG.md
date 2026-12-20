@@ -4,6 +4,32 @@
 
 ### Added
 
+- **Event-bus publishes link to handlers in other services** (C#). A
+  class that implements `IIntegrationEventHandler<E>` (eShop), MassTransit
+  `IConsumer<E>` or NServiceBus/Rebus `IHandleMessages<E>`, or that is
+  registered with `AddSubscription<E, H>()` / `Subscribe<E, H>()`, now
+  handles `E`; code that constructs an `E` (`new OrderStatusChangedToPaidIntegrationEvent(...)`)
+  gets a `triggers` edge to every such handler, in any workspace member.
+  Building the event counts as publishing it, because eShop-style code
+  publishes through wrappers (`AddAndSaveEventAsync(evt)`). Each handler in
+  another member also gets a `references` edge to the sender's own copy of
+  the event type, so on dotnet/eShop
+
+  ```
+  synapse --workspace synapse.yaml query affected OrderStatusChangedToPaidIntegrationEvent --repo ordering-api
+    catalog-api:  .../OrderStatusChangedToPaidIntegrationEventHandler.cs: [references] OrderStatusChangedToPaidIntegrationEventHandler.Handle L8
+    webapp:       .../OrderStatusChangedToPaidIntegrationEventHandler.cs: [references] OrderStatusChangedToPaidIntegrationEventHandler.Handle L10
+    webhooks-api: .../OrderStatusChangedToPaidIntegrationEventHandler.cs: [references] OrderStatusChangedToPaidIntegrationEventHandler.Handle L8
+  ```
+
+  MediatR domain events built with `new` (`AddDomainEvent(new OrderStartedDomainEvent(...))`)
+  link to their `INotificationHandler` the same way. Limits: events are
+  matched by type name, not by topic or routing key, so two unrelated
+  events with the same class name link to each other's handlers; a test that
+  builds an event links to its handlers like production code does; an event
+  built by a factory method is not linked; constructing a request
+  (`IRequest`) never links, only sending it does.
+
 - **MediatR sends link to their handlers** (C#). `mediator.Send(x)` and
   `mediator.Publish(x)` now get a `triggers` edge to the `Handle` method of
   each class that implements `IRequestHandler<X, ...>`,

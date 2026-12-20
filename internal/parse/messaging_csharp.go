@@ -37,7 +37,20 @@ const (
 	// Send kinds in a PropMsgSends record.
 	MsgViaSend    = "send"
 	MsgViaPublish = "publish"
+	// MsgViaNew: the declaration constructs the message (`new
+	// OrderPaidIntegrationEvent(...)`). Code builds an event to publish it,
+	// often through a wrapper (`AddAndSaveEventAsync(evt)`), so the index
+	// links a construction to event handlers only, never to request handlers.
+	MsgViaNew = "new"
+
+	// PropMsgSubscribes (method, function or module): message|handler
+	// records from `AddSubscription<TEvent, THandler>()` and
+	// `Subscribe<TEvent, THandler>()`: THandler handles TEvent.
+	PropMsgSubscribes = "msg_subscribes"
 )
+
+// csharpSubscribeMethods register a handler type for an event type.
+var csharpSubscribeMethods = map[string]bool{"AddSubscription": true, "Subscribe": true}
 
 // csharpHandlerInterfaces maps a handler interface name to the kind of
 // message its first type argument is.
@@ -45,6 +58,11 @@ var csharpHandlerInterfaces = map[string]string{
 	"IRequestHandler":       MsgKindRequest,
 	"IStreamRequestHandler": MsgKindRequest,
 	"INotificationHandler":  MsgKindEvent,
+	// Event buses: eShop's IIntegrationEventHandler, MassTransit IConsumer,
+	// NServiceBus and Rebus IHandleMessages.
+	"IIntegrationEventHandler": MsgKindEvent,
+	"IConsumer":                MsgKindEvent,
+	"IHandleMessages":          MsgKindEvent,
 }
 
 // csharpSendMethods maps the dispatch methods of a mediator to their send kind.
@@ -99,10 +117,21 @@ func extractCSharpMessaging(b *builder, root *tree_sitter.Node, module graph.Nod
 				}
 			}
 		case "invocation_expression":
-			if owner == "" {
-				owner = module
+			o := owner
+			if o == "" {
+				o = module
 			}
-			csharpRecordSend(b, n, owner, vars, reqParam)
+			csharpRecordSend(b, n, o, vars, reqParam)
+			csharpRecordSubscribe(b, n, o)
+		case "object_creation_expression":
+			o := owner
+			if o == "" {
+				o = module
+			}
+			if key := csharpTypeKey(b, field(n, "type")); key != "" && looksLikeTypeName(strings.SplitN(key, "<", 2)[0]) {
+				line := int(n.StartPosition().Row) + 1
+				b.addListProp(o, PropMsgSends, EncodeRecord(key, MsgViaNew, strconv.Itoa(line)))
+			}
 		}
 		for i := uint(0); i < n.NamedChildCount(); i++ {
 			walk(n.NamedChild(i), owner, vars, reqParam)
@@ -332,4 +361,20 @@ func csharpTypeKey(b *builder, t *tree_sitter.Node) string {
 		return outer + "<" + strings.Join(args, ",") + ">"
 	}
 	return strings.Join(strings.Fields(b.text(t)), "")
+}
+
+// csharpRecordSubscribe records `bus.AddSubscription<TEvent, THandler>()`.
+func csharpRecordSubscribe(b *builder, inv *tree_sitter.Node, owner graph.NodeID) {
+	fn := field(inv, "function")
+	if fn != nil && fn.Kind() == "member_access_expression" {
+		fn = field(fn, "name")
+	}
+	if fn == nil || fn.Kind() != "generic_name" {
+		return
+	}
+	outer, args := csharpGenericParts(b, fn)
+	if !csharpSubscribeMethods[outer] || len(args) != 2 || args[0] == "" || args[1] == "" {
+		return
+	}
+	b.addListProp(owner, PropMsgSubscribes, EncodeRecord(args[0], args[1]))
 }

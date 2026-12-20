@@ -50,6 +50,10 @@ type msgLink struct {
 	fromMember, toMember int
 	from, to             graph.Node
 	messages, via        map[string]bool
+	// eventTypes are the sender member's declarations of an event type the
+	// link carries, for a handler in another member (each service declares
+	// its own copy of an integration event).
+	eventTypes []graph.Node
 }
 
 // messageLinks links C# message sends to their handlers across members:
@@ -66,6 +70,11 @@ func messageLinks(members []msgMember) ([]*msgLink, int, error) {
 	// methods holds C# method nodes by "member\x00path\x00receiver".
 	methods := map[string][]graph.Node{}
 	var sends []msgSend
+	type msgSub struct {
+		member       int
+		key, handler string
+	}
+	var subs []msgSub
 	for mi, m := range members {
 		err := m.store.ForEachNode(func(n graph.Node) bool {
 			if !strings.HasSuffix(n.Path, ".cs") {
@@ -98,6 +107,11 @@ func messageLinks(members []msgMember) ([]*msgLink, int, error) {
 			for _, rec := range parse.DecodeRecords(n.Props[parse.PropMsgSends]) {
 				if len(rec) >= 2 && rec[0] != "" {
 					sends = append(sends, msgSend{member: mi, from: n, key: rec[0], via: rec[1]})
+				}
+			}
+			for _, rec := range parse.DecodeRecords(n.Props[parse.PropMsgSubscribes]) {
+				if len(rec) >= 2 && rec[0] != "" && rec[1] != "" {
+					subs = append(subs, msgSub{member: mi, key: rec[0], handler: rec[1]})
 				}
 			}
 			return true
@@ -179,9 +193,41 @@ func messageLinks(members []msgMember) ([]*msgLink, int, error) {
 		walk(t, nil, 0)
 	}
 
+	// AddSubscription<TEvent, THandler>(): THandler handles TEvent, whether
+	// or not it lists a handler interface.
+	for _, sub := range subs {
+		hs := byName[handlerName(sub.handler)]
+		var pick []*msgType
+		for _, h := range hs {
+			if h.member == sub.member && len(h.params) == 0 {
+				pick = append(pick, h)
+			}
+		}
+		if len(pick) == 0 && len(hs) == 1 && len(hs[0].params) == 0 {
+			pick = hs
+		}
+		for _, h := range pick {
+			target := h.node
+			if ms := methodsNamed(methods[methodsKey(h.member, h.node.Path, h.node.Name)], "Handle"); len(ms) > 0 {
+				target = ms[0]
+			}
+			receivers[sub.key] = append(receivers[sub.key], msgReceiver{member: h.member, node: target, kind: parse.MsgKindEvent})
+		}
+	}
+
 	links := map[[2]string]*msgLink{}
 	for _, s := range sends {
 		cands := receivers[s.key]
+		if s.via == parse.MsgViaNew {
+			// Constructing a message publishes it only to event handlers.
+			var events []msgReceiver
+			for _, r := range cands {
+				if r.kind == parse.MsgKindEvent {
+					events = append(events, r)
+				}
+			}
+			cands = events
+		}
 		if len(cands) == 0 {
 			continue
 		}
@@ -207,6 +253,14 @@ func messageLinks(members []msgMember) ([]*msgLink, int, error) {
 			if l == nil {
 				l = &msgLink{fromMember: s.member, toMember: r.member, from: s.from, to: r.node, messages: map[string]bool{}, via: map[string]bool{}}
 				links[k] = l
+			}
+			if !l.messages[s.key] && r.kind == parse.MsgKindEvent && r.member != s.member {
+				outer, _ := splitTypeKey(s.key)
+				for _, t := range byName[outer] {
+					if t.member == s.member {
+						l.eventTypes = append(l.eventTypes, t.node)
+					}
+				}
 			}
 			l.messages[s.key] = true
 			via := s.via
@@ -317,6 +371,16 @@ func LinkWorkspaceMessages(members []WorkspaceMember, overlay graph.Store) (int,
 		if added {
 			n++
 		}
+		// The handler uses the sender's event type, so `affected` on that
+		// type lists the handlers in other members.
+		for _, et := range l.eventTypes {
+			if _, err := w.put(l.to, et, parse.EdgeReferences, map[string]string{
+				parse.PropProvenance: parse.ProvenanceInferred,
+				"match":              PropMatchMessage,
+			}); err != nil {
+				return n, err
+			}
+		}
 	}
 	return n, nil
 }
@@ -418,4 +482,11 @@ func mentionsParam(key string, params []string) bool {
 		}
 	}
 	return false
+}
+
+// handlerName returns the class name in a handler type key (`Ns.Handler` and
+// generic arguments dropped).
+func handlerName(key string) string {
+	outer, _ := splitTypeKey(key)
+	return outer
 }
