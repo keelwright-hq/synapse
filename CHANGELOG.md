@@ -304,7 +304,8 @@
   - Copies of one type in several services (same name and same base types,
     such as `ProductPriceChangedIntegrationEvent : IntegrationEvent` in
     Catalog.API and Webhooks.API) answer `affected` and `dependencies` for
-    every copy, merged. On dotnet/eShop, `affected
+    every copy, merged. Methods are never merged: overloads and same-named
+    methods of different types get one pick. On dotnet/eShop, `affected
     ProductPriceChangedIntegrationEvent` now lists
     `ProductPriceChangedIntegrationEventHandler` in Webhooks.API.
   - Otherwise the answer is for one match: production before tests, types
@@ -312,8 +313,8 @@
     calls, references and inherits edges. `affected Order` on eShop answers
     for the Ordering.Domain aggregate and lists the read model and the
     ClientApp model as alternatives.
-  - `shortest_path` tries up to 3 matches of each ambiguous end and keeps
-    the shortest path. `shortest_path CheckoutAsync DeleteBasketAsync` on
+  - `shortest_path` tries up to 3 matches of each ambiguous end, keeps
+    the shortest path and names the matches it used. `shortest_path CheckoutAsync DeleteBasketAsync` on
     eShop now returns the WebApp → Basket.API → Redis chain.
   - A name with no close declaration still fails, but the error lists up to
     5 indexed names that contain it, with refs and paths.

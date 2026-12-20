@@ -25,7 +25,7 @@ func TestMCPAmbiguousLookupsAnswer(t *testing.T) {
 	// shortest_path tries the candidates of an ambiguous end and keeps the
 	// path it finds, naming the one used.
 	text, isErr = call("shortest_path", map[string]any{"from": "Save", "to": "Tenant"})
-	if isErr || !strings.Contains(text, `"Save" matches 3 symbols`) || !strings.Contains(text, `"steps":[`) ||
+	if isErr || !strings.Contains(text, `"Save" matches 3 symbols. This answer is for the one the shortest path starts at:`) || !strings.Contains(text, `"steps":[`) ||
 		!strings.Contains(text, "call shortest_path again with from set to its ref:") {
 		t.Fatalf("shortest_path Save -> Tenant: %s", text)
 	}
@@ -69,6 +69,17 @@ public sealed class Order : Entity
     public void Pay() { }
 }
 `)
+	write("catalog/src/Pricing.cs", `namespace Catalog.Model;
+public sealed class Pricing
+{
+    public decimal Quote(int id) => 1m;
+    public decimal Quote(string sku) => 2m;
+}
+public sealed class Basket
+{
+    public decimal A(Pricing p) => p.Quote(1);
+}
+`)
 	write("catalog/src/Publisher.cs", `namespace Catalog.Events;
 public sealed class Publisher
 {
@@ -79,7 +90,10 @@ public sealed class Publisher
 public record PriceChanged(int ProductId, decimal Price) : IntegrationEvent;
 `)
 	write("basket/src/Order.cs", `namespace Basket.Model;
-public record Order(int Id);
+public record Order(int Id)
+{
+    public void Pay() { }
+}
 `)
 	write("basket/src/PriceHandler.cs", `namespace Basket.Events;
 public sealed class PriceHandler
@@ -98,6 +112,16 @@ public sealed class PriceHandler
 	text, isErr = call("affected", map[string]any{"symbol": "Order"})
 	if isErr || !strings.HasPrefix(text, `"Order" matches `) || strings.Contains(text, "copies") {
 		t.Fatalf("namesakes: %s", text)
+	}
+	// Methods are never merged: not overloads in one file, and not
+	// Order.Pay on two unrelated Order types.
+	for _, q := range []string{"Pricing.Quote", "Pay", "Order.Pay"} {
+		for _, tool := range []string{"affected", "dependencies"} {
+			text, isErr = call(tool, map[string]any{"symbol": q})
+			if isErr || strings.Contains(text, "copies") || !strings.Contains(text, "This answer is for the most connected one:") {
+				t.Fatalf("%s %s merged or failed: %s", tool, q, text)
+			}
+		}
 	}
 	// get_symbol has one node to show: the best copy, the other listed.
 	text, isErr = call("get_symbol", map[string]any{"symbol": "PriceChanged"})

@@ -19,9 +19,9 @@ type Pick struct {
 	// NotFound is true when nothing had the name and the answer is for the
 	// closest declaration (NotFoundError.Suggestions).
 	NotFound bool `json:"not_found,omitempty"`
-	// Copies is true when every production match is a copy of one
-	// declaration (an event class each service declares, with the same
-	// base types), so the answer covers all of them.
+	// Copies is true when every production match is a copy of one type
+	// (an event class each service declares, with the same base types), so
+	// the answer covers all of them. Methods are never merged.
 	Copies bool `json:"copies,omitempty"`
 	// Total counts every match, including ones not listed.
 	Total        int         `json:"total"`
@@ -163,21 +163,23 @@ func degree(store graph.Store, c Candidate) int {
 	return n
 }
 
-// sameDeclaration reports whether every candidate is the same kind of
-// declaration with the same qualified name (Type, Type.Member(args)), in
-// different files: copies, not overloads or same-named members of
-// different types.
+// sameDeclaration reports whether every candidate is a type with the same
+// name declared in a different member or file. Only types are merged:
+// methods are not, because two Foo.Bar overloads, or Order.Pay on two
+// unrelated Order types, share a name without being copies, and the owner
+// type's identity is not checked here.
 func sameDeclaration(cands []Candidate) bool {
 	seen := map[string]bool{}
 	frag := declFragment(cands[0].ID)
 	for _, c := range cands {
-		if c.Kind != cands[0].Kind || c.Name == "" || frag == "" || declFragment(c.ID) != frag {
+		if c.Kind != parse.KindType || c.Name == "" || frag == "" || declFragment(c.ID) != frag {
 			return false
 		}
-		if seen[c.Ref()] {
+		where := repoOfURI(c.URI) + "\x00" + c.Path
+		if seen[where] {
 			return false
 		}
-		seen[c.Ref()] = true
+		seen[where] = true
 	}
 	return true
 }
@@ -188,10 +190,10 @@ func sameDeclaration(cands []Candidate) bool {
 // service keeps its ": IntegrationEvent"; a read model and a domain
 // aggregate both called Order do not share bases (eShop). Types without a
 // base are not merged: nothing tells their copies apart from namesakes.
-// Non-types pass (sameDeclaration already matched Type.Member).
+// Anything but a type fails.
 func sameShape(store graph.Store, cands []Candidate) bool {
 	if cands[0].Kind != parse.KindType {
-		return true
+		return false
 	}
 	var first string
 	for i, c := range cands {

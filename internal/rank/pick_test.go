@@ -38,3 +38,26 @@ func TestPickSeedsKeepsErrorWhenMatchesAreNotAllListed(t *testing.T) {
 		t.Fatalf("picked from a partial list: %+v", p)
 	}
 }
+
+func TestSameDeclarationOnlyTypesInDifferentFiles(t *testing.T) {
+	typ := func(repo, path string) Candidate {
+		return Candidate{ID: graph.NodeID("type:" + path + "#Order"), URI: "repo://" + repo + "/" + path + "#type:Order", Kind: "type", Name: "Order", Path: path}
+	}
+	if !sameDeclaration([]Candidate{typ("a", "Order.cs"), typ("b", "Order.cs")}) {
+		t.Fatal("type copies in two members not matched")
+	}
+	overloads := []Candidate{
+		{ID: "method:P.cs#Pricing.Quote(int)", URI: "repo://a/P.cs#method:Pricing.Quote(int)", Kind: "method", Name: "Quote", Path: "P.cs"},
+		{ID: "method:P.cs#Pricing.Quote(string)", URI: "repo://a/P.cs#method:Pricing.Quote(string)", Kind: "method", Name: "Quote", Path: "P.cs"},
+	}
+	if sameDeclaration(overloads) {
+		t.Fatal("overloads treated as copies")
+	}
+	pay := []Candidate{
+		{ID: "method:A.cs#Order.Pay()", URI: "repo://a/A.cs#method:Order.Pay()", Kind: "method", Name: "Pay", Path: "A.cs"},
+		{ID: "method:B.cs#Order.Pay()", URI: "repo://b/B.cs#method:Order.Pay()", Kind: "method", Name: "Pay", Path: "B.cs"},
+	}
+	if sameDeclaration(pay) {
+		t.Fatal("same-named methods of two types treated as copies")
+	}
+}

@@ -39,7 +39,7 @@ func answerOrPick(store graph.Store, tool, arg, query string, paths rank.PathMap
 		return seedErr(tool, arg, err, paths)
 	}
 	p.MapPaths(paths)
-	return withNote(mustJSON(out), pickNote(tool, arg, p))
+	return withNote(mustJSON(out), pickNote(tool, arg, p, mostConnected))
 }
 
 // impactOrPick is answerOrPick for affected and dependencies: a name whose
@@ -74,7 +74,7 @@ func impactOrPick(store graph.Store, tool, query string, limit int, paths rank.P
 		merged = rank.MergeImpact(results, seeds, limit)
 	}
 	p.MapPaths(paths)
-	return withNote(mustJSON(wrap(merged)), pickNote(tool, "symbol", p))
+	return withNote(mustJSON(wrap(merged)), pickNote(tool, "symbol", p, mostConnected))
 }
 
 // pathOrPick answers shortest_path when from or to is ambiguous: it tries
@@ -168,7 +168,7 @@ func pathOrPick(store graph.Store, fromArg, toArg string, maxHops int, paths ran
 		}
 		s.p.Answered, s.p.Alternatives = used, rest
 		s.p.MapPaths(paths)
-		notes = append(notes, pickNote("shortest_path", s.arg, s.p))
+		notes = append(notes, pickNote("shortest_path", s.arg, s.p, "the one the shortest path "+map[string]string{"from": "starts at", "to": "ends at"}[s.arg]))
 	}
 	return nil, best, strings.Join(notes, "\n")
 }
@@ -182,7 +182,11 @@ func quoteRefs(refs []string) string {
 
 // pickNote says, in a few lines an agent reads before the JSON, which match
 // the answer is for and how to ask for another.
-func pickNote(tool, arg string, p *rank.Pick) string {
+// mostConnected is why answerOrPick and impactOrPick chose their match.
+const mostConnected = "the most connected one"
+
+// why names the rule that chose a single match ("the most connected one").
+func pickNote(tool, arg string, p *rank.Pick, why string) string {
 	var b strings.Builder
 	switch {
 	case p.NotFound:
@@ -190,7 +194,7 @@ func pickNote(tool, arg string, p *rank.Pick) string {
 	case p.Copies:
 		fmt.Fprintf(&b, "%q names %d copies of the same %s (one per file or service). This answer covers all of them, merged:", p.Query, len(p.Answered), p.Answered[0].Kind)
 	default:
-		fmt.Fprintf(&b, "%q matches %d symbols. This answer is for the most connected one:", p.Query, p.Total)
+		fmt.Fprintf(&b, "%q matches %d symbols. This answer is for %s:", p.Query, p.Total, why)
 	}
 	rank.WriteCandidates(&b, p.Answered)
 	if len(p.Alternatives) > 0 {
