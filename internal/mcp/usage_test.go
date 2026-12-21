@@ -30,7 +30,7 @@ func TestMCPUsageCounters(t *testing.T) {
 		{"affected", map[string]any{"symbol": "TenantStor"}, true},                        // not found
 		{"search_graph", map[string]any{"query": "TenantStore"}, false},                   // other tool after error
 		{"search_graph", map[string]any{"query": "zzzNoSuchNamezzz"}, false},              // empty
-		{"shortest_path", map[string]any{"from": "Find", "to": "ITenantStore"}, true},     // no path
+		{"shortest_path", map[string]any{"from": "Find", "to": "AuditEntry"}, true},       // no path
 		{"shortest_path", map[string]any{"from": "Save", "to": "Tenant"}, false},          // same tool, ok
 		{"services", map[string]any{"member": "nope"}, true},                              // not found
 		{"services", map[string]any{"member": "identity", "direction": "sideways"}, true}, // same tool, args

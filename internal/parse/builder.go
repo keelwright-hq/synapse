@@ -21,6 +21,10 @@ type builder struct {
 	// csMethods holds the method names a C# file declares, so
 	// `nameof(GetOrders)` is not read as a type.
 	csMethods map[string]bool
+	// csAliases maps the names of a C# file's `using Alias = Ns.Type;`
+	// directives to the type they name (last part), so a use of the alias
+	// is recorded as a use of the type.
+	csAliases map[string]string
 }
 
 func newBuilder(path string, src []byte) *builder {

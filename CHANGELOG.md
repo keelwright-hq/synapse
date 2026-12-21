@@ -47,6 +47,32 @@
   from the CLI; the README lists what is missing for the other 8. No agent
   results are recorded yet.
 
+### Fixed
+
+- **`affected <Type>` and `path X <Type>` include the type's methods in C#
+  and Java** (C#, Java). The help text said a type covers its members, but
+  C# and Java methods were not linked to their type, so a caller of a
+  type's method was missing. Now `affected IItemRepository` lists
+  `ItemsController.List`, which calls `_repo.All`, and
+  `path ItemsController.List IItemRepository` is 1 hop, ending on
+  `IItemRepository.All`; `--depth 2` and more reach that method's callers.
+  Methods in another file count only for a C# `partial` type. Limits: other
+  languages without type-to-method links (Go, Kotlin, PHP, Ruby, C++) are
+  unchanged, and Java calls through a field or parameter of an interface
+  type are still not linked, so `affected` on a Java interface misses those
+  callers. `affected` on a C# or Java type now lists more symbols; a
+  `path` from a type's own method to the type is 0 hops.
+- **C# `using Alias = Ns.Type;` resolves to the type** (C#). Fields,
+  parameters, locals, base types and type arguments written with the alias
+  now link to the type, and calls through them link to its methods:
+  `IItems _items; _items.GetAsync(...)` with
+  `using IItems = Shop.Client.IItemsClient;` is a caller of
+  `IItemsClient.GetAsync`, also across workspace members. Works at file and
+  namespace scope, with `global::` targets. The module records the aliases
+  as `cs_aliases`. Limits: a `global using` alias declared in another file
+  is not applied, and an alias of a generic type (`using L = List<int>;`) is
+  skipped. Existing indexes re-parse every file once on upgrade.
+
 ## v0.6.2
 
 ### Breaking
