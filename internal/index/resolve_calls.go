@@ -188,6 +188,7 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 	}
 	sort.Slice(callers, func(i, j int) bool { return callers[i].ID < callers[j].ID })
 
+	jvm := newJVMCallResolver(typesByFamily["jvm"], defsByName, importsByFile, jvmPkgs)
 	for _, caller := range callers {
 		raw := caller.Props[propCallees]
 		if raw == "" {
@@ -236,6 +237,7 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 				}
 			}
 		}
+		typedCalls := parseTypedCalls(caller.Props[parse.PropTypedCalls])
 		resolveOne := func(calleeName string, args []string) error {
 			if isCS && strings.HasPrefix(calleeName, "this.") && !strings.Contains(calleeName[len("this."):], ".") {
 				// `this.M()` is `M()`: the caller's type or a base type.
@@ -332,6 +334,39 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 			calleeName = strings.TrimSpace(calleeName)
 			if calleeName == "" {
 				continue
+			}
+			if calls := typedCalls[calleeName]; len(calls) > 0 {
+				// Java calls through a variable with a declared type.
+				all := true
+				for _, c := range calls {
+					matches, recvType, ok := jvm.resolve(caller, calleeName, c)
+					if !ok {
+						all = false
+						continue
+					}
+					for _, m := range matches {
+						if len(matches) == 1 {
+							if m.ID != caller.ID {
+								direct(m.ID, parse.ProvenanceInferred)
+							}
+						} else if _, seen := desired[m.ID]; !seen && m.ID != caller.ID {
+							desired[m.ID] = parse.ProvenanceInferred
+							tied[m.ID] = true
+						}
+						for _, impl := range jvm.dispatch(caller, m, recvType) {
+							if _, seen := desired[impl]; !seen && impl != caller.ID {
+								desired[impl] = parse.ProvenanceInferred
+								via[impl] = m.ID
+								if len(matches) > 1 {
+									tied[impl] = true
+								}
+							}
+						}
+					}
+				}
+				if all {
+					continue
+				}
 			}
 			// Each distinct argument list is a call of its own: `Save()` and
 			// `Save(order)` may go to different overloads.
