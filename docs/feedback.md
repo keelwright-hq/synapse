@@ -75,7 +75,7 @@ counts those calls as `unknown_reindex`.
 | `dynamic_path` | Too few specific literal segments to pick a target. Suffix inference needs two; an absolute URL with one links only when one other member serves that exact path. The members with a route that ends with the path are named |
 | `tie_members` | Two or more other members serve the path |
 | `tie_routes` | One member serves it with routes that tie |
-| `own_member` | The call is not root-relative and its own member serves the path, so it is not inferred to another member |
+| `own_member` | Only the caller's own member serves the path, and the call is in test code, is made by that route's own handler, ties between routes, or has one specific literal |
 | `same_origin_suffix` | A root-relative call whose own member serves a longer path ending with it (`/orders/summary` against `/api/orders/summary`). Same-origin needs the exact path, and inference stops because its own member serves it |
 | `own_and_other` | The caller's own member and another one serve it |
 | `mock_only` | Only a route in test or mock code serves it |
