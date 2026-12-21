@@ -111,3 +111,49 @@ func TestLinkWorkspaceTypesAttributeRefs(t *testing.T) {
 		t.Fatalf("overlay refs = %v, want %s", to, want)
 	}
 }
+
+// A container lookup through a member chain (ctx.RequestServices) types the
+// local by its type argument across members, like one through a parameter.
+func TestLinkWorkspaceCallsFactoryLocalThroughMemberChain(t *testing.T) {
+	put := func(s graph.Store, n graph.Node) {
+		t.Helper()
+		if err := s.PutNode(n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lib, app := memory.New(), memory.New()
+	put(lib, graph.Node{ID: "package:src/Items.cs#Shop.Client", Kind: parse.KindPackage, Name: "Shop.Client", Path: "src/Items.cs"})
+	put(lib, graph.Node{ID: "type:src/Items.cs#IItemsClient", Kind: parse.KindType, Name: "IItemsClient", Path: "src/Items.cs",
+		Props: map[string]string{parse.PropTypeKind: "interface", uri.PropKey: "repo://lib/src/Items.cs#type:IItemsClient"}})
+	fetch := graph.Node{ID: "method:src/Items.cs#IItemsClient.Fetch(string)", Kind: parse.KindMethod, Name: "Fetch", Path: "src/Items.cs",
+		Props: map[string]string{uri.PropKey: "repo://lib/src/Items.cs#method:IItemsClient.Fetch(string)"}}
+	put(lib, fetch)
+
+	put(app, graph.Node{ID: "import:src/Handler.cs#Shop.Client", Kind: parse.KindImport, Name: "Shop.Client", Path: "src/Handler.cs"})
+	put(app, graph.Node{ID: "type:src/Handler.cs#Handler", Kind: parse.KindType, Name: "Handler", Path: "src/Handler.cs"})
+	for _, c := range []struct{ id, varCall string }{
+		{"ViaSp(IServiceProvider)", "c=sp.GetRequiredService<IItemsClient>"},
+		{"ViaCtx(HttpContext)", "c=ctx.RequestServices.GetRequiredService<IItemsClient>"},
+	} {
+		put(app, graph.Node{ID: graph.NodeID("method:src/Handler.cs#Handler." + c.id), Kind: parse.KindMethod, Path: "src/Handler.cs",
+			Props: map[string]string{propCallees: "c.Fetch", parse.PropVarCalls: c.varCall,
+				uri.PropKey: "repo://app/src/Handler.cs#method:Handler." + c.id}})
+	}
+	overlay := memory.New()
+	if _, err := LinkWorkspaceTypes([]WorkspaceMember{{Name: "lib", Store: lib}, {Name: "app", Store: app}}, overlay); err != nil {
+		t.Fatal(err)
+	}
+	in, err := overlay.InEdges(graph.NodeID(fetch.Props[uri.PropKey]), parse.EdgeCalls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[graph.NodeID]bool{}
+	for _, e := range in {
+		got[e.From] = true
+	}
+	for _, id := range []graph.NodeID{"repo://app/src/Handler.cs#method:Handler.ViaSp(IServiceProvider)", "repo://app/src/Handler.cs#method:Handler.ViaCtx(HttpContext)"} {
+		if !got[id] {
+			t.Errorf("no call edge from %s: %v", id, got)
+		}
+	}
+}

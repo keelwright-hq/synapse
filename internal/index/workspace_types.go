@@ -576,7 +576,8 @@ func remoteFactoryLocals(cm *csWorkspaceMember, caller graph.Node, argLists map[
 		case qualifier == "":
 			owner, typ = cm, methodReceiver(caller)
 		case strings.Contains(recv, "."):
-			continue
+			// A member chain (ctx.RequestServices) has no type here; only a
+			// container lookup's type argument can type the local.
 		default:
 			if rt, ok := out[recv]; ok && !viaSelf {
 				owner, typ = rt.member, rt.node.Name
