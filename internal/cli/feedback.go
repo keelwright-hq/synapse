@@ -143,7 +143,7 @@ func runFeedbackCoverage(cmd *cobra.Command, args []string) error {
 		Names: feedbackNames, Snippets: feedbackSnippets, MaxCards: feedbackMaxCards,
 		Version: buildinfo.Version, Commit: buildinfo.Commit, OS: runtime.GOOS, Arch: runtime.GOARCH,
 		Date:  time.Now().UTC().Format("2006-01-02"),
-		Usage: counts, UsageFiles: usageFiles,
+		Usage: counts, UsageFiles: usageFiles, UsageOmitted: feedbackNoUsage,
 	})
 	if err != nil {
 		return err

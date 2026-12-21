@@ -216,9 +216,11 @@ func TestFeedbackCoverageUsage(t *testing.T) {
 		t.Fatalf("stdout: %s", stdout)
 	}
 
-	rep, _, _ = runCoverage(t, "--data-dir", data, "--no-usage", root)
-	if rep.Usage != nil {
-		t.Fatalf("--no-usage kept counts")
+	// Left out on purpose must not read as "no MCP server wrote usage.json".
+	rep, md, _ = runCoverage(t, "--data-dir", data, "--no-usage", root)
+	if rep.Usage != nil || !rep.UsageOmitted || strings.Contains(md, "No counts: no MCP server") ||
+		!strings.Contains(md, "Left out of this report (`--no-usage`)") {
+		t.Fatalf("--no-usage: usage=%+v omitted=%v\n%s", rep.Usage, rep.UsageOmitted, md)
 	}
 
 	c, _, err := cli.RootCommand().Find([]string{"feedback", "usage"})

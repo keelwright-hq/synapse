@@ -136,7 +136,7 @@ it leaves the machine only inside a report you share.
 ```bash
 synapse feedback usage            # print the counts for the repo in .
 synapse feedback usage --reset    # delete them
-synapse feedback coverage --no-usage   # leave them out of the report
+synapse feedback coverage --no-usage   # leave them out; the report says so
 synapse mcp --no-usage            # or SYNAPSE_USAGE=off: do not count
 ```
 

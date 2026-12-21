@@ -53,6 +53,8 @@ type Options struct {
 	// up), nil when there are none; UsageFiles is how many files were read.
 	Usage      *usage.File
 	UsageFiles int
+	// UsageOmitted is set when the user left the counts out (--no-usage).
+	UsageOmitted bool
 }
 
 // Report is the whole coverage report (synapse-feedback.json).
@@ -78,6 +80,9 @@ type Report struct {
 	// Usage is the agent's tool calls counted by synapse mcp (usage.json),
 	// nil when none were counted.
 	Usage *UsageReport `json:"agent_usage,omitempty"`
+	// UsageOmitted is true when the counts were left out on purpose
+	// (--no-usage), so a missing Usage does not read as "no calls".
+	UsageOmitted bool `json:"agent_usage_omitted,omitempty"`
 }
 
 // Header says what produced the report and how it was redacted.
