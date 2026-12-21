@@ -58,7 +58,7 @@ func TestQueryTextFormatsAreCompact(t *testing.T) {
 	}
 
 	out = string(runCLI(t, "query", "affected", "Beta", "--data-dir", data, "--repo", "demo"))
-	if !strings.Contains(out, "  a.go: [calls] Alpha L3\n") || !strings.Contains(out, "  b.go: [calls] Delta L3\n") {
+	if !strings.Contains(out, "  a.go: [calls] Alpha L3 at L4\n") || !strings.Contains(out, "  b.go: [calls] Delta L3\n") {
 		t.Errorf("affected should group by edge:\n%s", out)
 	}
 }

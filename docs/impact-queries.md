@@ -44,11 +44,20 @@ code (a controller route over an MSW handler) if that leaves one. Otherwise
 the query prints up to 10 candidates, best first (definitions before files
 and modules, test and mock code last and flagged), each with the `repo://` ID
 to pass back, and exits 0. With `--json` it prints
-`{"ambiguous": true, "candidates": [...]}`.
+`{"ambiguous": true, "candidates": [...]}`. `--pick N` on `affected`,
+`dependencies` and `neighborhood` answers for candidate N of that list; `path`
+has no `--pick`. The order can change after a re-index, so check the `seed=`
+line.
+
+A `repo://` URI or node ID may leave out the parameter list:
+`repo://api/src/IStore.cs#method:IStore.Find` finds `IStore.Find(string)`, and
+overloads are listed as candidates.
 
 When a seed matches nothing, the error lists declarations with the same name
 in another case, or named by the last part of a qualified seed
-(`Wrong.ITenantStore` suggests every `ITenantStore`).
+(`Wrong.ITenantStore` suggests every `ITenantStore`). A URI that matches
+nothing lists the same `Type.Member` elsewhere, else declarations of that name.
+In `path`, the error starts with `<from>:` or `<to>:`.
 
 ### String constants
 
@@ -346,12 +355,17 @@ deriving `Basket.BasketBase`, in any workspace member. A link needs a
 
 ```text
 seed=func:shop/pricing.py#round_money files=4 symbols=4
-  shop/pricing.py: [calls] line_total L17
-  shop/receipt.py: [calls] format_receipt L6
-  shop/tax.py: [calls] tax_for L8
-  tests/test_pricing.py: [calls] test_round_money L6
+  shop/pricing.py: [calls] line_total L17 at L19
+  shop/receipt.py: [calls] format_receipt L6 at L10
+  shop/tax.py: [calls] tax_for L8 at L9
+  tests/test_pricing.py: [calls] test_round_money L6 at L7
 ```
 
+- In `affected`, `line_total L17 at L19` is declared on line 17, and line 19 is
+  the first line in it that names the symbol it uses. `at` is left out when
+  both are the same line, when the use is not written by name, for calls across
+  HTTP, and when the file cannot be read (pass `--root` when you query from
+  outside the repo). `dependencies` prints declaration lines only.
 - One line per file. Every symbol is listed with its line, grouped under the
   edge it was reached by (`[references] A L3, B L5; [calls] C L9`); nothing
   is cut to "+N more". In a workspace, each member's files follow a
@@ -360,7 +374,9 @@ seed=func:shop/pricing.py#round_money files=4 symbols=4
   header line means the cap was hit.
 - `--depth` follows more hops (default 1). A file reached through an import at
   depth 2 or more counts only its imports and top-level code.
-- `--json` gives the same data with node IDs and depths.
+- `--json` gives the same data with node IDs and depths, and the use as `at`
+  (line), `code` (its text) and, for `dependencies`, `in` (the caller, when it
+  is not the seed).
 - `calls_tied_overload`: a C# call fits this overload and at least one other
   of the same method equally well; it is linked to each (see "C# overloads
   and generic calls").
@@ -372,7 +388,8 @@ seed=func:shop/pricing.py#round_money files=4 symbols=4
 
 `path` prints one step per line with the edge type. Hops count every edge on
 the chain, including `contains` steps from a type into a method or from a
-function into a nested function, so "3 hops" is not always three calls.
+function into a nested function, so "3 hops" is not always three calls. When
+there is no path, the error says whether the other direction has one.
 
 ## Limits
 

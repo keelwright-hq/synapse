@@ -53,7 +53,8 @@ func printAmbiguous(out *os.File, err error) bool {
 		}{true, amb})
 		return true
 	}
-	fmt.Fprintln(out, amb.Error())
+	// err, not amb: it says which argument was ambiguous and how to pick.
+	fmt.Fprintln(out, err)
 	return true
 }
 

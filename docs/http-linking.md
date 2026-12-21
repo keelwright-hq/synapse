@@ -245,6 +245,9 @@ some of its calls reach a path that only a mock serves. `--endpoint
 member included), and, as unlinked callers, call sites whose path matches but
 that are linked to no route: the provider is not indexed (Ruby, for one, has
 no route extraction yet), only a mock serves it, or the call was ambiguous.
+When no provider serves the method asked for, routes at the same path with
+another method are listed (`other_methods` in `--json`). A route declared for
+every method (Express `app.all`) serves any method.
 
 In workspace mode, `affected` and `dependencies` open every member. `--repo`
 only says which member the seed is in. Results print as `repo:path`.

@@ -221,6 +221,7 @@ func writeEndpoint(out io.Writer, res rank.EndpointResult, sites int) {
 	for _, r := range res.Providers {
 		writeEndpointRoute(out, r, sites)
 	}
+	writeOtherMethods(out, res.OtherMethods)
 	if len(res.Mocks) > 0 {
 		fmt.Fprintln(out, "mocks (test or mock code, not providers):")
 		for _, r := range res.Mocks {
@@ -244,6 +245,26 @@ func writeEndpoint(out io.Writer, res rank.EndpointResult, sites int) {
 			}
 			fmt.Fprintf(out, "  %s %s\n", sw, s.Symbol)
 		}
+	}
+}
+
+// writeOtherMethods says which routes exist at the path under another method,
+// so 0 providers is not read as "nothing serves this path".
+func writeOtherMethods(out io.Writer, others []rank.OtherMethodRoute) {
+	if len(others) == 0 {
+		return
+	}
+	noun := "routes"
+	if len(others) == 1 {
+		noun = "route"
+	}
+	fmt.Fprintf(out, "%d %s at this path with another method:\n", len(others), noun)
+	for _, o := range others {
+		where := o.Path
+		if o.Line > 0 {
+			where = fmt.Sprintf("%s:%d", o.Path, o.Line)
+		}
+		fmt.Fprintf(out, "  %s %s (%s)\n", o.Repo, o.Route, where)
 	}
 }
 
