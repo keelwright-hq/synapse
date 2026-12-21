@@ -109,8 +109,9 @@
   overloads, each is linked as `calls_tied_overload`.
   Not handled yet: method groups outside an argument list
   (`Changed += OnChanged`, `Func<string, int> f = Parse;`), inside `? :` or
-  `??`, through a chain (`a.B.Find`), in a field initializer, on `base`, a
-  static method of a type in another member, and Moq `Setup(x => x.Find())`.
+  `??`, through a chain (`a.B.Find`), on `base`, a type's own method in its
+  field initializer, a static method of a type in another member, and Moq
+  `Setup(x => x.Find())`.
   Existing indexes re-parse every file once on the next `synapse index`.
 - **A client library in the repo of the service it calls now links to that
   service's routes** (all languages with HTTP route and client extraction).

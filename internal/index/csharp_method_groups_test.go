@@ -84,6 +84,11 @@ public class Lookup : BaseLookup {
     public void Unknown(dynamic d) { var x = External.Make(); Show(x.FindAsync); Show(External.FindAsync); Show(Get().FindAsync); }
     Client Get() => null;
 }
+public class Lazies {
+    static readonly Lazy<int> Other = new Lazy<int>(Parser.Parse);
+    static readonly Lazy<string> Own = new Lazy<string>(Make);
+    static string Make() => "";
+}
 `)
 
 	store := memory.New()
@@ -144,6 +149,11 @@ public class Lookup : BaseLookup {
 			if got := edges(graph.NodeID("method:src/app/Lookup.cs#Lookup." + m)); got != w {
 				t.Errorf("run %d: %s calls %q, want %q", run, m, got, w)
 			}
+		}
+		// A field initializer belongs to the type; its own methods are not
+		// linked yet.
+		if got := edges("type:src/app/Lookup.cs#Lazies"); got != "Parser.Parse(string) method_group" {
+			t.Errorf("run %d: Lazies calls %q", run, got)
 		}
 	}
 }
