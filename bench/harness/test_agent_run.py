@@ -157,6 +157,24 @@ class TaskFiles(unittest.TestCase):
             self.assertTrue(task.get("unexpected"), task["id"])
             self.assertIn(task.get("kind"), {"ambiguous-name", "cross-service-http", "cross-service-grpc", "dispatch", "mocks", "breadth", "chain"}, task["id"])
 
+    def test_bitwarden_tasks_are_keyed_for_precision(self):
+        spec = load("tasks.bitwarden.json")
+        self.assertIn(spec["repo"], agent_run.FIXTURES)
+        self.assertNotIn("tasks.bitwarden.json", agent_run.DEFAULT_TASKS)
+        self.assertEqual(len(spec["tasks"]), 10)
+        self.assertEqual(len({t["id"] for t in spec["tasks"]}), 10)
+        for task in spec["tasks"]:
+            self.assertTrue(task.get("unexpected"), task["id"])
+            answer = "ANSWER:\n" + "\n".join(aliases[0] for aliases in task["expected"])
+            r = agent_run.score_answer(task, answer)
+            self.assertTrue(r["complete"], (task["id"], r))
+            # No expected alias may contain an unexpected one: a right answer
+            # must never score as wrong.
+            for aliases in task["expected"]:
+                for a in aliases:
+                    for bad in task["unexpected"]:
+                        self.assertFalse(any(b in a for b in bad), (task["id"], a, bad))
+
     def test_service_names_allowed_in_answer(self):
         # retest-calls-from is keyed by a service name; the prompt must ask for services.
         self.assertIn("every service", agent_run.PROMPT)
@@ -221,6 +239,16 @@ class EndToEnd(unittest.TestCase):
                                 "--tasks", "tasks.eshop.json", "--only", "eshop-mock-grant-url"])
             out = buf.getvalue()
             self.assertIn("make_eshop_fixture.sh", out)
+            self.assertEqual(out.count("-p "), 2)
+
+    def test_dry_run_bitwarden_fetches(self):
+        with tempfile.TemporaryDirectory() as d:
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                agent_run.main(["--model", "sonnet", "--dry-run", "--work-dir", os.path.join(d, "w"),
+                                "--tasks", "tasks.bitwarden.json", "--only", "bw-revoke-v2-users"])
+            out = buf.getvalue()
+            self.assertIn("make_bitwarden_fixture.sh", out)
             self.assertEqual(out.count("-p "), 2)
 
     def test_relative_synapse_becomes_absolute(self):
