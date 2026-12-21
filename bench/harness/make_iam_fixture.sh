@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the IAM-shaped benchmark repo: copy fixture-iam/ to DEST and commit it once
 # with a fixed author and date, so the commit hash is the same on every machine.
-# The members (catalog, clients, gateway, worker, reports) share one git repo;
+# The members (catalog, clients, gateway, worker, reports, admin-ui) share one git repo;
 # synapse.yaml at the root lists them as workspace members.
 #
 # Usage: make_iam_fixture.sh DEST

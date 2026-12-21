@@ -1,6 +1,6 @@
 {
  "repo": "iam",
- "repo_commit": "b11474f",
+ "repo_commit": "7c17679",
  "token_estimate": "ceil(characters / 4); command text + full stdout/stderr",
  "tasks": [
   {
@@ -429,15 +429,15 @@
     "grep": {
      "steps": [
       {
-       "command": "grep -rn -B 1 -F 'api/v1/admin/users' --include='*.js' gateway",
+       "command": "grep -rn -B 1 -F 'api/v1/admin/users' --include='*.js' admin-ui",
        "exit": 0,
-       "output_bytes": 327,
+       "output_bytes": 303,
        "output_lines": 5
       }
      ],
      "tool_calls": 1,
-     "chars_read": 390,
-     "est_tokens": 98,
+     "chars_read": 367,
+     "est_tokens": 92,
      "found": 2,
      "expected": 2,
      "missing": [],
@@ -445,7 +445,7 @@
      "wrong": 0,
      "wrong_items": [],
      "fallback_to_grep": false,
-     "est_tokens_to_answer": 98,
+     "est_tokens_to_answer": 92,
      "tool_calls_to_answer": 1
     },
     "synapse": {
@@ -476,7 +476,7 @@
      "wrong": 0,
      "wrong_items": [],
      "fallback_to_grep": true,
-     "est_tokens_to_answer": 255,
+     "est_tokens_to_answer": 249,
      "tool_calls_to_answer": 3
     }
    }
@@ -533,8 +533,8 @@
  ],
  "totals": {
   "grep": {
-   "est_tokens": 1304,
-   "est_tokens_to_answer": 1304,
+   "est_tokens": 1298,
+   "est_tokens_to_answer": 1298,
    "tool_calls_to_answer": 10,
    "tasks_complete": 10,
    "items_found": 27,
@@ -543,7 +543,7 @@
   },
   "synapse": {
    "est_tokens": 1184,
-   "est_tokens_to_answer": 2488,
+   "est_tokens_to_answer": 2482,
    "tool_calls_to_answer": 25,
    "tasks_complete": 0,
    "items_found": 8,

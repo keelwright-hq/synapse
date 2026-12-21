@@ -14,8 +14,9 @@ code are invented; nothing comes from the testers' repos.
   overload and two `PostJsonAsync` overloads that differ after optional
   parameters. `CatalogGateway` calls them with
   `$"{_baseUrl}{Paths.TenantPrefix}{tenant}/items/count"`-style URLs, where
-  `Paths` is in another file. `wwwroot/js` is a plain JS UI that calls the
-  gateway's own `/api/v1/admin/users` with paths that have no leading `/`.
+  `Paths` is in another file. It serves `/api/v1/admin/users`.
+- `admin-ui`: a plain JS UI that calls the gateway's `/api/v1/admin/users`
+  with paths that have no leading `/`, and loads a page-relative HTML template.
 - `worker`: C# code that uses `IItemsClient` through
   `GetRequiredService<IItemsClient>()` locals and through
   `using Items = Brightwater.Clients.IItemsClient;`.

@@ -1,6 +1,6 @@
 {
  "repo": "iam",
- "repo_commit": "b11474f",
+ "repo_commit": "7c17679",
  "tasks": [
   {
    "id": "iam-generic-wrapper-callers",
@@ -253,7 +253,7 @@
    ],
    "approaches": {
     "grep": [
-     "grep -rn -B 1 -F 'api/v1/admin/users' --include='*.js' gateway"
+     "grep -rn -B 1 -F 'api/v1/admin/users' --include='*.js' admin-ui"
     ],
     "synapse": [
      "{syn} query services --endpoint 'GET /api/v1/admin/users/{name}'",
