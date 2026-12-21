@@ -1,6 +1,6 @@
 {
  "repo": "iam",
- "repo_commit": "1933eaf",
+ "repo_commit": "3c4337c",
  "tasks": [
   {
    "id": "iam-generic-wrapper-callers",
@@ -283,6 +283,66 @@
     ],
     "synapse": [
      "{syn} query services --endpoint 'GET /api/v1/users/by-name/{name}'"
+    ]
+   }
+  },
+  {
+   "id": "iam-own-client-callers",
+   "fixed_by": [
+    "SYN-173"
+   ],
+   "question": "Which functions call GET /api/v1/tenants/{tenant}/orders, including code in other services that goes through the orders client library? The order-by-id call does not.",
+   "expected": [
+    [
+     "OrdersClient.ListAsync",
+     "> ListAsync("
+    ],
+    [
+     "RunAll"
+    ],
+    [
+     "RunFirst"
+    ]
+   ],
+   "unexpected": [
+    [
+     "RunOne"
+    ]
+   ],
+   "approaches": {
+    "grep": [
+     "grep -rn -E '/orders\"|=> ListAsync\\(' --include='*.cs' orders",
+     "grep -rn -E '_orders\\.(ListAsync|FirstAsync)' --include='*.cs' billing"
+    ],
+    "synapse": [
+     "{syn} query services --endpoint 'GET /api/v1/tenants/{tenant}/orders'"
+    ]
+   }
+  },
+  {
+   "id": "iam-own-client-path",
+   "fixed_by": [
+    "SYN-173"
+   ],
+   "question": "How does InvoiceJob.RunOne in billing reach OrdersController.Get? Name the client method and the route between them.",
+   "expected": [
+    [
+     "OrdersClient.GetAsync",
+     "> GetAsync("
+    ],
+    [
+     "/orders/{}",
+     "/orders/{id}"
+    ]
+   ],
+   "approaches": {
+    "grep": [
+     "grep -n '_orders\\.' billing/src/InvoiceJob.cs",
+     "grep -n -F 'orders/{id}' orders/client/OrdersClient.cs",
+     "grep -n -E 'Route|HttpGet|IActionResult' orders/src/OrdersController.cs"
+    ],
+    "synapse": [
+     "{syn} query path InvoiceJob.RunOne OrdersController.Get"
     ]
    }
   }

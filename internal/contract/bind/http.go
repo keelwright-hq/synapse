@@ -28,6 +28,7 @@ const (
 	MatchEnvRead     = "env_read"     // member reads another member's env var
 	MatchSameOrigin  = "same_origin"  // root-relative call to its own member's route
 	MatchWholePath   = "whole_path"   // absolute-URL call; one member serves the exact path
+	MatchOwnMember   = "own_member"   // no declared target; only the caller's own member serves the path
 	MatchHost        = "host"         // base URL's host is a member name (https+http://ordering-api)
 )
 
@@ -45,6 +46,9 @@ func ServiceNodeID(member string) graph.NodeID {
 // HTTPStats counts the HTTP binding outcome.
 type HTTPStats struct {
 	Routes, Clients, Declared, Inferred, SameOrigin, Ambiguous, Unmatched, ServiceEdges int
+	// OwnMember counts calls linked to their own member's route by path
+	// (match own_member): a client library in the repo of its service.
+	OwnMember int
 	// ClientEdges link a file using a name in another member's
 	// http.clients to that member's service node.
 	ClientEdges int
@@ -95,7 +99,8 @@ type httpMember struct {
 // to routes (consumes). A call whose base URL reads an env var declared by
 // exactly one member is matched against that member's routes; a call with no
 // declared target is linked only when exactly one other member has a unique
-// best route for its path. Members that read a declared env var also get an
+// best route for its path, or when only its own member does (inferOwnMember:
+// a client library in the repo of the service it calls). Members that read a declared env var also get an
 // env_read edge to that member's service node.
 func bindHTTP(opts Options, routes map[string][]graph.Node, write edgeWriter) (HTTPStats, error) {
 	var st HTTPStats
@@ -257,6 +262,15 @@ func bindHTTP(opts Options, routes map[string][]graph.Node, write edgeWriter) (H
 						miss(method, tail, line, UnlinkedSameOriginTie)
 						continue
 					}
+					if len(hits) == 0 && !parse.IsSameOrigin(tokens) {
+						own, err := inferOwnMember(members, hm, c, method, pathSegments(tail))
+						if err != nil {
+							return st, err
+						}
+						if len(own) > 0 {
+							hits, match, provenance = own, MatchOwnMember, parse.ProvenanceInferred
+						}
+					}
 					if len(hits) == 0 {
 						reason, detail := explainUndeclared(members, hm, method, pathSegments(tail), parse.IsSameOrigin(tokens), parse.IsAbsoluteURL(tokens))
 						miss(method, tail, line, reason, detail...)
@@ -290,6 +304,8 @@ func bindHTTP(opts Options, routes map[string][]graph.Node, write edgeWriter) (H
 					st.Declared++
 				case MatchSameOrigin:
 					st.SameOrigin++
+				case MatchOwnMember:
+					st.OwnMember++
 				default:
 					st.Inferred++
 				}

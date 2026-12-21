@@ -14,3 +14,7 @@ repos:
     path: reports
   - name: admin-ui
     path: admin-ui
+  - name: orders
+    path: orders
+  - name: billing
+    path: billing

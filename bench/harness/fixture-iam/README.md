@@ -21,6 +21,9 @@ code are invented; nothing comes from the testers' repos.
   `GetRequiredService<IItemsClient>()` locals and through
   `using Items = Brightwater.Clients.IItemsClient;`.
 - `reports`: a Python `httpx.Client(base_url=...)` that calls relative paths.
+- `orders`: a C# API at `/api/v1/tenants/{tenant}/orders` that ships its own
+  client library (`client/OrdersClient.cs`).
+- `billing`: C# code that calls the orders API only through `IOrdersClient`.
 
 No member declares `base_env`, so every client call can only be linked by path
 inference.
