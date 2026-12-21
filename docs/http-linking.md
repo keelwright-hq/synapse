@@ -96,6 +96,25 @@ parameters go. A URL is read as *base + tail*:
 - A root-relative URL with no base (`fetch('/api/users')`,
   `` fetch(`/api/users/${id}`) ``) is *same-origin*: it goes to whatever served
   the caller. Protocol-relative (`//host/x`) and absolute URLs are not.
+- A path with no scheme and no leading `/` (`fetch('api/v1/admin/users')`,
+  `` api.get(`api/v1/users/${name}`) ``, `httpx.Client(base_url=...)` then
+  `client.get(f"api/v1/users/{n}")`) is read under `/` with no origin, in
+  JS/TS, Python and C#. It is matched by suffix only, never as same-origin,
+  since a page-relative URL depends on the page. It needs two literal
+  segments (`users` and `users/{}` are not read); `./x`, `../x`, `?q`, `#x`,
+  `mailto:` and static files (`.html`, `.js`, `.css`, images) are not calls.
+  A relative literal passed to a wrapper counts only when the callee looks
+  like a request (`get`, `fetch`, `request`, `api`, ...).
+- C#: a constant declared in another file (`$"{Routes.ItemsBase}/{t}/items"`,
+  `$"{_baseUrl}{Paths.TenantPrefix}{t}/items/count"`, or one in the middle of
+  a path) is filled in by the index from the constant the method references,
+  picked the same way `query affected <Constant>` finds its users. Only names
+  that start with an uppercase letter are tried (`ItemsBase`, `ITEMS_BASE`).
+  The value must be a path (`/api/v1` or `api/v1`); the call is then matched
+  by suffix. A constant in another workspace member, one whose value has a
+  scheme, a query or a space, one that is computed, or one after a leading
+  parameter is not filled in, and the call is read as before: the name is
+  its base token.
 
 Normalizers such as `BASE.replace(/\/api$/, '')` are never evaluated, because
 only the tail is matched.
