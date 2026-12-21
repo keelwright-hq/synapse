@@ -56,7 +56,9 @@
   `ItemsController.List`, which calls `_repo.All`, and
   `path ItemsController.List IItemRepository` is 1 hop, ending on
   `IItemRepository.All`; `--depth 2` and more reach that method's callers.
-  Methods in another file count only for a C# `partial` type. Limits: other
+  Methods in another file count only for another part of a C# `partial`
+  type in the same namespace (`namespace A { partial class Widget }` and
+  `namespace B { partial class Widget }` stay separate). Limits: other
   languages without type-to-method links (Go, Kotlin, PHP, Ruby, C++) are
   unchanged, and Java calls through a field or parameter of an interface
   type are still not linked, so `affected` on a Java interface misses those
@@ -67,11 +69,17 @@
   now link to the type, and calls through them link to its methods:
   `IItems _items; _items.GetAsync(...)` with
   `using IItems = Shop.Client.IItemsClient;` is a caller of
-  `IItemsClient.GetAsync`, also across workspace members. Works at file and
-  namespace scope, with `global::` targets. The module records the aliases
-  as `cs_aliases`. Limits: a `global using` alias declared in another file
-  is not applied, and an alias of a generic type (`using L = List<int>;`) is
-  skipped. Existing indexes re-parse every file once on upgrade.
+  `IItemsClient.GetAsync`, also across workspace members. The alias pins
+  the type it names: when the file can also see another `IItemsClient`
+  (in its own namespace, say), alias uses still link to
+  `Shop.Client.IItemsClient`, and an alias of a type no indexed file
+  declares links to no repo type. Works at file and namespace scope, with
+  `global::` targets. The module records the aliases as `cs_aliases`
+  (`IItems=Shop.Client.IItemsClient`). Limits: a `global using` alias
+  declared in another file is not applied; an alias of a generic type
+  (`using L = List<int>;`) is skipped; in a file with an alias of
+  `IItemsClient`, a bare `IItemsClient` written in the same file is also
+  read as the alias target. Existing indexes re-parse every file once on upgrade.
 
 ## v0.6.2
 

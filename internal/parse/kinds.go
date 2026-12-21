@@ -103,8 +103,9 @@ const (
 	// "min-max" or "min+" when a method has optional or params parameters.
 	PropModifiers = "modifiers"
 	// PropCSharpAliases on a C# module lists its `using Alias = Ns.Type;`
-	// directives as Alias=Type pairs. Uses of an alias in the file are
-	// already recorded under the type's name.
+	// directives as Alias=Ns.Type pairs. Uses of an alias in the file are
+	// recorded under the type's last name; the index uses the full target
+	// to pick that type over others of the same name.
 	PropCSharpAliases = "cs_aliases"
 	PropTypeKind      = "type_kind"
 	PropReturns       = "returns"

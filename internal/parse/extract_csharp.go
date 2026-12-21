@@ -71,8 +71,10 @@ func walkCSharp(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 				b.setProp(id, PropTypeKind, "interface")
 			}
 			if csharpHasModifier(b, n, "partial") {
-				// Parts of one partial type share its methods across files.
+				// Parts of one partial type share its methods across files;
+				// parts are the same type only in the same namespace.
 				b.addListProp(id, PropModifiers, "partial")
+				b.setProp(id, PropNamespace, csharpNamespaceOf(b, n))
 			}
 			current = id
 		}
@@ -293,7 +295,7 @@ func recordCSharpTypeFields(b *builder, n *tree_sitter.Node, owner graph.NodeID)
 // itself when it is not an alias.
 func (b *builder) csAlias(name string) string {
 	if t, ok := b.csAliases[name]; ok && t != "" {
-		return t
+		return lastDotted(t)
 	}
 	return name
 }
@@ -319,11 +321,12 @@ func csharpUsingAliases(b *builder, root *tree_sitter.Node) map[string]string {
 				if m == nil {
 					continue
 				}
-				if target := lastDotted(m[2]); target != "" && target != m[1] {
+				full := strings.TrimPrefix(m[2], "global::")
+				if target := lastDotted(full); target != "" && target != m[1] {
 					if out == nil {
 						out = map[string]string{}
 					}
-					out[m[1]] = target
+					out[m[1]] = full
 				}
 			}
 		}
@@ -793,6 +796,34 @@ func csharpConditionalQualifier(b *builder, q *tree_sitter.Node) string {
 		return name
 	}
 	return "_"
+}
+
+// csharpNamespaceOf is the full namespace a declaration is in ("A.B" for
+// `namespace A { namespace B { ... } }`), or "" for the global namespace.
+func csharpNamespaceOf(b *builder, n *tree_sitter.Node) string {
+	var parts []string
+	top := n
+	for p := n.Parent(); p != nil; p = p.Parent() {
+		switch p.Kind() {
+		case "namespace_declaration", "file_scoped_namespace_declaration":
+			if nm := field(p, "name"); nm != nil {
+				parts = append([]string{b.text(nm)}, parts...)
+			}
+		}
+		if p.Parent() != nil {
+			top = p
+		}
+	}
+	// `namespace X;` may parse as a sibling that precedes the declarations.
+	for p := top.PrevNamedSibling(); p != nil; p = p.PrevNamedSibling() {
+		if p.Kind() == "file_scoped_namespace_declaration" {
+			if nm := field(p, "name"); nm != nil {
+				parts = append([]string{b.text(nm)}, parts...)
+			}
+			break
+		}
+	}
+	return strings.Join(parts, ".")
 }
 
 // csharpHasModifier reports whether a declaration carries the modifier mod.

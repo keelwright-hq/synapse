@@ -130,6 +130,40 @@ public class WidgetUser
 	}
 }
 
+// Partial parts are one type only in the same namespace (review of PR 108).
+func TestTypeSeedPartialNeedsSameNamespace(t *testing.T) {
+	store := indexSources(t, map[string]string{
+		"a/WidgetA1.cs": `namespace A;
+public partial class Widget { public void Draw() {} }
+`,
+		"a/WidgetA2.cs": `namespace A
+{
+    public partial class Widget { public void Render() {} }
+    public class AUser { public void Paint(Widget w) { w.Render(); } }
+}
+`,
+		"b/WidgetB.cs": `namespace B;
+public partial class Widget { public void Blink() {} }
+public class BUser { public void Flash(Widget w) { w.Blink(); } }
+`,
+	})
+	got := affectedIDs(t, store, "type:a/WidgetA1.cs#Widget", 1)
+	if !got["method:a/WidgetA2.cs#AUser.Paint(Widget)"] {
+		t.Errorf("A.Widget misses the caller of its other part's Render: %v", got)
+	}
+	res, err := rank.Affected(store, "type:a/WidgetA1.cs#Widget", 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range res.Files {
+		for _, s := range f.Symbols {
+			if s.ID == "method:b/WidgetB.cs#BUser.Flash(Widget)" && s.Edge == "calls" {
+				t.Errorf("A.Widget lists a caller of B.Widget.Blink: %+v", s)
+			}
+		}
+	}
+}
+
 // Same-named types that are not partial do not share methods.
 func TestTypeSeedSameNameNotPartial(t *testing.T) {
 	store := indexSources(t, map[string]string{
@@ -237,7 +271,56 @@ namespace Shop.Consumer
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v := mod.Props["cs_aliases"]; v != "IItems=IItemsClient,Other=IItemsClient" {
+	if v := mod.Props["cs_aliases"]; v != "IItems=Shop.Client.IItemsClient,Other=Shop.Client.IItemsClient" {
 		t.Errorf("cs_aliases = %q", v)
+	}
+}
+
+// An alias pins the type it names: a file that also sees another type of
+// the target's name still links the alias to its target (review of PR 108).
+func TestCSharpUsingAliasPinsTarget(t *testing.T) {
+	store := indexSources(t, map[string]string{
+		"src/Client.cs": `namespace Shop.Client;
+public interface IItemsClient { object GetAsync(string id); }
+`,
+		"src/Legacy.cs": `namespace Shop.Consumer;
+public interface IItemsClient { object GetAsync(string id); }
+`,
+		"src/Pinned.cs": `using IItems = Shop.Client.IItemsClient;
+namespace Shop.Consumer;
+public class Pinned
+{
+    private readonly IItems _items;
+    public object Run() => _items.GetAsync("42");
+}
+`,
+		"src/External.cs": `using IFoo = Vendor.Sdk.IItemsClient;
+namespace Other;
+public class UsesVendor
+{
+    private readonly IFoo _foo;
+    public object Run() => _foo.GetAsync("1");
+}
+`,
+	})
+	if got := affectedIDs(t, store, "type:src/Client.cs#IItemsClient", 1); !got["type:src/Pinned.cs#Pinned"] {
+		t.Errorf("alias target misses Pinned: %v", got)
+	}
+	if got := affectedIDs(t, store, "method:src/Client.cs#IItemsClient.GetAsync(string)", 1); !got["method:src/Pinned.cs#Pinned.Run()"] {
+		t.Errorf("alias target method misses Pinned.Run: %v", got)
+	}
+	legacy := affectedIDs(t, store, "type:src/Legacy.cs#IItemsClient", 1)
+	legacyM := affectedIDs(t, store, "method:src/Legacy.cs#IItemsClient.GetAsync(string)", 1)
+	for _, id := range []graph.NodeID{"type:src/Pinned.cs#Pinned", "method:src/Pinned.cs#Pinned.Run()"} {
+		if legacy[id] || legacyM[id] {
+			t.Errorf("same-namespace IItemsClient took the alias use %s", id)
+		}
+	}
+	// An alias of a type no indexed file declares links to no repo type.
+	client := affectedIDs(t, store, "type:src/Client.cs#IItemsClient", 1)
+	for _, id := range []graph.NodeID{"type:src/External.cs#UsesVendor", "method:src/External.cs#UsesVendor.Run()"} {
+		if client[id] || legacy[id] {
+			t.Errorf("alias of Vendor.Sdk.IItemsClient linked to a repo type: %s", id)
+		}
 	}
 }

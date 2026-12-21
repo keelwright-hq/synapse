@@ -554,7 +554,8 @@ func (mx *memberIndex) withMembers(repo string, n graph.Node) ([]graph.Node, err
 
 // ownedMethods returns the C# and Java methods declared by the type n, read
 // from method IDs. A method counts when it is in n's file, or, for a C#
-// partial type, in a file that holds another partial part of the same name.
+// partial type, in a file that holds another partial part of the same name
+// in the same namespace.
 // A nested type's methods carry the nested type's name, so they are never
 // counted as the outer type's.
 func (mx *memberIndex) ownedMethods(repo, k string, n graph.Node) []graph.NodeID {
@@ -567,7 +568,7 @@ func (mx *memberIndex) ownedMethods(repo, k string, n graph.Node) []graph.NodeID
 			if !mx.partial[id] {
 				continue
 			}
-			if d, err := mx.view.node(repo, id); err == nil {
+			if d, err := mx.view.node(repo, id); err == nil && d.Props[parse.PropNamespace] == n.Props[parse.PropNamespace] {
 				parts[d.Path] = true
 			}
 		}
