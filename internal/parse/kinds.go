@@ -96,14 +96,20 @@ const (
 	PropDispatch = "dispatch"
 	PropVia      = "via"
 	// C# members: PropModifiers lists the dispatch-relevant modifiers of a
-	// method (abstract, new, override, sealed, virtual); PropTypeKind is
+	// method (abstract, new, override, sealed, virtual), and "partial" on a
+	// partial type; PropTypeKind is
 	// "interface" on an interface type. PropReturns names the repo type a
 	// method returns ("await:T" for Task<T> and ValueTask<T>). PropArity is
 	// "min-max" or "min+" when a method has optional or params parameters.
 	PropModifiers = "modifiers"
-	PropTypeKind  = "type_kind"
-	PropReturns   = "returns"
-	PropArity     = "arity"
+	// PropCSharpAliases on a C# module lists its `using Alias = Ns.Type;`
+	// directives as Alias=Ns.Type pairs. Uses of an alias in the file are
+	// recorded under the type's last name; the index uses the full target
+	// to pick that type over others of the same name.
+	PropCSharpAliases = "cs_aliases"
+	PropTypeKind      = "type_kind"
+	PropReturns       = "returns"
+	PropArity         = "arity"
 	// PropTypeParamCount is a C# generic method's type-parameter count, "N", or
 	// "N!" when some type parameter appears in no parameter type, so a call
 	// must give the type arguments (`T Get<T>(string key)`).

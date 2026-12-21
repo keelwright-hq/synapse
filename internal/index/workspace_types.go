@@ -97,6 +97,8 @@ func loadCSWorkspaceMember(m WorkspaceMember) (*csWorkspaceMember, error) {
 			if recv := methodReceiver(n); recv != "" {
 				cm.methods[recv] = append(cm.methods[recv], n)
 			}
+		case parse.KindModule:
+			cm.scope.add(n)
 		case parse.KindPackage:
 			cm.namespaces[n.Path] = append(cm.namespaces[n.Path], n.Name)
 			cm.scope.add(n)

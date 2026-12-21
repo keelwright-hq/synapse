@@ -139,6 +139,8 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 				}
 				constsByFamily[fam][n.Name] = append(constsByFamily[fam][n.Name], n)
 			}
+		case parse.KindModule:
+			csScope.add(n)
 		case parse.KindPackage:
 			csScope.add(n)
 			if strings.EqualFold(filepath.Ext(n.Path), ".go") && n.Name != "" {
@@ -244,7 +246,7 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 			if isCS {
 				typedDefs = narrowOverloads(caller, typedDefs, args, propTypesByFamily["cs"], csHier)
 				nameDefs = narrowOverloads(caller, nameDefs, args, propTypesByFamily["cs"], csHier)
-				if m, recvType := typedReceiverMatches(caller, calleeName, typedDefs, propTypesByFamily["cs"], csHier); overloadsTie(caller, m, args, propTypesByFamily["cs"], csHier) {
+				if m, recvType := typedReceiverMatches(caller, calleeName, csScope.keepPinned(caller.Path, typedDefs), propTypesByFamily["cs"], csHier); overloadsTie(caller, m, args, propTypesByFamily["cs"], csHier) {
 					tiedTo(m, recvType)
 					return nil
 				}
@@ -256,10 +258,12 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 			typedOK := false
 			if fam := typedReceiverFamily(caller.Path); fam != "" {
 				var hier *typeHierarchy
+				defs := typedDefs
 				if fam == "cs" {
 					hier = csHier
+					defs = csScope.keepPinned(caller.Path, defs)
 				}
-				if id, impls, ok := pickTypedReceiver(caller, calleeName, typedDefs, propTypesByFamily[fam], hier); ok {
+				if id, impls, ok := pickTypedReceiver(caller, calleeName, defs, propTypesByFamily[fam], hier); ok {
 					typedOK = true
 					if id != caller.ID {
 						direct(id, parse.ProvenanceInferred)
@@ -515,11 +519,14 @@ func (idx *Indexer) resolveTypeEdges(user graph.Node, typesByName, constsByName 
 				}
 				continue
 			}
-			if len(types) > 1 && scope.cs != nil && languageFamily(user.Path) == "cs" {
+			if scope.cs != nil && languageFamily(user.Path) == "cs" && (len(types) > 1 || scope.cs.pinned(user.Path, name)) {
 				// Same-named C# types: the one C# name lookup finds from
 				// this file (own namespace, then usings), if exactly one.
+				// A name from a using alias means only the alias target.
 				if t, _, ok := scope.cs.pick(user.Path, name, types, func(t graph.Node) []string { return scope.cs.namespaces[t.Path] }); ok {
 					types = []graph.Node{t}
+				} else if scope.cs.pinned(user.Path, name) {
+					continue
 				}
 			}
 			if len(types) != 1 || types[0].ID == user.ID {

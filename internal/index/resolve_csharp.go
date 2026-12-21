@@ -286,7 +286,7 @@ func csArgType(caller graph.Node, a string, propTypes map[string]map[string][]st
 }
 
 // overloadsTie reports whether matches are two or more overloads of one
-// method on one type that the call with args fits equally: every one
+// method on one type (declared in one file) that the call with args fits equally: every one
 // accepts the argument types and none matches more of them exactly. Such a
 // call links to each of them, marked MatchTiedOverload. args nil (no
 // argument information) never ties.
@@ -299,9 +299,11 @@ func overloadsTie(caller graph.Node, matches []graph.Node, args []string, propTy
 	for i, a := range args {
 		argTypes[i] = csArgType(caller, a, propTypes, hier)
 	}
-	recv, name, best := methodReceiver(matches[0]), matches[0].Name, -1
+	// Same-named types in other files or namespaces are not overloads of
+	// one method: only methods declared in one file tie.
+	recv, name, path, best := methodReceiver(matches[0]), matches[0].Name, matches[0].Path, -1
 	for _, m := range matches {
-		if languageFamily(m.Path) != "cs" || m.Kind != parse.KindMethod || methodReceiver(m) != recv || m.Name != name {
+		if languageFamily(m.Path) != "cs" || m.Kind != parse.KindMethod || methodReceiver(m) != recv || m.Name != name || m.Path != path {
 			return false
 		}
 		if !typeArgsApply(m, nTypeArgs) {

@@ -3,6 +3,7 @@ package parse
 import (
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -22,6 +23,15 @@ func extractCSharp(path string, src []byte, root *tree_sitter.Node) Result {
 
 	b.csMembers = csharpMemberNames(b, root)
 	b.csMethods = csharpMethodNames(b, root)
+	b.csAliases = csharpUsingAliases(b, root)
+	if len(b.csAliases) > 0 {
+		pairs := make([]string, 0, len(b.csAliases))
+		for a, t := range b.csAliases {
+			pairs = append(pairs, a+"="+t)
+		}
+		sort.Strings(pairs)
+		b.setProp(mid, PropCSharpAliases, strings.Join(pairs, ","))
+	}
 	walkCSharp(b, root, mid, "")
 	extractHTTPCSharp(b, root, mid)
 	extractCSharpMessaging(b, root, mid)
@@ -60,6 +70,12 @@ func walkCSharp(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 			b.edge(module, id, EdgeContains)
 			if n.Kind() == "interface_declaration" {
 				b.setProp(id, PropTypeKind, "interface")
+			}
+			if csharpHasModifier(b, n, "partial") {
+				// Parts of one partial type share its methods across files;
+				// parts are the same type only in the same namespace.
+				b.addListProp(id, PropModifiers, "partial")
+				b.setProp(id, PropNamespace, csharpNamespaceOf(b, n))
 			}
 			current = id
 		}
@@ -177,7 +193,7 @@ func walkCSharp(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 		// and the index keeps only names that resolve to one repo type.
 		if e := field(n, "expression"); e != nil && e.Kind() == "identifier" {
 			if t := b.text(e); looksLikeTypeName(t) && !b.csMembers[t] {
-				b.addListProp(ownerOr(current, module), PropTypeRefs, t)
+				b.addListProp(ownerOr(current, module), PropTypeRefs, b.csAlias(t))
 			}
 		}
 		// `Topics.OrderCreated` may be a constant of type Topics.
@@ -280,6 +296,50 @@ func recordCSharpTypeFields(b *builder, n *tree_sitter.Node, owner graph.NodeID)
 	return typed
 }
 
+// csAlias returns the type a `using Alias = Ns.Type;` alias names, or name
+// itself when it is not an alias.
+func (b *builder) csAlias(name string) string {
+	if t, ok := b.csAliases[name]; ok && t != "" {
+		return lastDotted(t)
+	}
+	return name
+}
+
+// csharpUsingAliases reads a file's `using Alias = Ns.Type;` directives, at
+// file or namespace scope and with `global`, into alias -> Type (last part
+// of the target). An alias of a generic type (`using L = List<int>;`) is
+// skipped.
+func csharpUsingAliases(b *builder, root *tree_sitter.Node) map[string]string {
+	var out map[string]string
+	var visit func(n *tree_sitter.Node)
+	visit = func(n *tree_sitter.Node) {
+		for i := uint(0); i < n.NamedChildCount(); i++ {
+			c := n.NamedChild(i)
+			if c == nil {
+				continue
+			}
+			switch c.Kind() {
+			case "namespace_declaration", "file_scoped_namespace_declaration", "declaration_list":
+				visit(c)
+			case "using_directive":
+				m := csUsingAliasRe.FindStringSubmatch(b.text(c))
+				if m == nil {
+					continue
+				}
+				full := strings.TrimPrefix(m[2], "global::")
+				if target := lastDotted(full); target != "" && target != m[1] {
+					if out == nil {
+						out = map[string]string{}
+					}
+					out[m[1]] = full
+				}
+			}
+		}
+	}
+	visit(root)
+	return out
+}
+
 // csharpTypeNames returns the user type names a C# type node names directly:
 // `Order`, `Shop.Orders.Order` (last part), `Order?`, `Order[]`,
 // `(Order, Customer)`, and the outer name of `List<Order>` (List). Built-in
@@ -292,7 +352,7 @@ func csharpTypeNames(b *builder, t *tree_sitter.Node) []string {
 	switch t.Kind() {
 	case "identifier":
 		if name := b.text(t); looksLikeTypeName(name) {
-			return []string{name}
+			return []string{b.csAlias(name)}
 		}
 	case "generic_name":
 		for i := uint(0); i < t.NamedChildCount(); i++ {
@@ -831,6 +891,44 @@ func csharpConditionalQualifier(b *builder, q *tree_sitter.Node) string {
 		return name
 	}
 	return "_"
+}
+
+// csharpNamespaceOf is the full namespace a declaration is in ("A.B" for
+// `namespace A { namespace B { ... } }`), or "" for the global namespace.
+func csharpNamespaceOf(b *builder, n *tree_sitter.Node) string {
+	var parts []string
+	top := n
+	for p := n.Parent(); p != nil; p = p.Parent() {
+		switch p.Kind() {
+		case "namespace_declaration", "file_scoped_namespace_declaration":
+			if nm := field(p, "name"); nm != nil {
+				parts = append([]string{b.text(nm)}, parts...)
+			}
+		}
+		if p.Parent() != nil {
+			top = p
+		}
+	}
+	// `namespace X;` may parse as a sibling that precedes the declarations.
+	for p := top.PrevNamedSibling(); p != nil; p = p.PrevNamedSibling() {
+		if p.Kind() == "file_scoped_namespace_declaration" {
+			if nm := field(p, "name"); nm != nil {
+				parts = append([]string{b.text(nm)}, parts...)
+			}
+			break
+		}
+	}
+	return strings.Join(parts, ".")
+}
+
+// csharpHasModifier reports whether a declaration carries the modifier mod.
+func csharpHasModifier(b *builder, decl *tree_sitter.Node, mod string) bool {
+	for i := uint(0); i < decl.NamedChildCount(); i++ {
+		if c := decl.NamedChild(i); c != nil && c.Kind() == "modifier" && strings.TrimSpace(b.text(c)) == mod {
+			return true
+		}
+	}
+	return false
 }
 
 // csharpDispatchModifiers are the method modifiers dispatch resolution reads.
