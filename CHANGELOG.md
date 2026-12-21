@@ -21,6 +21,23 @@
   server sees only Synapse calls, so "none" means the agent used another
   tool (such as Grep) or stopped, and it cannot tell which. An answer for a
   picked match counts as picked even when it is empty.
+- **`synapse feedback share` sends a coverage report to the maintainers
+  through a GitHub issue form.** It prints the path of
+  `synapse-feedback.json` to attach (GitHub's upload field does not take
+  `.md`) and of `synapse-feedback.md` to read first, then opens the new-issue page of
+  keelwright-hq/synapse with the feedback form and a one-line summary
+  filled in, for example `Synapse v0.6.2, darwin/arm64; languages: C#, TS;
+  3 member(s); 14 of 52 client calls linked to no route`. You attach the
+  file yourself, or email it. Synapse uploads nothing, and nothing is sent
+  until you submit. It warns when the report was made with `--names` or
+  `--snippets`. `--no-open` prints the link instead of opening a browser.
+  The summary never holds names, but GitHub issues are public.
+- **`bench/harness/report_to_fixture.py`** turns a shared
+  `synapse-feedback.json` into a fixture skeleton: one stub file per
+  distinct shape card, a README table and a `tasks.<report-id>.json` stub
+  for `run.py`. A person still writes the synthetic code and the tasks.
+  It never copies `--snippets` lines and refuses a `--names` report unless
+  `--allow-names` is passed.
 
 ## v0.6.2
 
