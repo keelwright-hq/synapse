@@ -157,7 +157,7 @@ scratch: no code comes from their repos.
 
 ```bash
 cd bench/harness
-./make_iam_fixture.sh /tmp/bench/iam    # HEAD is fe63e02 on every machine
+./make_iam_fixture.sh /tmp/bench/iam    # HEAD is bfbb58c on every machine
 (cd /tmp/bench/iam && synapse index --workspace synapse.yaml --data-dir /tmp/bench/iws)
 
 python3 run.py --repo /tmp/bench/iam --workspace /tmp/bench/iam/synapse.yaml \
@@ -179,7 +179,7 @@ python3 run.py --repo /tmp/bench/iam --workspace /tmp/bench/iam/synapse.yaml \
 - Before 3c4337c the fixture had no `orders` and `billing` members; results
   recorded at 1933eaf have 10 tasks. Before 4c37aa6 it had no shipments
   controller, client or path helper; results recorded at 3c4337c have 12. Before
-  fe63e02 `reports` had no `ReportStore` classes; results recorded at 4c37aa6
+  bfbb58c `reports` had no `ReportStore` classes; results recorded at 4c37aa6
   have 13.
 - Baseline at 4d280c5 (main before batch 1, fixture 1933eaf): grep 10/10, Synapse 0/10,
   `results/iam-baseline-4d280c5.json`.

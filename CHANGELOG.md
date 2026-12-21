@@ -81,7 +81,7 @@
   3c4337c have 12 tasks.
 - **A Python task in the C#-first bench fixture** (`fixture-iam`, now 14
   tasks): who uses a class when a test fake has the same name. The fixture's
-  commit changes to fe63e02; results recorded at 4c37aa6 have 13 tasks.
+  commit changes to bfbb58c; results recorded at 4c37aa6 have 13 tasks.
 - **`bench/harness/report_to_fixture.py`** turns a shared
   `synapse-feedback.json` into a fixture skeleton: one stub file per
   distinct shape card, a README table and a `tasks.<report-id>.json` stub
