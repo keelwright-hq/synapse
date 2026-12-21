@@ -64,9 +64,12 @@
   middle of a path. The index fills in the value of the constant the method
   references, picked the same way `query affected <Constant>` finds its
   users.
-  Limits: only PascalCase names are tried; a constant in another workspace
-  member, one whose value is an absolute URL, or one that is computed is not
-  filled in, and the call is read as before (the name is its base token).
+  Limits: only names that start with an uppercase letter are tried
+  (`ItemsBase`, `ITEMS_BASE`; not `_baseUrl`). A constant in another
+  workspace member, one whose value has a scheme, a query or a space, one
+  that is computed, or one after a leading parameter (`$"{path}{Routes.X}"`)
+  is not filled in, and the call is read as before (the name is its base
+  token).
   A filled-in call is always matched by path suffix, even when its class is
   a typed client whose `BaseAddress` is set in another file.
 - **JS/TS and Python client paths with no leading `/` are read** (JS/TS,
