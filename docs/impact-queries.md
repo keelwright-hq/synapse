@@ -148,6 +148,36 @@ abstract or virtual method also to the implementations in that member
 the called method (`T`, or `Task<T>` and `ValueTask<T>` when awaited), also
 when the method or its return type is in another member;
 `order.SetPaidStatus()` then links like a call through a field.
+A local from a generic lookup takes the type argument:
+`var c = _ctx.Get<IItems>()` when `Get<T>` returns `T`, and
+`GetRequiredService<T>`, `GetService<T>`, the keyed variants and `Resolve<T>`
+from a library.
+
+## C# overloads and generic calls
+
+A C# call picks among overloads of one method on one type in this order:
+
+1. Type arguments. `Get<int>(url)` calls only a method with one type
+   parameter. `Get(url)` with none does not call a generic method whose type
+   parameter appears in no parameter (`T Get<T>(string url)`), since C# cannot
+   infer it. The callee name never keeps its type arguments.
+2. Argument count, counting optional and `params` parameters.
+3. Argument types: literals, `new T()`, casts, and the declared type of a
+   parameter, field, property or local, including built-in types
+   (`string id`, and `var id = Lookup()` when `Lookup` returns `string`).
+   The overload with the most exact matches wins.
+
+When two or more overloads still fit equally (an argument of unknown type,
+`null`, or a call that leaves out optional parameters both overloads have),
+the call links to each of them, and `affected` and `path` show those edges as
+`calls_tied_overload`: the overload is not resolved. In v0.6.2 and earlier such a
+call linked to none. `this.M()` resolves like `M()`, including a method
+declared on a base type in another directory.
+
+Not handled yet: method groups passed as arguments (`Execute(_client.Find)`),
+named arguments (read as unknown), extension methods chosen by receiver type,
+and generic type inference from argument types beyond "appears in a
+parameter".
 
 When several types share a name, the order of C# name lookup picks one:
 the file's own namespace, then the `using` directives written inside that
@@ -327,6 +357,9 @@ seed=func:shop/pricing.py#round_money files=4 symbols=4
 - `--depth` follows more hops (default 1). A file reached through an import at
   depth 2 or more counts only its imports and top-level code.
 - `--json` gives the same data with node IDs and depths.
+- `calls_tied_overload`: a C# call fits this overload and at least one other
+  of the same method equally well; it is linked to each (see "C# overloads
+  and generic calls").
 - `calls_impl`: a C# call through an interface or base type reaches this
   override or implementation. Not linked when the type has more than 16
   implementations, or from production code to test doubles. Not linked to a

@@ -47,6 +47,26 @@
   from the CLI; the README lists what is missing for the other 8. No agent
   results are recorded yet.
 
+### Fixed
+
+- **C# calls to generic and overloaded methods link** (C#). A call with type
+  arguments (`_http.GetAsync<int>(url, token)`) now links to the generic
+  overload; before, the callee name kept `<int>` and matched nothing.
+  Overloads that differ only in optional parameters or in generic arity
+  resolve by C# applicability rules, and `string` and other built-in locals
+  count as known argument types. A call that still fits several overloads
+  equally (for example an argument of unknown type) now links to each of
+  them, shown as `calls_tied_overload` in `affected` and `path`; it linked
+  to none before. `this.M()` resolves like `M()`, including a base type in
+  another directory. Existing indexes re-parse C# files on the next
+  `synapse index`.
+- **C# locals from generic lookups get a type** (C#).
+  `var c = sp.GetRequiredService<IItems>(); c.List()` now links to
+  `IItems.List` and its implementations, as does a repo method like
+  `T Get<T>()`. Also across workspace members. Not handled yet: method
+  groups as arguments, named arguments, and lookups with more than one type
+  argument.
+
 ## v0.6.2
 
 ### Breaking

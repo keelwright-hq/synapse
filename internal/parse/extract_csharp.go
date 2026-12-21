@@ -3,6 +3,7 @@ package parse
 import (
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/keelwright-hq/synapse/internal/graph"
@@ -230,7 +231,11 @@ func walkCSharp(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 				b.put(graph.Node{ID: sid, Kind: KindSymbol, Name: name})
 				b.edge(caller, sid, EdgeCalls)
 				if !strings.ContainsAny(name, ",()") {
-					b.addListProp(caller, PropCallArgs, name+"("+strings.Join(csharpArgKinds(b, field(n, "arguments")), ";")+")")
+					key := name
+					if k, _ := csharpCallTypeArgs(b, n); k > 0 {
+						key += "<" + strconv.Itoa(k) + ">"
+					}
+					b.addListProp(caller, PropCallArgs, key+"("+strings.Join(csharpArgKinds(b, field(n, "arguments")), ";")+")")
 				}
 			}
 		}
@@ -594,7 +599,10 @@ func recordCSharpVarType(b *builder, owner graph.NodeID, nameNode, typ, value *t
 					}
 				}
 				if inv != nil && inv.Kind() == "invocation_expression" {
-					if callee := csharpInvocationName(b, inv); callee != "" && !strings.ContainsAny(callee, ",()=") {
+					if callee := csharpInvocationName(b, inv); callee != "" && !strings.ContainsAny(callee, ",()=<") {
+						if _, t := csharpCallTypeArgs(b, inv); t != "" {
+							callee += "<" + t + ">"
+						}
 						b.addListProp(owner, PropVarCalls, name+"="+prefix+callee)
 					}
 				}
@@ -602,10 +610,92 @@ func recordCSharpVarType(b *builder, owner graph.NodeID, nameNode, typ, value *t
 		}
 	}
 	names := csharpTypeNames(b, typ)
+	if len(names) == 0 {
+		// `string id`, `bool all`: overload resolution reads these too.
+		if t := csharpBuiltinName(b, typ); t != "" {
+			names = []string{t}
+		}
+	}
 	if len(names) != 1 {
 		return
 	}
 	b.addListProp(owner, PropVarTypes, name+":"+names[0])
+}
+
+// csharpBuiltinName returns the keyword of a predefined type (`string`,
+// `int`, `bool`), with `System.String` style names mapped to it, or "".
+func csharpBuiltinName(b *builder, t *tree_sitter.Node) string {
+	if t == nil || t.Kind() != "predefined_type" {
+		return ""
+	}
+	switch k := strings.TrimSpace(b.text(t)); k {
+	case "int", "long", "short", "byte", "sbyte", "uint", "ulong", "ushort", "nint", "nuint",
+		"float", "double", "decimal", "bool", "char", "string":
+		return k
+	}
+	return ""
+}
+
+// csharpCallTypeArgs returns how many explicit type arguments a call passes
+// (`Get<int>()` 1, `Map<A, B>()` 2) and, when there is exactly one and it
+// names one repo-style type, that type's name.
+func csharpCallTypeArgs(b *builder, inv *tree_sitter.Node) (int, string) {
+	fn := field(inv, "function")
+	if fn == nil {
+		return 0, ""
+	}
+	var g *tree_sitter.Node
+	switch fn.Kind() {
+	case "generic_name":
+		g = fn
+	case "member_access_expression":
+		g = field(fn, "name")
+	case "conditional_access_expression":
+		for i := fn.NamedChildCount(); i > 0; i-- {
+			if c := fn.NamedChild(i - 1); c != nil && c.Kind() == "member_binding_expression" {
+				g = field(c, "name")
+				break
+			}
+		}
+	}
+	if g == nil || g.Kind() != "generic_name" {
+		return 0, ""
+	}
+	for i := uint(0); i < g.NamedChildCount(); i++ {
+		c := g.NamedChild(i)
+		if c == nil || c.Kind() != "type_argument_list" {
+			continue
+		}
+		n := int(c.NamedChildCount())
+		if n == 1 {
+			if names := csharpTypeNames(b, c.NamedChild(0)); len(names) == 1 && c.NamedChild(0).Kind() != "generic_name" {
+				return 1, names[0]
+			}
+		}
+		return n, ""
+	}
+	return 0, ""
+}
+
+// csharpStripTypeArgs drops type argument lists from a callee name:
+// `_http.GetAsync<int>` is `_http.GetAsync`.
+func csharpStripTypeArgs(name string) string {
+	if !strings.Contains(name, "<") {
+		return name
+	}
+	var sb strings.Builder
+	depth := 0
+	for _, r := range name {
+		switch {
+		case r == '<':
+			depth++
+		case r == '>' && depth > 0:
+			depth--
+		case depth == 0:
+			sb.WriteRune(r)
+		}
+	}
+	return strings.TrimSpace(sb.String())
 }
 
 // csharpDeclaratorValue returns the initializer of `x = value`, or nil.
@@ -640,8 +730,13 @@ func inCSharpLambda(n *tree_sitter.Node) bool {
 }
 
 // csharpInvocationName returns the callee name of an invocation, as call
-// edges record it: `Save`, `_orders.PlaceOrder`, `this.repo.Get`.
+// edges record it: `Save`, `_orders.PlaceOrder`, `this.repo.Get`. Type
+// arguments are dropped: `_http.GetAsync<int>(...)` is `_http.GetAsync`.
 func csharpInvocationName(b *builder, inv *tree_sitter.Node) string {
+	return csharpStripTypeArgs(csharpRawInvocationName(b, inv))
+}
+
+func csharpRawInvocationName(b *builder, inv *tree_sitter.Node) string {
 	fn := field(inv, "function")
 	if name := csharpConditionalCallee(b, fn); name != "" {
 		return name
@@ -752,12 +847,29 @@ func recordCSharpMemberShape(b *builder, decl *tree_sitter.Node, id graph.NodeID
 			}
 		}
 	}
+	tparams := csharpTypeParamNames(b, decl)
 	if ret := field(decl, "returns"); ret != nil {
-		if r := csharpReturnName(b, ret); r != "" {
+		if r := csharpReturnName(b, ret, tparams); r != "" {
 			b.setProp(id, PropReturns, r)
 		}
 	}
 	params := field(decl, "parameters")
+	if len(tparams) > 0 {
+		// A type parameter no parameter type mentions cannot be inferred:
+		// every call must pass the type arguments.
+		v := strconv.Itoa(len(tparams))
+		used := map[string]bool{}
+		if params != nil {
+			csharpCollectIdents(b, params, used)
+		}
+		for _, tp := range tparams {
+			if !used[tp] {
+				v += "!"
+				break
+			}
+		}
+		b.setProp(id, PropTypeParamCount, v)
+	}
 	if params == nil {
 		return
 	}
@@ -796,9 +908,59 @@ func recordCSharpMemberShape(b *builder, decl *tree_sitter.Node, id graph.NodeID
 	}
 }
 
-// csharpReturnName returns the one repo type a return type names, or
-// "await:T" for Task<T> and ValueTask<T>, or "".
-func csharpReturnName(b *builder, ret *tree_sitter.Node) string {
+// csharpTypeParamNames returns a method's type parameter names, in order.
+func csharpTypeParamNames(b *builder, decl *tree_sitter.Node) []string {
+	tp := field(decl, "type_parameters")
+	if tp == nil {
+		return nil
+	}
+	var out []string
+	for i := uint(0); i < tp.NamedChildCount(); i++ {
+		c := tp.NamedChild(i)
+		if c == nil || c.Kind() != "type_parameter" {
+			continue
+		}
+		if n := field(c, "name"); n != nil {
+			out = append(out, b.text(n))
+		}
+	}
+	return out
+}
+
+// csharpCollectIdents adds every identifier under n to seen.
+func csharpCollectIdents(b *builder, n *tree_sitter.Node, seen map[string]bool) {
+	if n == nil {
+		return
+	}
+	if n.Kind() == "identifier" {
+		seen[b.text(n)] = true
+		return
+	}
+	for i := uint(0); i < n.NamedChildCount(); i++ {
+		csharpCollectIdents(b, n.NamedChild(i), seen)
+	}
+}
+
+// csharpReturnName returns the one type a return type names, or
+// "await:T" for Task<T> and ValueTask<T>, or "". Built-in types give their
+// keyword (`string`); the method's own type parameter number i gives "<i>",
+// so `T Get<T>()` called as `Get<Order>()` returns Order.
+func csharpReturnName(b *builder, ret *tree_sitter.Node, tparams []string) string {
+	one := func(t *tree_sitter.Node) string {
+		if t != nil && t.Kind() == "identifier" {
+			for i, tp := range tparams {
+				if b.text(t) == tp {
+					return "<" + strconv.Itoa(i) + ">"
+				}
+			}
+		}
+		if names := csharpTypeNames(b, t); len(names) == 1 {
+			return names[0]
+		} else if len(names) == 0 {
+			return csharpBuiltinName(b, t)
+		}
+		return ""
+	}
 	t := ret
 	for t != nil && (t.Kind() == "qualified_name" || t.Kind() == "alias_qualified_name") {
 		t = field(t, "name")
@@ -815,16 +977,13 @@ func csharpReturnName(b *builder, ret *tree_sitter.Node) string {
 			}
 		}
 		if (id == "Task" || id == "ValueTask") && args != nil && args.NamedChildCount() == 1 {
-			if names := csharpTypeNames(b, args.NamedChild(0)); len(names) == 1 {
-				return "await:" + names[0]
+			if r := one(args.NamedChild(0)); r != "" {
+				return "await:" + r
 			}
 			return ""
 		}
 	}
-	if names := csharpTypeNames(b, ret); len(names) == 1 {
-		return names[0]
-	}
-	return ""
+	return one(ret)
 }
 
 // csharpArgKinds describes each argument for overload resolution: a literal

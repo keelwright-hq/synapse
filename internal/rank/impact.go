@@ -114,11 +114,18 @@ const (
 	// implementation of the method the call names (C# dispatch through an
 	// interface or base type), not the named method itself.
 	EdgeCallsImpl = "calls_impl"
+	// EdgeCallsTied labels a C# call that fits several overloads of one
+	// method equally (overload not resolved) and is linked to each.
+	EdgeCallsTied = "calls_tied_overload"
 )
 
-// edgeLabel names an edge in query output: its type, or calls_impl for a
-// dispatch call.
+// edgeLabel names an edge in query output: its type, calls_impl for a
+// dispatch call, or calls_tied_overload for a call whose overload is not
+// resolved.
 func edgeLabel(e graph.Edge) string {
+	if e.Type == parse.EdgeCalls && e.Props[parse.PropMatch] == parse.MatchTiedOverload {
+		return EdgeCallsTied
+	}
 	if e.Type == parse.EdgeCalls && e.Props[parse.PropDispatch] != "" {
 		return EdgeCallsImpl
 	}

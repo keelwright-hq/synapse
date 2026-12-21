@@ -28,12 +28,51 @@ func parseCallArgs(raw string) map[string][][]string {
 		}
 		name, inner := e[:i], e[i+1:len(e)-1]
 		args := []string{}
+		// "Callee<N>(...)": N explicit type arguments, kept as a leading
+		// "<N>" element (see csTypeArgs).
+		if j := strings.IndexByte(name, '<'); j > 0 && strings.HasSuffix(name, ">") {
+			args = append(args, name[j:])
+			name = name[:j]
+		}
 		if inner != "" {
-			args = strings.Split(inner, ";")
+			args = append(args, strings.Split(inner, ";")...)
 		}
 		out[name] = append(out[name], args)
 	}
 	return out
+}
+
+// csTypeArgs splits an argument list from parseCallArgs into the number of
+// explicit type arguments the call passes and the arguments themselves.
+func csTypeArgs(args []string) (int, []string) {
+	if len(args) > 0 && strings.HasPrefix(args[0], "<") && strings.HasSuffix(args[0], ">") {
+		n, err := strconv.Atoi(args[0][1 : len(args[0])-1])
+		if err == nil {
+			return n, args[1:]
+		}
+	}
+	return 0, args
+}
+
+// typeArgsApply reports whether a call passing n explicit type arguments
+// can call method m: a generic method needs n equal to its type-parameter
+// count, or n zero when its type arguments can be inferred; a non-generic
+// method needs n zero.
+func typeArgsApply(m graph.Node, n int) bool {
+	raw := m.Props[parse.PropTypeParamCount]
+	explicit := strings.HasSuffix(raw, "!")
+	count, _ := strconv.Atoi(strings.TrimSuffix(raw, "!"))
+	if n == 0 {
+		return count == 0 || !explicit
+	}
+	return count == n
+}
+
+// csFactoryMethods are library methods that return an instance of their one
+// type argument: `sp.GetRequiredService<IOrders>()` is an IOrders.
+var csFactoryMethods = map[string]bool{
+	"GetRequiredService": true, "GetService": true,
+	"GetRequiredKeyedService": true, "GetKeyedService": true, "Resolve": true,
 }
 
 // typeFactoryLocals returns caller with `var x = Factory()` locals added to
@@ -66,6 +105,10 @@ func typeFactoryLocals(caller graph.Node, argLists map[string][][]string, defsBy
 		}
 		awaited := strings.HasPrefix(callee, "await:")
 		callee = strings.TrimPrefix(callee, "await:")
+		typeArg := ""
+		if i := strings.IndexByte(callee, '<'); i > 0 && strings.HasSuffix(callee, ">") {
+			callee, typeArg = callee[:i], callee[i+1:len(callee)-1]
+		}
 		local := map[string][]string{}
 		addVarTypes(local, caller.Props[parse.PropVarTypes])
 		if len(local[name]) > 0 {
@@ -97,15 +140,25 @@ func typeFactoryLocals(caller graph.Node, argLists map[string][][]string, defsBy
 				found++
 			}
 		}
-		if found != 1 {
+		var ret string
+		switch {
+		case found == 1:
+			ret = target.Props[parse.PropReturns]
+		case found == 0 && typeArg != "" && !awaited && csFactoryMethods[member] && len(defsByName[member]) == 0:
+			// A container lookup from a library: the type argument is the type.
+			ret = "<0>"
+		default:
 			continue
 		}
-		ret := target.Props[parse.PropReturns]
 		if strings.HasPrefix(ret, "await:") != awaited {
 			continue
 		}
 		ret = strings.TrimPrefix(ret, "await:")
-		if ret == "" {
+		if ret == "<0>" {
+			// The method returns its type argument: `T Get<T>()`.
+			ret = typeArg
+		}
+		if ret == "" || strings.HasPrefix(ret, "<") {
 			continue
 		}
 		v := name + ":" + ret
@@ -127,6 +180,7 @@ func narrowOverloads(caller graph.Node, candidates []graph.Node, args []string, 
 	if args == nil || len(candidates) < 2 {
 		return candidates
 	}
+	nTypeArgs, args := csTypeArgs(args)
 	groups := map[string][]int{}
 	for i, c := range candidates {
 		if languageFamily(c.Path) != "cs" {
@@ -140,7 +194,29 @@ func narrowOverloads(caller graph.Node, candidates []graph.Node, args []string, 
 		argTypes[i] = csArgType(caller, a, propTypes, hier)
 	}
 	drop := map[int]bool{}
-	for _, idx := range groups {
+	for k, idx := range groups {
+		if len(idx) < 2 {
+			continue
+		}
+		// C# applicability first: `Get<int>(...)` calls only a method with
+		// one type parameter, and `Get(...)` none whose type arguments
+		// cannot be inferred. When nothing applies, keep them all.
+		var applies []int
+		for _, i := range idx {
+			if typeArgsApply(candidates[i], nTypeArgs) {
+				applies = append(applies, i)
+			} else {
+				drop[i] = true
+			}
+		}
+		if len(applies) == 0 {
+			for _, i := range idx {
+				delete(drop, i)
+			}
+			continue
+		}
+		idx = applies
+		groups[k] = idx
 		if len(idx) < 2 {
 			continue
 		}
@@ -201,9 +277,74 @@ func csArgType(caller graph.Node, a string, propTypes map[string]map[string][]st
 		name, viaSelf = name[len("this."):], true
 	}
 	if ts := varTypes(caller, name, viaSelf, propTypes, hier); len(ts) == 1 {
+		if a, ok := csAliases[ts[0]]; ok {
+			return a // `String id` is a string
+		}
 		return ts[0]
 	}
 	return "?"
+}
+
+// overloadsTie reports whether matches are two or more overloads of one
+// method on one type that the call with args fits equally: every one
+// accepts the argument types and none matches more of them exactly. Such a
+// call links to each of them, marked MatchTiedOverload. args nil (no
+// argument information) never ties.
+func overloadsTie(caller graph.Node, matches []graph.Node, args []string, propTypes map[string]map[string][]string, hier *typeHierarchy) bool {
+	if len(matches) < 2 || args == nil {
+		return false
+	}
+	nTypeArgs, args := csTypeArgs(args)
+	argTypes := make([]string, len(args))
+	for i, a := range args {
+		argTypes[i] = csArgType(caller, a, propTypes, hier)
+	}
+	recv, name, best := methodReceiver(matches[0]), matches[0].Name, -1
+	for _, m := range matches {
+		if languageFamily(m.Path) != "cs" || m.Kind != parse.KindMethod || methodReceiver(m) != recv || m.Name != name {
+			return false
+		}
+		if !typeArgsApply(m, nTypeArgs) {
+			return false
+		}
+		exact, ok := overloadFits(m, argTypes, hier)
+		if !ok || best >= 0 && exact != best {
+			return false
+		}
+		best = exact
+	}
+	return true
+}
+
+// csSelfMethods returns the methods named member that a bare `M()` or
+// `this.M()` call inside caller can reach: those declared on the caller's
+// type, else on its nearest base type that declares any.
+func csSelfMethods(caller graph.Node, candidates []graph.Node, hier *typeHierarchy) []graph.Node {
+	recv := methodReceiver(caller)
+	if recv == "" {
+		return nil
+	}
+	on := func(owners []string) []graph.Node {
+		var out []graph.Node
+		for _, c := range candidates {
+			if c.Kind == parse.KindMethod && languageFamily(c.Path) == "cs" && containsString(owners, methodReceiver(c)) {
+				out = append(out, c)
+			}
+		}
+		return out
+	}
+	if m := on([]string{recv}); len(m) > 0 {
+		return m
+	}
+	if hier == nil {
+		return nil
+	}
+	for _, level := range hier.ancestors(recv) {
+		if m := on(level); len(m) > 0 {
+			return m
+		}
+	}
+	return nil
 }
 
 // overloadFits reports whether method m accepts argTypes, and how many of
