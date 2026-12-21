@@ -49,6 +49,14 @@
 
 ### Fixed
 
+- **C# `using` aliases now link across workspace members** (C#). With
+  `synapse index --workspace`, `using Items = Lib.Clients.IItemsClient;` in
+  one member linked nothing to the `IItemsClient` another member declares:
+  `affected IItemsClient` missed the files that use the alias. Now the
+  alias's uses and calls through it (`_i.Fetch()`) link to the other
+  member's type, also when the file's own member declares a type of the
+  same name in another namespace. The next `synapse index` applies it;
+  unchanged files are not re-parsed.
 - **`affected <Type>` and `path X <Type>` include the type's methods in C#
   and Java** (C#, Java). The help text said a type covers its members, but
   C# and Java methods were not linked to their type, so a caller of a
