@@ -568,9 +568,23 @@ func remoteFactoryLocals(cm *csWorkspaceMember, caller graph.Node, argLists map[
 		}
 		awaited := strings.HasPrefix(callee, "await:")
 		callee = strings.TrimPrefix(callee, "await:")
+		typeArg := ""
+		if i := strings.IndexByte(callee, '<'); i > 0 && strings.HasSuffix(callee, ">") {
+			callee, typeArg = callee[:i], callee[i+1:len(callee)-1]
+		}
 		qualifier, method := splitCalleeQualifier(callee)
 		if method == "" {
 			continue
+		}
+		// fromTypeArg types the local by the call's type argument, which the
+		// caller's own file names.
+		fromTypeArg := func() {
+			if typeArg == "" || len(cm.types[typeArg]) > 0 {
+				return // none, or this member's own index typed the local
+			}
+			if rt, ok := resolve(cm, caller.Path, typeArg); ok {
+				out[name] = rt
+			}
 		}
 		// owner declares the receiver's type, named typ.
 		var owner *csWorkspaceMember
@@ -602,6 +616,9 @@ func remoteFactoryLocals(cm *csWorkspaceMember, caller graph.Node, argLists map[
 			}
 		}
 		if owner == nil || typ == "" {
+			if !awaited && csFactoryMethods[method] {
+				fromTypeArg() // sp.GetRequiredService<IOrders>()
+			}
 			continue
 		}
 		var named []graph.Node
@@ -621,6 +638,10 @@ func remoteFactoryLocals(cm *csWorkspaceMember, caller graph.Node, argLists map[
 			ret, decl = r, m
 		}
 		if ret == "" || strings.HasPrefix(ret, "await:") != awaited {
+			continue
+		}
+		if strings.TrimPrefix(ret, "await:") == "<0>" {
+			fromTypeArg() // `T Get<T>()`
 			continue
 		}
 		ret = csBareTypeName(strings.TrimPrefix(ret, "await:"))
@@ -680,7 +701,7 @@ func narrowByArgCount(methods []graph.Node, argLists [][]string) []graph.Node {
 	for _, m := range methods {
 		n := len(splitParams(methodSig(m)))
 		for _, args := range argLists {
-			if len(args) == n {
+			if _, args = csTypeArgs(args); len(args) == n {
 				out = append(out, m)
 				break
 			}

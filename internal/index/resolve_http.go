@@ -630,6 +630,30 @@ func (idx *Indexer) resolveClients(callers []graph.Node, byName map[string][]gra
 		return out, nil
 	}
 
+	constRefs := map[graph.NodeID]constValues{}
+	constRefsOf := func(id graph.NodeID) (constValues, error) {
+		if v, ok := constRefs[id]; ok {
+			return v, nil
+		}
+		edges, err := idx.store.OutEdges(id, parse.EdgeReferences)
+		if err != nil {
+			return nil, err
+		}
+		var out constValues
+		for _, e := range edges {
+			if !strings.HasPrefix(string(e.To), "const:") {
+				continue
+			}
+			n, err := idx.store.GetNode(e.To)
+			if err != nil {
+				continue
+			}
+			out = append(out, n)
+		}
+		constRefs[id] = out
+		return out, nil
+	}
+
 	type callRec struct {
 		kind, callee, method, tail string
 		arg, param, line           int
@@ -646,6 +670,21 @@ func (idx *Indexer) resolveClients(callers []graph.Node, byName map[string][]gra
 				return 0, err
 			}
 			r := callRec{kind: f[0], callee: f[1], method: f[3], tokens: tokens, tail: f[5], param: -1}
+			if len(f) >= 10 && f[9] != "" {
+				// A URL built from constants in other files: fill them in
+				// from the constants the caller references.
+				refs, err := constRefsOf(c.ID)
+				if err != nil {
+					return 0, err
+				}
+				if tail, ok := parse.FillConstTemplate(f[9], refs.value); ok {
+					ctokens, err := expand(c.ID, c.Path, parse.SplitTokens(f[8]))
+					if err != nil {
+						return 0, err
+					}
+					r.tokens, r.tail = ctokens, tail
+				}
+			}
 			r.arg, _ = strconv.Atoi(f[2])
 			if f[6] != "" {
 				r.param, _ = strconv.Atoi(f[6])
@@ -766,6 +805,36 @@ func (idx *Indexer) resolveClients(callers []graph.Node, byName map[string][]gra
 		total += len(out)
 	}
 	return total, nil
+}
+
+// constValues are the constants a caller references (resolved edges, so the
+// file's usings and the qualifier already picked them).
+type constValues []graph.Node
+
+// value is the string value of the one referenced constant named ref:
+// Routes.ItemsBase matches container Routes and name ItemsBase (a longer
+// qualifier is matched by its last part), a bare ItemsBase by name.
+func (cv constValues) value(ref string) (string, bool) {
+	qualifier, name := "", ref
+	if i := strings.LastIndexByte(ref, '.'); i >= 0 {
+		qualifier, name = ref[:i], ref[i+1:]
+		if j := strings.LastIndexByte(qualifier, '.'); j >= 0 {
+			qualifier = qualifier[j+1:]
+		}
+	}
+	var hit []graph.Node
+	for _, n := range cv {
+		if n.Name != name || qualifier != "" && n.Props[parse.PropConstContainer] != qualifier {
+			continue
+		}
+		if _, ok := n.Props[parse.PropConstValue]; ok {
+			hit = append(hit, n)
+		}
+	}
+	if len(hit) != 1 {
+		return "", false
+	}
+	return hit[0].Props[parse.PropConstValue], true
 }
 
 // memberName is the declared name in a func:/method: node ID (Type.m -> m).

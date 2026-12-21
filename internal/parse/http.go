@@ -193,6 +193,9 @@ type strPiece struct {
 	dyn    bool
 	tokens []string
 	param  int
+	// cnst names a constant this file can't evaluate (Routes.ItemsBase):
+	// the index fills in its value from the constant it references.
+	cnst string
 }
 
 type strVal []strPiece
@@ -204,6 +207,86 @@ func dynVal(tokens ...string) strVal {
 }
 
 func paramVal(i int) strVal { return strVal{{dyn: true, param: i}} }
+
+// constVal is a name that may be a string constant declared in another
+// file. Until the index resolves it, it is a dynamic piece with token name.
+func constVal(name, ref string) strVal {
+	return strVal{{dyn: true, tokens: []string{name}, param: -1, cnst: ref}}
+}
+
+// ConstMarker brackets a constant's name in a client call's URL template
+// (record fields 8 and 9): /api/§Routes.ItemsBase§/{}/items.
+const ConstMarker = "§"
+
+// constTemplate is a URL with constants from other files left as named
+// markers, for the index to fill in: the base tokens before the first
+// constant, and the rest with markers. It is empty when the URL names no
+// such constant, or when a parameter follows the base (a wrapper).
+func constTemplate(v strVal) (tokens []string, tmpl string) {
+	has := false
+	for _, p := range v {
+		has = has || p.cnst != ""
+	}
+	if !has {
+		return nil, ""
+	}
+	i := 0
+	for i < len(v) && v[i].dyn && v[i].param < 0 && v[i].cnst == "" {
+		tokens = append(tokens, v[i].tokens...)
+		i++
+	}
+	if i == len(v) || v[i].dyn && v[i].cnst == "" {
+		return nil, ""
+	}
+	var sb strings.Builder
+	for _, p := range v[i:] {
+		switch {
+		case p.cnst != "":
+			sb.WriteString(ConstMarker + p.cnst + ConstMarker)
+		case p.dyn:
+			sb.WriteString("{}")
+		default:
+			sb.WriteString(p.lit)
+		}
+	}
+	return tokens, sb.String()
+}
+
+// FillConstTemplate fills a URL template's constant markers with values
+// (from value, which reports false for a name it can't resolve) and reads
+// the result as a path tail: a value must be a path ('/api/v1' or
+// 'api/v1'), and the tail needs a literal segment. ok is false when any
+// part fails; the call then keeps the URL read without the constants.
+func FillConstTemplate(tmpl string, value func(string) (string, bool)) (tail string, ok bool) {
+	parts := strings.Split(tmpl, ConstMarker)
+	if len(parts)%2 == 0 {
+		return "", false
+	}
+	var sb strings.Builder
+	for i, p := range parts {
+		if i%2 == 0 {
+			sb.WriteString(p)
+			continue
+		}
+		v, found := value(p)
+		if !found || v == "" || strings.Contains(v, "://") || strings.HasPrefix(v, "//") || strings.ContainsAny(v, " \t?#") {
+			return "", false
+		}
+		sb.WriteString(v)
+	}
+	out := sb.String()
+	if strings.Contains(out, "://") || strings.HasPrefix(out, "//") {
+		return "", false
+	}
+	if !strings.HasPrefix(out, "/") {
+		out = "/" + out
+	}
+	out = NormalizeHTTPPath(out)
+	if !hasLiteralSegment(out) {
+		return "", false
+	}
+	return out, true
+}
 
 func (v strVal) tokens() []string {
 	var out []string
@@ -280,7 +363,13 @@ func splitURLOrigin(v strVal) (tokens []string, tail string, param int, origin s
 		case strings.HasPrefix(rest, "//"):
 			return tokens, "", -1, "" // protocol-relative: another host
 		case !strings.HasPrefix(rest, "/"):
-			return tokens, "", -1, ""
+			// 'api/v1/users': relative to a base or page this call doesn't
+			// show. Read it under '/' with no origin, so binding infers it
+			// by suffix and never as an exact same-origin path.
+			if !isRelativeAPIPath(rest) {
+				return tokens, "", -1, ""
+			}
+			rest = "/" + rest
 		default:
 			origin = SameOriginToken
 		}
@@ -465,11 +554,15 @@ func (r *httpRecorder) direct(method string, url strVal, extraTokens []string, l
 		}
 		return
 	}
-	if tail == "" {
+	ctokens, tmpl := constTemplate(url)
+	if tail == "" && tmpl == "" {
 		return
 	}
-	r.b.addListProp(r.recordOwner(scopeFn, line), PropHTTPCalls,
-		EncodeRecord("direct", "", "", method, JoinTokens(originTokens(tokens, origin)), tail, "", strconv.Itoa(line)))
+	fields := []string{"direct", "", "", method, JoinTokens(originTokens(tokens, origin)), tail, "", strconv.Itoa(line)}
+	if tmpl != "" {
+		fields = append(fields, JoinTokens(cleanTokens(append(ctokens, extraTokens...))), tmpl)
+	}
+	r.b.addListProp(r.recordOwner(scopeFn, line), PropHTTPCalls, EncodeRecord(fields...))
 }
 
 // wrapperDef marks the function at scopeFn as a wrapper that sends a request
@@ -486,6 +579,8 @@ func (r *httpRecorder) wrapperDef(scopeFn *tree_sitter.Node, param int, method s
 func (r *httpRecorder) wrapperCall(callee string, arg int, method string, url strVal, line int, scopeFn *tree_sitter.Node) {
 	tokens, tail, param, origin := splitURLOrigin(url)
 	p := ""
+	var ctokens []string
+	tmpl := ""
 	if param >= 0 {
 		if !requestLikeName(callee) {
 			return // passing a parameter on is only a wrapper chain when it looks like a request
@@ -494,11 +589,14 @@ func (r *httpRecorder) wrapperCall(callee string, arg int, method string, url st
 			return
 		}
 		p = strconv.Itoa(param)
-	} else if tail == "" {
+	} else if ctokens, tmpl = constTemplate(url); tail == "" && tmpl == "" {
 		return
 	}
-	r.b.addListProp(r.recordOwner(scopeFn, line), PropHTTPCalls,
-		EncodeRecord("wrapper", callee, strconv.Itoa(arg), method, JoinTokens(originTokens(cleanTokens(tokens), origin)), tail, p, strconv.Itoa(line)))
+	fields := []string{"wrapper", callee, strconv.Itoa(arg), method, JoinTokens(originTokens(cleanTokens(tokens), origin)), tail, p, strconv.Itoa(line)}
+	if tmpl != "" {
+		fields = append(fields, JoinTokens(cleanTokens(ctokens)), tmpl)
+	}
+	r.b.addListProp(r.recordOwner(scopeFn, line), PropHTTPCalls, EncodeRecord(fields...))
 }
 
 // requestLikeName reports a callee that may send a request: an HTTP verb
@@ -532,6 +630,42 @@ func notRequestMethod(callee string) bool {
 		return true
 	}
 	return false
+}
+
+// isRelativeAPIPath reports a URL with no scheme and no leading '/' that
+// reads as an API path: at least two literal segments before any query
+// ('api/v1/users', `api/users/${id}`), starting with a letter, with no ':'
+// (mailto:, data:), no spaces and no static file extension
+// ('templates/row.html'). './x', '../x', '?q' and '#x' are not.
+func isRelativeAPIPath(s string) bool {
+	if s == "" || !(s[0] >= 'a' && s[0] <= 'z' || s[0] >= 'A' && s[0] <= 'Z') {
+		return false
+	}
+	if i := strings.IndexAny(s, "?#"); i >= 0 {
+		s = s[:i]
+	}
+	if strings.ContainsAny(s, ": \t\\") {
+		return false
+	}
+	lits := 0
+	segs := strings.Split(s, "/")
+	for _, seg := range segs {
+		if seg != "" && !strings.Contains(seg, "{}") {
+			lits++
+		}
+	}
+	if lits < 2 {
+		return false
+	}
+	last := segs[len(segs)-1]
+	if i := strings.LastIndexByte(last, '.'); i >= 0 && !strings.Contains(last, "{}") {
+		switch strings.ToLower(last[i+1:]) {
+		case "html", "htm", "css", "js", "mjs", "cjs", "map", "png", "jpg", "jpeg", "gif", "svg", "ico",
+			"webp", "woff", "woff2", "ttf", "txt", "md", "vue", "jsx", "tsx", "ts":
+			return false
+		}
+	}
+	return true
 }
 
 func hasLiteralSegment(p string) bool {

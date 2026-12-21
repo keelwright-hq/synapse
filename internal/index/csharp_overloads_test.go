@@ -162,8 +162,9 @@ public class SelfOverloads {
 		{o + "OverloadUser.ByLocal(VipCustomer)", j(o + "Repo.Get(Customer)")},
 		// Optional parameter: Save(o) and Save(o, true) both reach Save(Order,bool).
 		{o + "OverloadUser.ByArity(Order)", j(o+"Repo.Save()", o+"Repo.Save(Order,bool)")},
-		// null fits both Find overloads equally: no edge rather than a guess.
-		{o + "OverloadUser.Ambiguous()", j("symbol:_repo.Find")},
+		// null fits both Find overloads equally: linked to each, marked
+		// tied_overload (ADR-012; csharp_generics_test.go checks the mark).
+		{o + "OverloadUser.Ambiguous()", j(o+"Repo.Find(Customer)", o+"Repo.Find(Order)")},
 		{o + "OverloadUser.Params()", j(o + "Repo.Log(string,object[])")},
 		// The overload picked on the interface also picks the implementation.
 		{o + "OverloadUser.Dispatch()", j(o+"IStore.Put(int)", o+"Store.Put(int) (impl)")},
