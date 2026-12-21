@@ -235,7 +235,7 @@ func (b *builder) member(m Member) (MemberReport, error) {
 			}
 			if rec[0] == "direct" {
 				calls["direct"]++
-			} else {
+			} else if !undecidedCall(n, rec) {
 				calls["wrapper"]++
 			}
 		}
@@ -323,6 +323,24 @@ func ownerName(id graph.NodeID) string {
 		d = d[j+1:]
 	}
 	return d
+}
+
+// undecidedCall reports a recorded C# call that may or may not send a
+// request: its URL is only a string parameter passed on, or only a helper
+// method's result, and the index resolved no client call at its line.
+func undecidedCall(n graph.Node, rec []string) bool {
+	if len(rec) < 8 || rec[5] != "" || !strings.EqualFold(filepath.Ext(n.Path), ".cs") {
+		return false
+	}
+	if rec[6] == "" && !(len(rec) >= 10 && parse.HasHelperCall(rec[9])) {
+		return false
+	}
+	for _, c := range parse.DecodeRecords(n.Props[parse.PropHTTPClients]) {
+		if len(c) >= 4 && c[3] == rec[7] {
+			return false
+		}
+	}
+	return true
 }
 
 func isAbstractCandidate(n graph.Node) bool {

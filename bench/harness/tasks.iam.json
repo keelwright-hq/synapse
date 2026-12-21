@@ -1,6 +1,6 @@
 {
  "repo": "iam",
- "repo_commit": "3c4337c",
+ "repo_commit": "4c37aa6",
  "tasks": [
   {
    "id": "iam-generic-wrapper-callers",
@@ -343,6 +343,38 @@
     ],
     "synapse": [
      "{syn} query path InvoiceJob.RunOne OrdersController.Get"
+    ]
+   }
+  },
+  {
+   "id": "iam-url-helper-methods",
+   "fixed_by": [
+    "SYN-176"
+   ],
+   "question": "Which functions call GET /api/v1/tenants/{tenant}/shipments? They pass a URL returned by a helper method that calls another helper. The calls for one shipment do not count.",
+   "expected": [
+    [
+     "FetchShipments"
+    ],
+    [
+     "ExportShipments"
+    ]
+   ],
+   "unexpected": [
+    [
+     "FetchOne"
+    ],
+    [
+     "CancelOne"
+    ]
+   ],
+   "approaches": {
+    "grep": [
+     "grep -rn -F '/shipments' --include='*.cs' .",
+     "grep -rn -B 2 -F '.Shipments(' --include='*.cs' ."
+    ],
+    "synapse": [
+     "{syn} query services --endpoint 'GET /api/v1/tenants/{tenant}/shipments'"
     ]
    }
   }

@@ -75,6 +75,10 @@
   client library, and `billing`, which calls it only through that library.
   The fixture's commit changes to 3c4337c; results recorded at 1933eaf have
   10 tasks.
+- **A URL-helper task in the C#-first bench fixture** (`fixture-iam`, now 13
+  tasks; C#): a shipments API and a client whose URLs come from helper
+  methods. The fixture's commit changes to 4c37aa6; results recorded at
+  3c4337c have 12 tasks.
 - **`bench/harness/report_to_fixture.py`** turns a shared
   `synapse-feedback.json` into a fixture skeleton: one stub file per
   distinct shape card, a README table and a `tasks.<report-id>.json` stub
@@ -138,6 +142,30 @@
 - **The coverage report labels Markdown and API spec files** (`Markdown docs`,
   `OpenAPI`, `GraphQL`, `Protobuf`) instead of `other`, and lists files that
   are not source code and were not read.
+- **C# client URLs returned by a helper method now link to their route**
+  (C#). With `string Base(string t) => $"/api/v1/tenants/{t}"` and
+  `string Items(string t) => $"{Base(t)}/items"`,
+  `SendGetAsync<object[]>(_paths.Items(t))` recorded no client call. It now
+  links to `GET /api/v1/tenants/{tenant}/items`. The index evaluates methods
+  that return a `string` or `Uri` from one expression or a single `return`:
+  helpers calling helpers (up to 5 deep), constants from other files, a
+  runtime base (`$"{_config["Catalog:Url"]}/api/..."`), and literal arguments
+  (`_paths.Named(t, "archived")` ends in `/archived`). The helper can be an
+  instance, static or own method, or an interface method whose
+  implementations agree.
+  Limits: a helper with several returns or a reassigned variable, a
+  property, an extension method, and named, `ref` or `params` arguments are
+  not evaluated, and neither is a helper declared in another workspace member
+  or one that returns a full `https://` URL. When one method calls two
+  helpers of the same name through fields
+  of different types and they give different URLs, neither call links. The
+  call is matched by path suffix, like one built from a constant.
+- **C# wrapper calls are followed through convenience overloads and locals**
+  (C#). `Send(string url) => Send(url, CancellationToken.None)` is now a
+  wrapper too, and `var url = $"/api/..."; Send(url)` is read like
+  `Send($"/api/...")`; both were dropped. A local assigned more than once is
+  read from its declaration. `feedback coverage` does not count a C# call
+  that only passes a string on unless it proves to be a client call.
 - **C# `using` aliases now link across workspace members** (C#). With
   `synapse index --workspace`, `using Items = Lib.Clients.IItemsClient;` in
   one member linked nothing to the `IItemsClient` another member declares:

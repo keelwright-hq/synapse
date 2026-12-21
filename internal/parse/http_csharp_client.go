@@ -1,6 +1,7 @@
 package parse
 
 import (
+	"strconv"
 	"strings"
 
 	tree_sitter "github.com/tree-sitter/go-tree-sitter"
@@ -261,6 +262,7 @@ func (x *csClients) walk(n *tree_sitter.Node, cls *csClass, scope *csScope) {
 		scope = nil
 	case isCSFunction(n):
 		scope = x.scopeOf(n, cls)
+		x.urlHelper(n, scope)
 	case n.Kind() == "lambda_expression" || n.Kind() == "anonymous_method_expression":
 		scope = x.lambdaScope(n, scope, cls)
 	case n.Kind() == "invocation_expression":
@@ -861,15 +863,34 @@ func (x *csClients) wrapperCalls(n *tree_sitter.Node, cls *csClass, scope *csSco
 		return
 	}
 	for i, a := range csArgs(n) {
+		if a.Kind() == "identifier" && scope != nil {
+			name := x.b.text(a)
+			if p, ok := scope.params[name]; ok {
+				if x.stringParam(scope, p) {
+					// Get(string url) => Get(url, token): a wrapper's wrapper.
+					x.rec.wrapperCall(callee, i, verbHint(callee), paramVal(p), lineOf(n), scopeNode(scope))
+				}
+				continue
+			}
+			if a = scope.locals[name]; a == nil { // var url = ...; Send(url)
+				continue
+			}
+		}
 		switch a.Kind() {
-		case "string_literal", "verbatim_string_literal", "raw_string_literal", "interpolated_string_expression", "binary_expression":
+		case "string_literal", "verbatim_string_literal", "raw_string_literal", "interpolated_string_expression", "binary_expression", "invocation_expression":
 		default:
 			continue
 		}
-		if !strings.Contains(x.b.text(a), "/") || strings.Contains(x.b.text(a), " ") {
+		v := x.eval(a, scope, 0)
+		if v.hasHelperCall() {
+			// Send(_paths.Items(t)): whether it is a path is known once
+			// the index evaluates the helper.
+			if !requestLikeName(callee) || strings.ContainsAny(v.literals(), " \t\n") {
+				continue
+			}
+		} else if a.Kind() == "invocation_expression" || !strings.Contains(x.b.text(a), "/") || strings.Contains(x.b.text(a), " ") {
 			continue
 		}
-		v := x.eval(a, scope, 0)
 		if len(v) > 0 && !v[0].dyn && !strings.HasPrefix(v[0].lit, "http") {
 			v = append(strVal{{dyn: true, param: -1}}, csLeadSlash(v)...)
 		}
@@ -1032,9 +1053,182 @@ func (x *csClients) eval(n *tree_sitter.Node, scope *csScope, depth int) strVal 
 				return x.eval(field(fn, "expression"), scope, depth+1)
 			}
 		}
-		return dynVal(name)
+		return x.helperCall(n, scope, depth)
 	}
 	return dynVal()
+}
+
+// csNoHelper are library types whose static methods never build a path
+// Synapse can read.
+var csNoHelper = map[string]bool{
+	"Uri": true, "WebUtility": true, "HttpUtility": true, "UrlEncoder": true, "string": true, "String": true,
+	"Convert": true, "Path": true, "Environment": true, "JsonSerializer": true, "Guid": true,
+}
+
+// helperCall is a call to a method that may return a string built from its
+// arguments: `_paths.Items(t)`, `Routes.Items(t)`, `Items(t)`. Until the
+// index evaluates it, it is a runtime value named by the method. Calls with
+// named, ref or out arguments are not evaluated.
+func (x *csClients) helperCall(n *tree_sitter.Node, scope *csScope, depth int) strVal {
+	fn := field(n, "function")
+	if fn == nil {
+		return dynVal()
+	}
+	name, ref := x.b.text(fn), ""
+	switch fn.Kind() {
+	case "identifier":
+		ref = name
+	case "generic_name":
+		if fn.NamedChildCount() > 0 {
+			name = x.b.text(fn.NamedChild(0))
+		}
+	case "member_access_expression":
+		name = x.csMethodName(fn)
+		ref = name
+		if e := field(fn, "expression"); csNoHelper[x.b.text(e)] {
+			ref = ""
+		} else if q := csConstQualifier(x.b, e); q != "" {
+			ref = lastDotted(q) + "." + name
+		}
+	}
+	if ref == "" || !isIdentWord(name) {
+		return dynVal(name)
+	}
+	list := field(n, "arguments")
+	if list == nil {
+		return dynVal(name)
+	}
+	var args []strVal
+	for i := uint(0); i < list.NamedChildCount(); i++ {
+		a := list.NamedChild(i)
+		if a == nil || a.Kind() != "argument" {
+			continue
+		}
+		if a.NamedChildCount() != 1 || a.ChildCount() != 1 {
+			return dynVal(name)
+		}
+		args = append(args, x.eval(a.NamedChild(0), scope, depth+1))
+	}
+	return strVal{{dyn: true, tokens: []string{name}, param: -1, call: ref, args: args}}
+}
+
+// urlHelper records what a method that returns a string returns
+// (PropURLHelper), when its body is one expression or a block with a single
+// return and no reassigned variable. Extension methods and params arrays
+// are left out: their arguments don't line up with their parameters.
+func (x *csClients) urlHelper(fn *tree_sitter.Node, scope *csScope) {
+	if fn.Kind() != "method_declaration" || !csStringType(x.b.text(field(fn, "returns"))) {
+		return
+	}
+	owner := x.rec.ownerOfSpan(fn)
+	if owner == "" {
+		return
+	}
+	body := field(fn, "body")
+	if body == nil {
+		x.b.setProp(owner, PropURLHelper, URLHelperNoBody)
+		return
+	}
+	required, total := 0, 0
+	if ps := field(fn, "parameters"); ps != nil {
+		for i := uint(0); i < ps.NamedChildCount(); i++ {
+			p := ps.NamedChild(i)
+			if p == nil || p.Kind() == "comment" {
+				continue
+			}
+			if p.Kind() != "parameter" {
+				return // params string[] parts
+			}
+			for j := uint(0); j < p.NamedChildCount(); j++ {
+				if m := p.NamedChild(j); m.Kind() == "modifier" {
+					return // this, ref, out, in
+				}
+			}
+			total++
+			if !strings.Contains(x.b.text(p), "=") {
+				required = total
+			}
+		}
+	}
+	ret := csReturned(body)
+	if ret == nil {
+		return
+	}
+	v := x.eval(ret, scope, 0)
+	// A query string never names the route: drop it and what follows.
+	for i, p := range v {
+		if j := strings.IndexByte(p.lit, '?'); !p.dyn && j >= 0 {
+			v = append(append(strVal{}, v[:i]...), litVal(p.lit[:j+1])...)
+			break
+		}
+	}
+	if v.literals() == "" && !v.hasHelperCall() && !v.hasConst() || strings.ContainsAny(v.literals(), " \t\n") {
+		return
+	}
+	if tmpl, ok := v.template(true); ok {
+		x.b.setProp(owner, PropURLHelper, EncodeRecord(strconv.Itoa(required), strconv.Itoa(total), tmpl))
+	}
+}
+
+// csReturned is the one expression a method body returns, or nil when it has
+// several returns or assigns to a variable (the value then depends on more
+// than the declarations eval reads).
+func csReturned(body *tree_sitter.Node) *tree_sitter.Node {
+	if body.Kind() == "arrow_expression_clause" {
+		return body.NamedChild(0)
+	}
+	var ret *tree_sitter.Node
+	returns, assigned := 0, false
+	walkLocalScope(body, func(n *tree_sitter.Node) {
+		switch n.Kind() {
+		case "return_statement":
+			returns++
+			if n.NamedChildCount() > 0 {
+				ret = n.NamedChild(0)
+			}
+		case "assignment_expression":
+			if l := field(n, "left"); l != nil && l.Kind() == "identifier" {
+				assigned = true
+			}
+		}
+	})
+	if returns != 1 || assigned {
+		return nil
+	}
+	return ret
+}
+
+// csStringType reports a type a URL is held in: string or Uri.
+func csStringType(t string) bool {
+	switch strings.TrimPrefix(strings.TrimSuffix(t, "?"), "System.") {
+	case "string", "String", "Uri":
+		return true
+	}
+	return false
+}
+
+// stringParam reports that the scope's method's parameter i is a string or
+// a Uri.
+func (x *csClients) stringParam(scope *csScope, i int) bool {
+	if scope.fn == nil {
+		return false
+	}
+	ps := field(scope.fn, "parameters")
+	if ps == nil {
+		return false
+	}
+	idx := 0
+	for j := uint(0); j < ps.NamedChildCount(); j++ {
+		p := ps.NamedChild(j)
+		if p == nil || p.Kind() != "parameter" {
+			continue
+		}
+		if idx == i {
+			return csStringType(x.b.text(field(p, "type")))
+		}
+		idx++
+	}
+	return false
 }
 
 // csConstLike reports a PascalCase name, the way C# names constants and

@@ -115,6 +115,12 @@ parameters go. A URL is read as *base + tail*:
   scheme, a query or a space, one that is computed, or one after a leading
   parameter is not filled in, and the call is read as before: the name is
   its base token.
+- C#: a URL returned by a helper method (`_paths.Items(t)`, with
+  `string Items(string t) => $"{Base(t)}/items"`) is evaluated by the index.
+  The helper returns a `string` or `Uri` from one expression or a single
+  `return`, and may call other helpers (up to 5 deep). Literal arguments are
+  filled in. Through an interface, the implementations must agree. The call
+  is matched by suffix.
 
 Normalizers such as `BASE.replace(/\/api$/, '')` are never evaluated, because
 only the tail is matched.
@@ -276,7 +282,14 @@ These are not linked:
   it is taken for a mock. `--include-test-routes` links it again.
 
 - Base URLs or paths built in another file: a constant imported from another
-  module, or a `base` key looked up in a map of base URLs.
+  module (C# constants are filled in, see
+  [What is extracted](#what-is-extracted)), or a `base` key looked up in a
+  map of base URLs.
+- C# URL helpers with several returns or a reassigned variable, helper
+  properties and extension methods, calls with named, `ref` or `params`
+  arguments, helpers in another workspace member, and helpers that return a
+  full `https://` URL. When one method calls two same-named helpers through
+  fields of different types and they give different URLs, neither call links.
 - Base URLs taken from request headers or other runtime input.
 - Pub/Sub push subscriptions and scheduler jobs that call routes.
 - gRPC and GraphQL clients without spec files ([openapi.md](openapi.md),

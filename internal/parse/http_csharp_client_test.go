@@ -100,6 +100,8 @@ public class Billing
 		"method:Edge/Gateway.cs#OrdersGateway.Cancel(int) http_calls direct|||POST|SERVICES__ORDERS|/api/orders/{}/cancel||30,direct|||DELETE|SERVICES__ORDERS|/api/orders/{}||31",
 		"method:Edge/Gateway.cs#OrdersGateway.Create(Order) http_calls direct|||POST|SERVICES__ORDERS|/api/orders||23",
 		"method:Edge/Gateway.cs#OrdersGateway.Get(int) http_calls direct|||GET|SERVICES__ORDERS|/api/orders/{}||22",
+		// A string parameter passed on: a call only if GetAsync proves to be a wrapper.
+		"method:Edge/Gateway.cs#OrdersGateway.Other(string) http_calls wrapper|GetAsync|0|GET|||0|24",
 		"method:Edge/Gateway.cs#OrdersGateway.Ping() http_calls direct|||GET|SERVICES__ORDERS|/health/deep||25",
 		// A primary-constructor HttpClient with no base: not same-origin.
 		"method:Edge/Gateway.cs#Shipping.Rates() http_calls direct|||GET|TYPEDCLIENT_SHIPPING|/rates/current||37",

@@ -29,7 +29,7 @@ func TestIsRelativeAPIPath(t *testing.T) {
 	}
 }
 
-func TestFillConstTemplate(t *testing.T) {
+func TestFillURLTemplateConstants(t *testing.T) {
 	consts := map[string]string{
 		"Routes.ItemsBase":    "/api/v1/tenants",
 		"Routes.TenantPrefix": "api/v1/tenants/",
@@ -47,9 +47,9 @@ func TestFillConstTemplate(t *testing.T) {
 		"§Routes.ItemsBase§":                 "/api/v1/tenants",
 		"§Routes.ItemsBase§/{}§Routes.Abs§x": "",
 	} {
-		got, ok := FillConstTemplate(tmpl, value)
+		_, got, ok := FillURLTemplate(tmpl, false, URLScope{Const: value})
 		if ok != (want != "") || got != want {
-			t.Errorf("FillConstTemplate(%q) = %q, %v; want %q", tmpl, got, ok, want)
+			t.Errorf("FillURLTemplate(%q) = %q, %v; want %q", tmpl, got, ok, want)
 		}
 	}
 }
