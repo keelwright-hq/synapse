@@ -24,7 +24,8 @@
         "const_refs": "Console",
         "end_line": "8",
         "start_line": "5",
-        "type_refs": "Console"
+        "type_refs": "Console",
+        "var_types": "name:string"
       }
     },
     {
