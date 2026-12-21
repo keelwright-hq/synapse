@@ -533,7 +533,7 @@ func ownedNodeIDs(res parse.Result) []graph.NodeID {
 // extractor starts recording props that index-time resolution needs, so an
 // upgraded binary re-parses files whose content did not change instead of
 // resolving against nodes that lack those props.
-const extractVersion = "2026-12-client-url-consts-relative"
+const extractVersion = "2026-12-alias-pins-client-url-consts"
 
 func hashFile(path string) (string, error) {
 	f, err := os.Open(path)
