@@ -33,11 +33,12 @@
   `--snippets`. `--no-open` prints the link instead of opening a browser.
   The summary never holds names, but GitHub issues are public.
 - **A C#-first multi-service bench fixture** (`bench/harness/fixture-iam`,
-  `tasks.iam.json`, 10 tasks; C#, JS, Python). Six members: a C# API, a C#
+  `tasks.iam.json`, 11 tasks; C#, JS, Python). Six members: a C# API, a C#
   client library, a C# BFF with overloaded and generic HTTP helpers, C#
   code that uses a client through `GetRequiredService<T>()` and a `using`
   alias, a JS UI and a Python client. Each task names the Jira issue that
-  should complete it. Baseline at 4d280c5: grep 10/10, Synapse 0/10
+  should complete it. Baseline at 4d280c5, on the first 10 tasks: grep
+  10/10, Synapse 0/10
   (`results/iam-baseline-4d280c5.json`).
 - **`bench/harness/report_to_fixture.py`** turns a shared
   `synapse-feedback.json` into a fixture skeleton: one stub file per
@@ -56,6 +57,30 @@
 
 ### Fixed
 
+- **C# client URLs returned by a helper method now link to their route**
+  (C#). With `string Base(string t) => $"/api/v1/tenants/{t}"` and
+  `string Items(string t) => $"{Base(t)}/items"`,
+  `SendGetAsync<object[]>(_paths.Items(t))` recorded no client call. It now
+  links to `GET /api/v1/tenants/{tenant}/items`. The index evaluates methods
+  that return a `string` or `Uri` from one expression or a single `return`:
+  helpers calling helpers (up to 5 deep), constants from other files, a
+  runtime base (`$"{_config["Catalog:Url"]}/api/..."`), and literal arguments
+  (`_paths.Named(t, "archived")` ends in `/archived`). The helper can be an
+  instance, static or own method, or an interface method whose
+  implementations agree.
+  Limits: a helper with several returns or a reassigned variable, a
+  property, an extension method, and named, `ref` or `params` arguments are
+  not evaluated, and neither is a helper declared in another workspace member
+  or one that returns a full `https://` URL. When one method calls two
+  helpers of the same name through fields
+  of different types and they give different URLs, neither call links. The
+  call is matched by path suffix, like one built from a constant.
+- **C# wrapper calls are followed through convenience overloads and locals**
+  (C#). `Send(string url) => Send(url, CancellationToken.None)` is now a
+  wrapper too, and `var url = $"/api/..."; Send(url)` is read like
+  `Send($"/api/...")`; both were dropped. A local assigned more than once is
+  read from its declaration. `feedback coverage` does not count a C# call
+  that only passes a string on unless it proves to be a client call.
 - **C# `using` aliases now link across workspace members** (C#). With
   `synapse index --workspace`, `using Items = Lib.Clients.IItemsClient;` in
   one member linked nothing to the `IItemsClient` another member declares:

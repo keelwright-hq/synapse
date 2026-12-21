@@ -1,6 +1,6 @@
 {
  "repo": "iam",
- "repo_commit": "1933eaf",
+ "repo_commit": "e6cbb16",
  "tasks": [
   {
    "id": "iam-generic-wrapper-callers",
@@ -283,6 +283,38 @@
     ],
     "synapse": [
      "{syn} query services --endpoint 'GET /api/v1/users/by-name/{name}'"
+    ]
+   }
+  },
+  {
+   "id": "iam-url-helper-methods",
+   "fixed_by": [
+    "SYN-176"
+   ],
+   "question": "Which functions call GET /api/v1/tenants/{tenant}/orders? They pass a URL returned by a helper method that calls another helper. The calls for one order do not count.",
+   "expected": [
+    [
+     "FetchOrders"
+    ],
+    [
+     "ExportOrders"
+    ]
+   ],
+   "unexpected": [
+    [
+     "FetchOne"
+    ],
+    [
+     "CancelOne"
+    ]
+   ],
+   "approaches": {
+    "grep": [
+     "grep -rn -F '/orders' --include='*.cs' .",
+     "grep -rn -B 2 -F '.Orders(' --include='*.cs' ."
+    ],
+    "synapse": [
+     "{syn} query services --endpoint 'GET /api/v1/tenants/{tenant}/orders'"
     ]
    }
   }

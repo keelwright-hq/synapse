@@ -32,6 +32,12 @@ const (
 	// PropHTTPWrapper (function or method): arg|METHOD|tokens. The function
 	// sends an HTTP request to a path taken from its parameter arg.
 	PropHTTPWrapper = "http_wrapper"
+	// PropURLHelper (C# method): required|params|template. The method returns
+	// a string built only from literals, constants, runtime values, its
+	// parameters and other methods' strings (see url_template.go); a call
+	// passes between required and params arguments. An interface or abstract
+	// method that returns a string has the single field URLHelperNoBody.
+	PropURLHelper = "url_helper"
 	// PropHTTPClients (function, method or module, written by the index): the
 	// resolved client calls, METHOD|tokens|tail|line.
 	PropHTTPClients = "http_clients"
@@ -77,6 +83,9 @@ const HostTokenPrefix = "HOST_"
 func HostToken(host string) string {
 	return HostTokenPrefix + strings.ToUpper(strings.NewReplacer("-", "_", ".", "_").Replace(host))
 }
+
+// URLHelperNoBody is the PropURLHelper of a method with no body.
+const URLHelperNoBody = "-"
 
 // AnyMethod matches every HTTP method (Express `all`, an unknown method).
 const AnyMethod = "*"
@@ -196,6 +205,10 @@ type strPiece struct {
 	// cnst names a constant this file can't evaluate (Routes.ItemsBase):
 	// the index fills in its value from the constant it references.
 	cnst string
+	// call names a method whose returned string the index may evaluate
+	// (`_paths.Items(t)`), and args are its arguments' values.
+	call string
+	args []strVal
 }
 
 type strVal []strPiece
@@ -218,74 +231,33 @@ func constVal(name, ref string) strVal {
 // (record fields 8 and 9): /api/§Routes.ItemsBase§/{}/items.
 const ConstMarker = "§"
 
-// constTemplate is a URL with constants from other files left as named
-// markers, for the index to fill in: the base tokens before the first
-// constant, and the rest with markers. It is empty when the URL names no
-// such constant, or when a parameter follows the base (a wrapper).
-func constTemplate(v strVal) (tokens []string, tmpl string) {
+// urlTemplate is a URL with constants from other files and calls to helper
+// methods left as named markers, for the index to fill in (see
+// url_template.go): the base tokens before the first of them, and the rest.
+// It is empty when the URL has neither, or when a parameter follows the base
+// (a wrapper).
+func urlTemplate(v strVal) (tokens []string, tmpl string) {
+	named := func(p strPiece) bool { return p.cnst != "" || p.call != "" }
 	has := false
 	for _, p := range v {
-		has = has || p.cnst != ""
+		has = has || named(p)
 	}
 	if !has {
 		return nil, ""
 	}
 	i := 0
-	for i < len(v) && v[i].dyn && v[i].param < 0 && v[i].cnst == "" {
+	for i < len(v) && v[i].dyn && v[i].param < 0 && !named(v[i]) {
 		tokens = append(tokens, v[i].tokens...)
 		i++
 	}
-	if i == len(v) || v[i].dyn && v[i].cnst == "" {
+	if i == len(v) || v[i].dyn && !named(v[i]) {
 		return nil, ""
 	}
-	var sb strings.Builder
-	for _, p := range v[i:] {
-		switch {
-		case p.cnst != "":
-			sb.WriteString(ConstMarker + p.cnst + ConstMarker)
-		case p.dyn:
-			sb.WriteString("{}")
-		default:
-			sb.WriteString(p.lit)
-		}
+	tmpl, ok := v[i:].template(false)
+	if !ok {
+		return nil, ""
 	}
-	return tokens, sb.String()
-}
-
-// FillConstTemplate fills a URL template's constant markers with values
-// (from value, which reports false for a name it can't resolve) and reads
-// the result as a path tail: a value must be a path ('/api/v1' or
-// 'api/v1'), and the tail needs a literal segment. ok is false when any
-// part fails; the call then keeps the URL read without the constants.
-func FillConstTemplate(tmpl string, value func(string) (string, bool)) (tail string, ok bool) {
-	parts := strings.Split(tmpl, ConstMarker)
-	if len(parts)%2 == 0 {
-		return "", false
-	}
-	var sb strings.Builder
-	for i, p := range parts {
-		if i%2 == 0 {
-			sb.WriteString(p)
-			continue
-		}
-		v, found := value(p)
-		if !found || v == "" || strings.Contains(v, "://") || strings.HasPrefix(v, "//") || strings.ContainsAny(v, " \t?#") {
-			return "", false
-		}
-		sb.WriteString(v)
-	}
-	out := sb.String()
-	if strings.Contains(out, "://") || strings.HasPrefix(out, "//") {
-		return "", false
-	}
-	if !strings.HasPrefix(out, "/") {
-		out = "/" + out
-	}
-	out = NormalizeHTTPPath(out)
-	if !hasLiteralSegment(out) {
-		return "", false
-	}
-	return out, true
+	return tokens, tmpl
 }
 
 func (v strVal) tokens() []string {
@@ -554,7 +526,7 @@ func (r *httpRecorder) direct(method string, url strVal, extraTokens []string, l
 		}
 		return
 	}
-	ctokens, tmpl := constTemplate(url)
+	ctokens, tmpl := urlTemplate(url)
 	if tail == "" && tmpl == "" {
 		return
 	}
@@ -589,7 +561,7 @@ func (r *httpRecorder) wrapperCall(callee string, arg int, method string, url st
 			return
 		}
 		p = strconv.Itoa(param)
-	} else if ctokens, tmpl = constTemplate(url); tail == "" && tmpl == "" {
+	} else if ctokens, tmpl = urlTemplate(url); tail == "" && tmpl == "" {
 		return
 	}
 	fields := []string{"wrapper", callee, strconv.Itoa(arg), method, JoinTokens(originTokens(cleanTokens(tokens), origin)), tail, p, strconv.Itoa(line)}

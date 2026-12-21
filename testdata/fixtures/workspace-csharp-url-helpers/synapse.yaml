@@ -1,0 +1,8 @@
+# C# client URLs built by helper methods. No member declares base_env, so
+# every call links by path suffix.
+version: 1
+repos:
+  - name: catalog
+    path: catalog
+  - name: client
+    path: client

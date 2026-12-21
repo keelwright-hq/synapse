@@ -654,6 +654,36 @@ func (idx *Indexer) resolveClients(callers []graph.Node, byName map[string][]gra
 		return out, nil
 	}
 
+	// urlScope resolves the constants and helper methods named in a URL
+	// template of method id: constants by reference edge, helpers by call
+	// edge. A store error is kept in scopeErr.
+	var scopeErr error
+	var urlScope func(id graph.NodeID) parse.URLScope
+	urlScope = func(id graph.NodeID) parse.URLScope {
+		return parse.URLScope{
+			Const: func(ref string) (string, bool) {
+				refs, err := constRefsOf(id)
+				if err != nil {
+					scopeErr = err
+					return "", false
+				}
+				return refs.value(ref)
+			},
+			Helpers: func(name string, args int) []parse.URLHelper {
+				ids, err := calleesOf(id, name)
+				if err != nil {
+					scopeErr = err
+					return nil
+				}
+				var out []parse.URLHelper
+				for _, h := range urlHelpers(byID[id], name, args, ids, byID) {
+					out = append(out, parse.URLHelper{Template: h.template, Scope: urlScope(h.id)})
+				}
+				return out
+			},
+		}
+	}
+
 	type callRec struct {
 		kind, callee, method, tail string
 		arg, param, line           int
@@ -671,14 +701,16 @@ func (idx *Indexer) resolveClients(callers []graph.Node, byName map[string][]gra
 			}
 			r := callRec{kind: f[0], callee: f[1], method: f[3], tokens: tokens, tail: f[5], param: -1}
 			if len(f) >= 10 && f[9] != "" {
-				// A URL built from constants in other files: fill them in
-				// from the constants the caller references.
-				refs, err := constRefsOf(c.ID)
-				if err != nil {
-					return 0, err
+				// A URL built from constants in other files or by helper
+				// methods: fill them in from the constants the caller
+				// references and the methods it calls.
+				base := parse.SplitTokens(f[8])
+				ttokens, tail, ok := parse.FillURLTemplate(f[9], len(base) > 0, urlScope(c.ID))
+				if scopeErr != nil {
+					return 0, scopeErr
 				}
-				if tail, ok := parse.FillConstTemplate(f[9], refs.value); ok {
-					ctokens, err := expand(c.ID, c.Path, parse.SplitTokens(f[8]))
+				if ok {
+					ctokens, err := expand(c.ID, c.Path, unionTokens(base, ttokens))
 					if err != nil {
 						return 0, err
 					}
@@ -805,6 +837,55 @@ func (idx *Indexer) resolveClients(callers []graph.Node, byName map[string][]gra
 		total += len(out)
 	}
 	return total, nil
+}
+
+type urlHelper struct {
+	id       graph.NodeID
+	template string
+}
+
+// urlHelpers are the methods among a caller's callees that its call to name
+// with args arguments may reach, or nil when one of them has no readable
+// PropURLHelper. Overloads that can't take that many arguments, methods with
+// no body (their implementations are callees too) and, for a caller outside
+// test code, test doubles are skipped. A static call (Routes.Items) keeps
+// only methods of that type when there are any.
+func urlHelpers(caller graph.Node, name string, args int, callees []graph.NodeID, byID map[graph.NodeID]graph.Node) []urlHelper {
+	if i := strings.LastIndexByte(name, '.'); i >= 0 {
+		var own []graph.NodeID
+		for _, id := range callees {
+			if methodReceiver(byID[id]) == name[:i] {
+				own = append(own, id)
+			}
+		}
+		if len(own) > 0 {
+			callees = own
+		}
+	}
+	var out []urlHelper
+	for _, id := range callees {
+		n := byID[id]
+		if parse.IsTestPath(n.Path) && !parse.IsTestPath(caller.Path) {
+			continue
+		}
+		recs := parse.DecodeRecords(n.Props[parse.PropURLHelper])
+		if len(recs) == 1 && recs[0][0] == parse.URLHelperNoBody {
+			continue
+		}
+		if len(recs) != 1 || len(recs[0]) < 3 {
+			return nil
+		}
+		required, err1 := strconv.Atoi(recs[0][0])
+		total, err2 := strconv.Atoi(recs[0][1])
+		if err1 != nil || err2 != nil {
+			return nil
+		}
+		if args < required || args > total {
+			continue
+		}
+		out = append(out, urlHelper{id: id, template: recs[0][2]})
+	}
+	return out
 }
 
 // constValues are the constants a caller references (resolved edges, so the

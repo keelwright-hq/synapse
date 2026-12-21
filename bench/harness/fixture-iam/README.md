@@ -6,10 +6,13 @@ code are invented; nothing comes from the testers' repos.
 
 - `catalog`: a C# ASP.NET Core API. `ItemsController` serves
   `/api/v1/tenants/{tenant}/items` (list, `{id}`, `count`) and calls
-  `IItemRepository`; `UsersController` serves `/api/v1/users`.
+  `IItemRepository`; `UsersController` serves `/api/v1/users`, and
+  `OrdersController` serves `/api/v1/tenants/{tenant}/orders`.
 - `clients`: a C# client library. `DirectClient` builds the items path from a
   same-file constant, from `Routes.ItemsBase` in another file, and from a path
   with no leading `/`. `ItemsClient` implements `IItemsClient`.
+  `OrdersClient` passes URLs returned by `OrderPaths`, whose methods call
+  each other.
 - `gateway`: a C# BFF. `ApiHttp` has a generic and a plain `GetJsonAsync`
   overload and two `PostJsonAsync` overloads that differ after optional
   parameters. `CatalogGateway` calls them with
