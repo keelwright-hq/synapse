@@ -3,6 +3,7 @@ package rank
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -429,6 +430,17 @@ type memberIndex struct {
 	view       view
 	decls      map[string][]graph.NodeID
 	extensions map[string][]graph.NodeID
+	// methods holds C# and Java methods by their declaring type, read from
+	// the method ID: those extractors attach methods to the module, not to
+	// the type, so no contains edge leads from a type to its methods.
+	methods map[string][]ownedMethod
+	// partial marks C# type declarations with the partial modifier.
+	partial map[graph.NodeID]bool
+}
+
+type ownedMethod struct {
+	id   graph.NodeID
+	path string
 }
 
 func memberKey(repo, name string) string { return repo + "\x00" + name }
@@ -443,14 +455,34 @@ func (mx *memberIndex) repoOf(n graph.Node) string {
 }
 
 func newMemberIndex(store graph.Store) (*memberIndex, error) {
-	mx := &memberIndex{view: newView(store), decls: map[string][]graph.NodeID{}, extensions: map[string][]graph.NodeID{}}
+	mx := &memberIndex{
+		view:       newView(store),
+		decls:      map[string][]graph.NodeID{},
+		extensions: map[string][]graph.NodeID{},
+		methods:    map[string][]ownedMethod{},
+		partial:    map[graph.NodeID]bool{},
+	}
 	err := store.ForEachNode(func(n graph.Node) bool {
+		if n.Kind == parse.KindMethod && methodsOnModule(n.Path) {
+			if owner := methodOwner(n.ID); owner != "" {
+				repo := ""
+				if mx.view.rs != nil {
+					repo = repoOf(n)
+				}
+				k := memberKey(repo, owner)
+				mx.methods[k] = append(mx.methods[k], ownedMethod{id: n.ID, path: n.Path})
+			}
+			return true
+		}
 		if n.Kind != parse.KindType || n.Name == "" {
 			return true
 		}
 		repo := ""
 		if mx.view.rs != nil {
 			repo = repoOf(n)
+		}
+		if hasModifier(n, "partial") {
+			mx.partial[n.ID] = true
 		}
 		k := memberKey(repo, n.Name)
 		if n.Props[parse.PropExtension] != "" {
@@ -489,18 +521,107 @@ func (mx *memberIndex) withMembers(repo string, n graph.Node) ([]graph.Node, err
 			}
 		}
 	}
+	seen := map[graph.NodeID]bool{}
+	for _, m := range out {
+		seen[m.ID] = true
+	}
 	for _, c := range containers {
 		edges, err := mx.view.edges(repo, c, parse.EdgeContains, "out")
 		if err != nil {
 			return nil, err
 		}
 		for _, e := range edges {
+			if seen[e.To] {
+				continue
+			}
 			if m, err := mx.view.node(repo, e.To); err == nil {
+				seen[m.ID] = true
 				out = append(out, m)
 			}
 		}
 	}
+	for _, id := range mx.ownedMethods(repo, k, n) {
+		if seen[id] {
+			continue
+		}
+		if m, err := mx.view.node(repo, id); err == nil {
+			seen[id] = true
+			out = append(out, m)
+		}
+	}
 	return out, nil
+}
+
+// ownedMethods returns the C# and Java methods declared by the type n, read
+// from method IDs. A method counts when it is in n's file, or, for a C#
+// partial type, in a file that holds another partial part of the same name
+// in the same namespace.
+// A nested type's methods carry the nested type's name, so they are never
+// counted as the outer type's.
+func (mx *memberIndex) ownedMethods(repo, k string, n graph.Node) []graph.NodeID {
+	if !methodsOnModule(n.Path) {
+		return nil
+	}
+	parts := map[string]bool{n.Path: true}
+	if mx.partial[n.ID] {
+		for _, id := range mx.decls[k] {
+			if !mx.partial[id] {
+				continue
+			}
+			if d, err := mx.view.node(repo, id); err == nil && d.Props[parse.PropNamespace] == n.Props[parse.PropNamespace] {
+				parts[d.Path] = true
+			}
+		}
+	}
+	var out []graph.NodeID
+	for _, m := range mx.methods[k] {
+		if parts[m.path] {
+			out = append(out, m.id)
+		}
+	}
+	return out
+}
+
+// methodsOnModule reports whether a file's extractor attaches methods to the
+// module rather than to their type (C# and Java).
+func methodsOnModule(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".cs", ".java":
+		return true
+	}
+	return false
+}
+
+// methodOwner is the declaring type's name in a method ID
+// (method:src/IStore.cs#IStore.Find(string) -> IStore).
+func methodOwner(id graph.NodeID) string {
+	d := string(id)
+	i := strings.IndexByte(d, '#')
+	if i < 0 {
+		return ""
+	}
+	d = d[i+1:]
+	if j := strings.IndexByte(d, '('); j >= 0 {
+		d = d[:j]
+	}
+	j := strings.LastIndexByte(d, '.')
+	if j <= 0 {
+		return ""
+	}
+	d = d[:j]
+	if j := strings.LastIndexByte(d, '.'); j >= 0 {
+		d = d[j+1:]
+	}
+	return d
+}
+
+func hasModifier(n graph.Node, mod string) bool {
+	for _, m := range strings.Split(n.Props[parse.PropModifiers], ",") {
+		if m == mod {
+			return true
+		}
+	}
+	return false
 }
 
 func isFuncKind(k string) bool { return k == parse.KindFunction || k == parse.KindMethod }

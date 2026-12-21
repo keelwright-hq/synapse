@@ -10,6 +10,7 @@ import (
 
 // PropNamespace holds the Clojure namespace (from the ns form) on a Clojure
 // module and on each var it defines, so alias/name calls resolve by namespace.
+// On a C# partial type it is the full namespace the part is declared in.
 const PropNamespace = "ns"
 
 // cljFile is the per-file state of the Clojure extractor.

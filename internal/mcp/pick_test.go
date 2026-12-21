@@ -31,7 +31,7 @@ func TestMCPAmbiguousLookupsAnswer(t *testing.T) {
 	}
 
 	// No path from any candidate: say which were tried, as an error.
-	text, isErr = call("shortest_path", map[string]any{"from": "Find", "to": "ITenantStore"})
+	text, isErr = call("shortest_path", map[string]any{"from": "Find", "to": "AuditEntry"})
 	if !isErr || !strings.Contains(text, "No dependency path within 8 hops from any of 3 candidates") {
 		t.Fatalf("shortest_path no path: %s", text)
 	}

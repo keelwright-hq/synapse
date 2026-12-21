@@ -21,7 +21,7 @@ results ([mcp.md](mcp.md)). In a workspace, the walk crosses repos
 | Seed | Covers |
 |------|--------|
 | A function or method | Itself, plus the functions and closures defined inside it |
-| A type | Itself and its members, including members declared in Swift extensions in other files |
+| A type | Itself and its members, including members declared in Swift extensions in other files. C# and Java methods count as members of the type their ID names (`IStore.Find` belongs to `IStore`), in the type's own file and, for a C# `partial` type, in the files of its other parts in the same namespace; a nested type's methods belong to the nested type only |
 | A file (`file:path` or a basename) | Everything the file declares |
 | A route: `/api/orders`, `POST /api/orders/{id}`, or a full URL | The code route that serves it |
 | A string constant, by name (`ORDERS_TOPIC`) or by value (`"orders.created"`) | The constant and the code that uses it |
@@ -176,8 +176,12 @@ Limits:
 - A fixed list of common .NET and ASP.NET Core names (`Task`, `List`,
   `ILogger`, `HttpClient`, ...), predefined types and type parameters get no
   external node.
-- Fully qualified uses (`Identity.Tenants.ITenantStore`) and `using` aliases
-  are not followed across members.
+- Fully qualified uses (`Identity.Tenants.ITenantStore`) are not followed
+  across members. A `using` alias with another name
+  (`using IStore = Identity.Tenants.ITenantStore;`) is read as the type it
+  names in that file, also across members, and only that type: another
+  `ITenantStore` the file can see is not used for it. A `global using` alias
+  declared in another file is not applied yet.
 - A name declared in two visible members, or in two files (partial types),
   stays unlinked.
 - Methods of an external type (`_people.ListAsync`) are not nodes.

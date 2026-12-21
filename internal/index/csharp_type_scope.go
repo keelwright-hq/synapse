@@ -18,10 +18,14 @@ type csNameScope struct {
 	// alias target.
 	inner, outer map[string][]string
 	globals      []string
+	// pins holds, per file, the `using Alias = Ns.Type;` targets: uses of
+	// the alias are recorded under the type's last name (Type), and only
+	// Ns.Type may be the type they mean.
+	pins map[string]map[string]string
 }
 
 func newCSNameScope() *csNameScope {
-	return &csNameScope{namespaces: map[string][]string{}, inner: map[string][]string{}, outer: map[string][]string{}}
+	return &csNameScope{namespaces: map[string][]string{}, inner: map[string][]string{}, outer: map[string][]string{}, pins: map[string]map[string]string{}}
 }
 
 // add records a C# package (namespace) or import (using) node.
@@ -30,6 +34,18 @@ func (s *csNameScope) add(n graph.Node) {
 		return
 	}
 	switch n.Kind {
+	case parse.KindModule:
+		for _, pair := range strings.Split(n.Props[parse.PropCSharpAliases], ",") {
+			_, target, ok := strings.Cut(pair, "=")
+			if !ok || target == "" {
+				continue
+			}
+			leaf := target[strings.LastIndexAny(target, ".:")+1:]
+			if s.pins[n.Path] == nil {
+				s.pins[n.Path] = map[string]string{}
+			}
+			s.pins[n.Path][leaf] = target
+		}
 	case parse.KindPackage:
 		s.namespaces[n.Path] = append(s.namespaces[n.Path], n.Name)
 	case parse.KindImport:
@@ -64,6 +80,18 @@ const (
 // in the namespaces typeNS (none: the global namespace). Lower is better;
 // csRankHidden means the file cannot name it without qualifying it.
 func (s *csNameScope) rank(userPath, name string, typeNS []string) int {
+	if pin, ok := s.pins[userPath][name]; ok {
+		// An alias names one type: only that one is visible by this name.
+		if len(typeNS) == 0 && pin == name {
+			return 0
+		}
+		for _, ns := range typeNS {
+			if ns+"."+name == pin {
+				return 0
+			}
+		}
+		return csRankHidden
+	}
 	if len(typeNS) == 0 {
 		return csRankGlobalNS
 	}
@@ -111,6 +139,32 @@ func (s *csNameScope) rankNS(userPath, name, ns string) int {
 		}
 	}
 	return best
+}
+
+// pinned reports whether name in userPath comes from a using alias, so a
+// type of that name is the one meant only when its namespace matches.
+func (s *csNameScope) pinned(userPath, name string) bool {
+	_, ok := s.pins[userPath][name]
+	return ok
+}
+
+// keepPinned drops the methods of a type whose name a using alias in
+// userPath pins to another namespace: with `using IItems = Shop.IItemsClient;`
+// a call through an IItems field goes only to Shop.IItemsClient's methods.
+func (s *csNameScope) keepPinned(userPath string, defs []graph.Node) []graph.Node {
+	pins := s.pins[userPath]
+	if len(pins) == 0 {
+		return defs
+	}
+	var out []graph.Node
+	for _, d := range defs {
+		recv := methodReceiver(d)
+		if _, ok := pins[recv]; ok && languageFamily(d.Path) == "cs" && s.rank(userPath, recv, s.namespaces[d.Path]) == csRankHidden {
+			continue
+		}
+		out = append(out, d)
+	}
+	return out
 }
 
 // pick returns the one type among types that code in userPath sees best,
