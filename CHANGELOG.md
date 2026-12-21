@@ -4,6 +4,23 @@
 
 ### Added
 
+- **`synapse mcp` counts its tool calls on your machine** (all languages).
+  Per tool, `<data-dir>/usage.json` counts calls, answers, empty answers,
+  answers for a picked match (several symbols matched, or none and the
+  closest declaration was used), errors by kind (`error_not_found`,
+  `error_ambiguous`, `error_no_path`, `error_args`, `error_other`), answer
+  sizes in characters, and whether the agent's next Synapse call within 5
+  minutes after an error was the same tool, another Synapse tool, or none.
+  It records no query text, names or paths, and sends nothing.
+  `synapse feedback coverage` adds an "Agent tool calls" section from it,
+  and `synapse feedback usage` prints it (`--reset` deletes it). A row
+  reads like `| affected | 12 | 7 | 1 | 1 | 3 | 0 (0) | 0 | 3 |`: 3 errors,
+  none followed by another Synapse call.
+  Turn it off with `synapse mcp --no-usage` or `SYNAPSE_USAGE=off`, and
+  leave it out of a report with `feedback coverage --no-usage`. Limits: the
+  server sees only Synapse calls, so "none" means the agent used another
+  tool (such as Grep) or stopped, and it cannot tell which. An answer for a
+  picked match counts as picked even when it is empty.
 - **`synapse feedback share` sends a coverage report to the maintainers
   through a GitHub issue form.** It prints the path of
   `synapse-feedback.json` to attach (GitHub's upload field does not take

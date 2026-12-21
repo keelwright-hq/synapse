@@ -17,6 +17,7 @@ import (
 	"github.com/keelwright-hq/synapse/internal/graph"
 	"github.com/keelwright-hq/synapse/internal/rank"
 	"github.com/keelwright-hq/synapse/internal/store/federated"
+	"github.com/keelwright-hq/synapse/internal/usage"
 )
 
 // Options configure the MCP server.
@@ -34,6 +35,8 @@ type Options struct {
 	RepoRoots map[string]string
 	// OpenWarnings are soft-fail messages from opening workspace shards.
 	OpenWarnings []string
+	// Usage counts tool calls in usage.json; nil counts nothing.
+	Usage *usage.Recorder
 }
 
 // acquireSession returns a store, open-time warnings, and a cleanup function for one tool/resource call.
@@ -75,6 +78,7 @@ func New(opts Options) *server.MCPServer {
 		server.WithToolCapabilities(false),
 		server.WithResourceCapabilities(true, false),
 		server.WithInstructions(instructionsFor(opts)),
+		server.WithToolHandlerMiddleware(countCalls(opts.Usage)),
 	)
 	registerTools(s, opts)
 	registerResources(s, opts)
@@ -150,7 +154,7 @@ func registerTools(s *server.MCPServer, opts Options) {
 	s.AddTool(getSymbol, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		sym, err := req.RequireString("symbol")
 		if err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
+			return argErr(err.Error()), nil
 		}
 		store, _, closeFn, err := opts.acquireSession()
 		if err != nil {
@@ -184,7 +188,7 @@ func registerTools(s *server.MCPServer, opts Options) {
 	s.AddTool(getNeighborhood, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		sym, err := req.RequireString("symbol")
 		if err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
+			return argErr(err.Error()), nil
 		}
 		store, openWarnings, closeFn, err := opts.acquireSession()
 		if err != nil {
@@ -227,7 +231,7 @@ func registerTools(s *server.MCPServer, opts Options) {
 	s.AddTool(coChanges, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		path, err := req.RequireString("path")
 		if err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
+			return argErr(err.Error()), nil
 		}
 		limit := intArg(req, "limit", 20)
 		store, openWarnings, closeFn, err := opts.acquireSession()
@@ -255,7 +259,7 @@ func registerTools(s *server.MCPServer, opts Options) {
 	s.AddTool(hotPaths, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		sym, err := req.RequireString("symbol")
 		if err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
+			return argErr(err.Error()), nil
 		}
 		limit := intArg(req, "limit", 20)
 		store, openWarnings, closeFn, err := opts.acquireSession()
@@ -281,7 +285,7 @@ func registerTools(s *server.MCPServer, opts Options) {
 	s.AddTool(docsForSymbol, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		sym, err := req.RequireString("symbol")
 		if err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
+			return argErr(err.Error()), nil
 		}
 		limit := intArg(req, "limit", 20)
 		store, openWarnings, closeFn, err := opts.acquireSession()
@@ -315,7 +319,7 @@ func registerTools(s *server.MCPServer, opts Options) {
 		), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			sym, err := req.RequireString("symbol")
 			if err != nil {
-				return mcp.NewToolResultError(err.Error()), nil
+				return argErr(err.Error()), nil
 			}
 			store, openWarnings, closeFn, err := opts.acquireSession()
 			if err != nil {
@@ -354,22 +358,26 @@ func registerTools(s *server.MCPServer, opts Options) {
 	s.AddTool(shortestPath, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		fromArg, err := req.RequireString("from")
 		if err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
+			return argErr(err.Error()), nil
 		}
 		toArg, err := req.RequireString("to")
 		if err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
+			return argErr(err.Error()), nil
 		}
 		store, openWarnings, closeFn, err := opts.acquireSession()
 		if err != nil {
 			return seedErr("shortest_path", "from", err, paths), nil
 		}
 		defer closeFn()
-		errRes, res, note := pathOrPick(store, members, fromArg, toArg, intArg(req, "max_hops", 8), paths)
+		errRes, res, note, outcome := pathOrPick(store, members, fromArg, toArg, intArg(req, "max_hops", 8), paths)
 		if errRes != nil {
 			return errRes, nil
 		}
-		return withNote(mustJSON(map[string]any{"path": res, "warnings": mergeWarnings(openWarnings, takeFedWarnings(store))}), note), nil
+		out := withNote(mustJSON(map[string]any{"path": res, "warnings": mergeWarnings(openWarnings, takeFedWarnings(store))}), note)
+		if outcome != "" {
+			tag(out, outcome)
+		}
+		return out, nil
 	})
 
 	searchGraph := mcp.NewTool("search_graph",
@@ -381,7 +389,7 @@ func registerTools(s *server.MCPServer, opts Options) {
 	s.AddTool(searchGraph, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		q, err := req.RequireString("query")
 		if err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
+			return argErr(err.Error()), nil
 		}
 		limit := intArg(req, "limit", 20)
 		store, _, closeFn, err := opts.acquireSession()
@@ -408,7 +416,7 @@ func registerTools(s *server.MCPServer, opts Options) {
 	s.AddTool(resolveAPI, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		q, err := req.RequireString("query")
 		if err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
+			return argErr(err.Error()), nil
 		}
 		store, openWarnings, closeFn, err := opts.acquireSession()
 		if err != nil {
@@ -444,7 +452,7 @@ func registerServices(s *server.MCPServer, opts Options, paths rank.PathMapper) 
 	s.AddTool(tool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		member, err := req.RequireString("member")
 		if err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
+			return argErr(err.Error()), nil
 		}
 		if _, ok := opts.RepoRoots[member]; !ok {
 			names := make([]string, 0, len(opts.RepoRoots))
@@ -452,7 +460,7 @@ func registerServices(s *server.MCPServer, opts Options, paths rank.PathMapper) 
 				names = append(names, n)
 			}
 			sort.Strings(names)
-			return mcp.NewToolResultError(fmt.Sprintf("No workspace member %q. Call services again with member set to one of: %s", member, strings.Join(names, ", "))), nil
+			return tag(mcp.NewToolResultError(fmt.Sprintf("No workspace member %q. Call services again with member set to one of: %s", member, strings.Join(names, ", "))), usage.ErrNotFound), nil
 		}
 		store, openWarnings, closeFn, err := opts.acquireSession()
 		if err != nil {
@@ -466,7 +474,7 @@ func registerServices(s *server.MCPServer, opts Options, paths rank.PathMapper) 
 		case "callers":
 			res, err = rank.ServiceConsumers(store, member, 1)
 		default:
-			return mcp.NewToolResultError(fmt.Sprintf("direction %q: use calls or callers", dir)), nil
+			return argErr(fmt.Sprintf("direction %q: use calls or callers", dir)), nil
 		}
 		if err != nil {
 			return toolErr(err), nil
@@ -576,28 +584,28 @@ func seedErr(tool, arg string, err error, paths rank.PathMapper) *mcp.CallToolRe
 		if amb.Total > len(amb.Candidates) {
 			fmt.Fprintf(&b, "\n  +%d more: narrow with Namespace.Type or Type.Member, or call search_graph", amb.Total-len(amb.Candidates))
 		}
-		return mcp.NewToolResultError(b.String())
+		return tag(mcp.NewToolResultError(b.String()), usage.ErrAmbiguous)
 	case errors.As(err, &nf):
 		nf.MapPaths(paths)
 		fmt.Fprintf(&b, "No symbol named %q.", nf.Query)
 		if len(nf.Suggestions) > 0 {
 			fmt.Fprintf(&b, " Call %s again with %s set to one of these refs:", tool, arg)
 			rank.WriteCandidates(&b, nf.Suggestions)
-			return mcp.NewToolResultError(b.String())
+			return tag(mcp.NewToolResultError(b.String()), usage.ErrNotFound)
 		}
 		b.WriteString(" Call search_graph with part of the name to find its ref; use Grep only for text such as strings or config.")
-		return mcp.NewToolResultError(b.String())
+		return tag(mcp.NewToolResultError(b.String()), usage.ErrNotFound)
 	case errors.Is(err, graph.ErrNotFound) && tool == "resolve_api":
-		return mcp.NewToolResultError(fmt.Sprintf("No API operation matches: %v. Pass METHOD /path as the route is declared (GET /api/items/{id}), an operation id or a gRPC method, or call search_graph with part of the path.", err))
+		return tag(mcp.NewToolResultError(fmt.Sprintf("No API operation matches: %v. Pass METHOD /path as the route is declared (GET /api/items/{id}), an operation id or a gRPC method, or call search_graph with part of the path.", err)), usage.ErrNotFound)
 	case errors.Is(err, graph.ErrNotFound):
-		return mcp.NewToolResultError(fmt.Sprintf("not found: %v. Call search_graph with part of the name to find its ref.", err))
+		return tag(mcp.NewToolResultError(fmt.Sprintf("not found: %v. Call search_graph with part of the name to find its ref.", err)), usage.ErrNotFound)
 	}
 	return toolErr(err)
 }
 
 func toolErr(err error) *mcp.CallToolResult {
 	if errors.Is(err, graph.ErrNotFound) {
-		return mcp.NewToolResultError(fmt.Sprintf("not found: %v", err))
+		return tag(mcp.NewToolResultError(fmt.Sprintf("not found: %v", err)), usage.ErrNotFound)
 	}
 	return mcp.NewToolResultError(err.Error())
 }

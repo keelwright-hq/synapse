@@ -139,6 +139,12 @@ func WriteMarkdown(w io.Writer, rep *Report) error {
 		p.cards(rep.Hints)
 	}
 
+	if rep.UsageOmitted {
+		p.f("## Agent tool calls (local counters)\n\nLeft out of this report (`--no-usage`). This says nothing about whether an agent called Synapse.\n\n")
+	} else {
+		p.usage(rep.Usage)
+	}
+
 	if s := rep.Suggested; s != nil {
 		p.f("## Suggested synapse.yaml\n\n")
 		for _, g := range s.Guesses {

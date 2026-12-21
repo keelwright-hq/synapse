@@ -15,6 +15,7 @@ import (
 	"github.com/keelwright-hq/synapse/internal/store/badger"
 	"github.com/keelwright-hq/synapse/internal/store/federated"
 	"github.com/keelwright-hq/synapse/internal/uri"
+	"github.com/keelwright-hq/synapse/internal/usage"
 	"github.com/spf13/cobra"
 )
 
@@ -23,6 +24,8 @@ var (
 	feedbackSnippets bool
 	feedbackOut      string
 	feedbackMaxCards int
+	feedbackNoUsage  bool
+	usageReset       bool
 )
 
 var feedbackCmd = &cobra.Command{
@@ -59,16 +62,20 @@ func init() {
 	feedbackCoverageCmd.Flags().BoolVar(&feedbackSnippets, "snippets", false, "Add up to 5 source lines to each item")
 	feedbackCoverageCmd.Flags().StringVar(&feedbackOut, "out", ".", "Directory for synapse-feedback.md, .json and synapse.suggested.yaml")
 	feedbackCoverageCmd.Flags().IntVar(&feedbackMaxCards, "max-items", 25, "Most items listed per section")
+	feedbackCoverageCmd.Flags().BoolVar(&feedbackNoUsage, "no-usage", false, "Leave the MCP tool call counts (usage.json) out of the report")
+	feedbackUsageCmd.Flags().BoolVar(&usageReset, "reset", false, "Delete the counts")
 	feedbackCmd.AddCommand(feedbackCoverageCmd)
+	feedbackCmd.AddCommand(feedbackUsageCmd)
 	rootCmd.AddCommand(feedbackCmd)
 }
 
 func runFeedbackCoverage(cmd *cobra.Command, args []string) error {
 	var (
-		store   feedback.Store
-		members []feedback.Member
-		mode    string
-		closeFn func()
+		store     feedback.Store
+		members   []feedback.Member
+		mode      string
+		closeFn   func()
+		usageDirs []string
 	)
 	switch {
 	case workspacePath != "" && len(args) > 0:
@@ -100,6 +107,10 @@ func runFeedbackCoverage(cmd *cobra.Command, args []string) error {
 			return err
 		}
 		store, members, closeFn = fed, mem, cl
+		usageDirs = append(usageDirs, dir)
+		for _, r := range ws.Repos {
+			usageDirs = append(usageDirs, filepath.Join(r.Path, ".synapse"))
+		}
 	default:
 		root := "."
 		if len(args) == 1 {
@@ -110,14 +121,29 @@ func runFeedbackCoverage(cmd *cobra.Command, args []string) error {
 			return err
 		}
 		store, members, closeFn, mode = fed, mem, cl, "repo"
+		if dir, err := resolveSingleRepoDataDir(cmd, root); err == nil {
+			usageDirs = append(usageDirs, dir)
+		}
 	}
 	defer closeFn()
+
+	var (
+		counts     *usage.File
+		usageFiles int
+	)
+	if !feedbackNoUsage {
+		var err error
+		if counts, usageFiles, err = loadUsage(usageDirs); err != nil {
+			return err
+		}
+	}
 
 	rep, err := feedback.Build(feedback.Options{
 		Store: store, Members: members, Mode: mode,
 		Names: feedbackNames, Snippets: feedbackSnippets, MaxCards: feedbackMaxCards,
 		Version: buildinfo.Version, Commit: buildinfo.Commit, OS: runtime.GOOS, Arch: runtime.GOARCH,
-		Date: time.Now().UTC().Format("2006-01-02"),
+		Date:  time.Now().UTC().Format("2006-01-02"),
+		Usage: counts, UsageFiles: usageFiles, UsageOmitted: feedbackNoUsage,
 	})
 	if err != nil {
 		return err
@@ -145,6 +171,14 @@ func runFeedbackCoverage(cmd *cobra.Command, args []string) error {
 	unlinked := rep.HTTP.ClientCalls - rep.HTTP.Linked
 	fmt.Fprintf(out, "coverage: %d member(s), %d client call(s), %d linked to no route, %d precision hint(s)\n",
 		len(members), rep.HTTP.ClientCalls, unlinked, len(rep.Hints))
+	if u := rep.Usage; u != nil {
+		calls, errs := 0, 0
+		for _, t := range u.Tools {
+			calls += t.Calls
+			errs += t.Errors
+		}
+		fmt.Fprintf(out, "agent usage: %d MCP tool call(s), %d error(s), from %d usage.json file(s)\n", calls, errs, u.Files)
+	}
 	fmt.Fprintf(out, "wrote %s\nwrote %s\n", mdPath, jsonPath)
 	if mode == "folders" && rep.Suggested != nil {
 		yamlPath := filepath.Join(feedbackOut, "synapse.suggested.yaml")
@@ -282,4 +316,86 @@ func openFeedbackRepo(cmd *cobra.Command, root string) (feedback.Store, []feedba
 		}
 	}
 	return fed, []feedback.Member{m}, func() { _ = fed.Close(); _ = s.Close() }, nil
+}
+
+// loadUsage adds up the usage.json files found in dirs (each read once).
+// It returns nil when there are none.
+func loadUsage(dirs []string) (*usage.File, int, error) {
+	var (
+		total *usage.File
+		n     int
+		seen  = map[string]bool{}
+	)
+	for _, d := range dirs {
+		abs, err := filepath.Abs(filepath.Join(d, usage.FileName))
+		if err != nil || seen[abs] {
+			continue
+		}
+		seen[abs] = true
+		f, err := usage.Load(abs)
+		if err != nil {
+			return nil, 0, fmt.Errorf("feedback: %w (delete it or pass --no-usage)", err)
+		}
+		if f == nil {
+			continue
+		}
+		if total == nil {
+			total = &usage.File{Format: usage.Format}
+		}
+		total.Add(f)
+		n++
+	}
+	return total, n, nil
+}
+
+var feedbackUsageCmd = &cobra.Command{
+	Use:   "usage [repo-root]",
+	Short: "Show or reset the MCP tool call counts in usage.json",
+	Long: `usage prints the counts that synapse mcp keeps in <data-dir>/usage.json:
+per tool, calls, empty answers, answers for a picked match, errors, and what
+the agent's next Synapse call was after an error. The file holds no query
+text, names or paths, and synapse sends it nowhere. synapse feedback
+coverage includes it in its report.
+
+  synapse feedback usage                 counts for the repo in .
+  synapse feedback usage --workspace .   counts of a workspace's MCP server
+  synapse feedback usage --reset         delete the counts`,
+	Args: cobra.MaximumNArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		dir := dataDir
+		if workspacePath == "" {
+			root := "."
+			if len(args) == 1 {
+				root = args[0]
+			}
+			d, err := resolveSingleRepoDataDir(cmd, root)
+			if err != nil {
+				return err
+			}
+			dir = d
+		}
+		out := cmd.OutOrStdout()
+		path := filepath.Join(dir, usage.FileName)
+		if usageReset {
+			if err := usage.Reset(dir); err != nil {
+				return err
+			}
+			fmt.Fprintf(out, "deleted %s\n", path)
+			return nil
+		}
+		f, err := usage.Load(path)
+		if err != nil {
+			return err
+		}
+		if f == nil || f.Empty() {
+			fmt.Fprintf(out, "no counts in %s\n", path)
+			return nil
+		}
+		var md strings.Builder
+		if err := feedback.WriteUsage(&md, f); err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "%s\n%s", path, md.String())
+		return nil
+	},
 }

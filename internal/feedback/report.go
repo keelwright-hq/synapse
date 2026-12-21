@@ -7,6 +7,7 @@ package feedback
 import (
 	"github.com/keelwright-hq/synapse/internal/graph"
 	"github.com/keelwright-hq/synapse/internal/index"
+	"github.com/keelwright-hq/synapse/internal/usage"
 )
 
 // Store is a federated view of one or more members (internal/store/federated).
@@ -48,6 +49,12 @@ type Options struct {
 	OS, Arch string
 	// Date is the report day (YYYY-MM-DD).
 	Date string
+	// Usage is the MCP server's local call counts (usage.json files added
+	// up), nil when there are none; UsageFiles is how many files were read.
+	Usage      *usage.File
+	UsageFiles int
+	// UsageOmitted is set when the user left the counts out (--no-usage).
+	UsageOmitted bool
 }
 
 // Report is the whole coverage report (synapse-feedback.json).
@@ -70,6 +77,12 @@ type Report struct {
 	ServiceMap []ServiceLink `json:"service_map,omitempty"`
 	// Suggested is a draft synapse.yaml (several members only).
 	Suggested *Suggestion `json:"suggested_config,omitempty"`
+	// Usage is the agent's tool calls counted by synapse mcp (usage.json),
+	// nil when none were counted.
+	Usage *UsageReport `json:"agent_usage,omitempty"`
+	// UsageOmitted is true when the counts were left out on purpose
+	// (--no-usage), so a missing Usage does not read as "no calls".
+	UsageOmitted bool `json:"agent_usage_omitted,omitempty"`
 }
 
 // Header says what produced the report and how it was redacted.
