@@ -51,6 +51,9 @@ func WriteMarkdown(w io.Writer, rep *Report) error {
 			if len(m.Corpus.NoParser) > 0 {
 				p.f("**Not indexed (no parser):** %s\n\n", counts(m.Corpus.NoParser))
 			}
+			if len(m.Corpus.NotCode) > 0 {
+				p.f("**Not read (not source code):** %s\n\n", counts(m.Corpus.NotCode))
+			}
 			if len(m.Corpus.ParseErrors) > 0 {
 				p.f("**Files that failed (%d):**\n\n", len(m.Corpus.ParseErrors))
 				p.cards(m.Corpus.ParseErrors)

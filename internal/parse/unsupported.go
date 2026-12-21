@@ -48,6 +48,25 @@ var unsupportedLanguages = map[string]string{
 	".sol":    "solidity",
 }
 
+// notCode names files that are not source code in a parsed or unsupported
+// language but that people ask about (schemas, infrastructure, views,
+// scripts), so an index run can say it did not read them. JSON, markup and
+// assets are left out: most repos hold many, and nobody expects them in a
+// code graph.
+var notCode = map[string]string{
+	".sql":    "sql",
+	".yaml":   "yaml",
+	".yml":    "yaml",
+	".tf":     "terraform",
+	".tfvars": "terraform",
+	".hcl":    "hcl",
+	".cshtml": "razor",
+	".razor":  "razor",
+	".sh":     "shell",
+	".bash":   "shell",
+	".ps1":    "powershell",
+}
+
 // UnsupportedLanguage returns the language of a source file Synapse cannot
 // parse, or "" for supported files and for files that are not source code.
 func UnsupportedLanguage(path string) string {
@@ -61,29 +80,69 @@ type SkippedLanguage struct {
 	Extensions []string `json:"extensions"`
 }
 
-// ListSourceFilesReport is ListSourceFiles that also counts the files of
-// languages Synapse has no parser for, most files first.
-func ListSourceFilesReport(root string, reg *Registry, ignoreDirNames []string, include ...string) ([]string, []SkippedLanguage, error) {
+// SkippedFiles groups paths by the kind name returns for each (paths with no
+// kind are ignored), most files first.
+func SkippedFiles(paths []string, kind func(string) string) []SkippedLanguage {
+	counts := map[string]int{}
+	exts := map[string]map[string]bool{}
+	for _, path := range paths {
+		lang := kind(path)
+		if lang == "" {
+			continue
+		}
+		counts[lang]++
+		if exts[lang] == nil {
+			exts[lang] = map[string]bool{}
+		}
+		exts[lang][strings.ToLower(filepath.Ext(path))] = true
+	}
+	return sortedSkipped(counts, exts)
+}
+
+// MergeSkipped adds up the counts of several runs (the members of a
+// workspace), most files first.
+func MergeSkipped(lists ...[]SkippedLanguage) []SkippedLanguage {
+	counts := map[string]int{}
+	exts := map[string]map[string]bool{}
+	for _, list := range lists {
+		for _, s := range list {
+			counts[s.Lang] += s.Files
+			if exts[s.Lang] == nil {
+				exts[s.Lang] = map[string]bool{}
+			}
+			for _, e := range s.Extensions {
+				exts[s.Lang][e] = true
+			}
+		}
+	}
+	return sortedSkipped(counts, exts)
+}
+
+// NotCode returns the kind of a file that is not source code but worth
+// naming when it is left out (sql, yaml, terraform, razor, ...), or "".
+func NotCode(path string) string {
+	return notCode[strings.ToLower(filepath.Ext(path))]
+}
+
+// ListSourceFilesReport is ListSourceFiles that also returns every other
+// file under root, for SkippedFiles. Some of those are read by another
+// reader (Markdown, OpenAPI specs); the caller removes them.
+func ListSourceFilesReport(root string, reg *Registry, ignoreDirNames []string, include ...string) (files, others []string, err error) {
 	if reg == nil {
 		reg = NewRegistry()
 	}
-	var files []string
-	counts := map[string]int{}
-	exts := map[string]map[string]bool{}
-	err := WalkFilesUnder(root, include, ignoreDirNames, func(path string, d fs.DirEntry) error {
+	err = WalkFilesUnder(root, include, ignoreDirNames, func(path string, d fs.DirEntry) error {
 		if reg.Lookup(path) != nil {
 			files = append(files, path)
 			return nil
 		}
-		if lang := UnsupportedLanguage(path); lang != "" {
-			counts[lang]++
-			if exts[lang] == nil {
-				exts[lang] = map[string]bool{}
-			}
-			exts[lang][strings.ToLower(filepath.Ext(path))] = true
-		}
+		others = append(others, path)
 		return nil
 	})
+	return files, others, err
+}
+
+func sortedSkipped(counts map[string]int, exts map[string]map[string]bool) []SkippedLanguage {
 	var skipped []SkippedLanguage
 	for lang, n := range counts {
 		s := SkippedLanguage{Lang: lang, Files: n}
@@ -99,7 +158,7 @@ func ListSourceFilesReport(root string, reg *Registry, ignoreDirNames []string, 
 		}
 		return skipped[i].Lang < skipped[j].Lang
 	})
-	return files, skipped, err
+	return skipped
 }
 
 // FormatSkippedLanguages renders skipped languages for the index summary:

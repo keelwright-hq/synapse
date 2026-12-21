@@ -38,6 +38,18 @@ type EndpointResult struct {
 	// binder linked to no route: no provider is indexed (a language without
 	// route extraction), only a mock serves it, or the call was ambiguous.
 	Unlinked []ServiceSite `json:"unlinked_callers,omitempty"`
+	// OtherMethods are the production routes at this path with another HTTP
+	// method, set only when no provider serves the method asked for.
+	OtherMethods []OtherMethodRoute `json:"other_methods,omitempty"`
+}
+
+// OtherMethodRoute is a route at the path asked about, with another method.
+type OtherMethodRoute struct {
+	Repo   string `json:"repo"`
+	Method string `json:"method"`
+	Route  string `json:"route"`
+	Path   string `json:"path"`
+	Line   int    `json:"line,omitempty"`
 }
 
 // EndpointServices finds every code route in the workspace that matches
@@ -56,6 +68,7 @@ func EndpointServices(store graph.Store, endpoint string) (EndpointResult, error
 		return res, fmt.Errorf("rank: endpoint %q is not METHOD /path, /path or a URL", endpoint)
 	}
 	fold := false // an ASP.NET Core route serves it: unlinked calls match case-insensitively
+	var others []OtherMethodRoute
 	for _, member := range ri.MemberNames() {
 		var ops []graph.Node
 		err := ri.ForEachNodeInRepo(member, func(n graph.Node) bool {
@@ -65,7 +78,12 @@ func EndpointServices(store graph.Store, endpoint string) (EndpointResult, error
 			if p := parse.NormalizeHTTPPath(n.Props["path"]); p != path && !(bind.RouteFoldsCase(n.Path) && strings.EqualFold(p, path)) {
 				return true
 			}
-			if method != "" && method != "*" && method != "ANY" && !strings.EqualFold(n.Props["method"], method) {
+			// A route declared for every method (Express app.all, a Go mux
+			// pattern without one) serves the method asked for.
+			if !httpMethodsAgree(method, n.Props["method"]) {
+				if !isTestNode(n) {
+					others = append(others, OtherMethodRoute{Repo: member, Method: n.Props["method"], Route: n.Name, Path: n.Path, Line: propInt(n.Props, "start_line")})
+				}
 				return true
 			}
 			ops = append(ops, n)
@@ -86,6 +104,19 @@ func EndpointServices(store graph.Store, endpoint string) (EndpointResult, error
 				res.Providers = append(res.Providers, r)
 			}
 		}
+	}
+	if len(res.Providers) == 0 {
+		sort.Slice(others, func(i, j int) bool {
+			a, b := others[i], others[j]
+			if a.Repo != b.Repo {
+				return a.Repo < b.Repo
+			}
+			if a.Method != b.Method {
+				return a.Method < b.Method
+			}
+			return a.Path < b.Path
+		})
+		res.OtherMethods = others
 	}
 	for _, list := range [][]EndpointRoute{res.Providers, res.Mocks} {
 		sort.Slice(list, func(i, j int) bool {

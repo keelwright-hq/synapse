@@ -74,6 +74,13 @@ This writes:
 .synapse/overlay/              # cross-repo implements/consumes (OpenAPI binder)
 ```
 
+The log on stderr has one line per step; `--verbose` (`-v`) adds one per file.
+The run ends with totals for the workspace: files processed, HTTP client calls
+linked and not linked, files in languages with no parser, and files that are
+not source code (SQL, YAML that is not an OpenAPI spec, Terraform, HCL, Razor
+views, shell and PowerShell scripts). Other files that are not read, such as
+JSON and HTML, are not counted.
+
 After each member is indexed, Synapse runs a contract binder. Same-repo edges
 land in the member graph; cross-repo links go in the overlay. Spec operations
 bind as described in [openapi.md](openapi.md); routes and HTTP clients found in

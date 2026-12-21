@@ -24,7 +24,18 @@ var (
 	indexReportDir         string
 	indexIncludeTestRoutes bool
 	indexCoChangeCommits   int
+	indexVerbose           bool
 )
+
+// indexLogger logs an index run to stderr: one line per step, or, with
+// --verbose, one line per file as well.
+func indexLogger(cmd *cobra.Command) *slog.Logger {
+	level := slog.LevelInfo
+	if indexVerbose {
+		level = slog.LevelDebug
+	}
+	return slog.New(slog.NewTextHandler(cmd.ErrOrStderr(), &slog.HandlerOptions{Level: level}))
+}
 
 var indexCmd = &cobra.Command{
 	Use:   "index [path...]",
@@ -101,9 +112,7 @@ or per member), to widen or narrow that window.`,
 		}
 		defer store.Close()
 
-		logger := slog.New(slog.NewTextHandler(cmd.ErrOrStderr(), &slog.HandlerOptions{
-			Level: slog.LevelInfo,
-		}))
+		logger := indexLogger(cmd)
 		idx := index.New(store)
 		if len(include) > 0 {
 			logger.Info("index several paths into one graph", "root", path, "paths", strings.Join(include, ","))
@@ -145,9 +154,8 @@ or per member), to widen or narrow that window.`,
 		if len(include) > 0 {
 			fmt.Fprintf(cmd.OutOrStdout(), "graph root: %s (%d paths; file paths are relative to this root)\n", path, len(include))
 		}
-		if len(stats.Unsupported) > 0 {
-			fmt.Fprintf(cmd.OutOrStdout(), "not indexed (no parser): %s\n", parse.FormatSkippedLanguages(stats.Unsupported))
-		}
+		printHTTPSummary(cmd.OutOrStdout(), httpStats)
+		printSkipped(cmd.OutOrStdout(), stats.Unsupported, stats.NotCode)
 		for _, d := range degraded {
 			fmt.Fprintf(cmd.OutOrStdout(), "degraded: %s\n", d)
 		}
@@ -165,6 +173,7 @@ or per member), to widen or narrow that window.`,
 }
 
 func init() {
+	indexCmd.Flags().BoolVarP(&indexVerbose, "verbose", "v", false, "Also log one line per file")
 	indexCmd.Flags().BoolVar(&indexReport, "report", false, "Write readable artifacts under --report-dir (single-repo only)")
 	indexCmd.Flags().BoolVar(&indexIncludeTestRoutes, "include-test-routes", false, "Let routes in test, mock and fixture code (MSW handlers, test servers) serve client calls")
 	indexCmd.Flags().IntVar(&indexCoChangeCommits, "cochange-commits", 0, "Co-change window: aggregate the newest N multi-file commits (default 500; with --workspace overrides cochange.max_commits in synapse.yaml)")
@@ -299,9 +308,7 @@ func runWorkspaceIndex(cmd *cobra.Command) error {
 
 // indexWorkspace indexes every member of ws into dataDir and binds them.
 func indexWorkspace(cmd *cobra.Command, ws *config.Workspace, dataDir string) error {
-	logger := slog.New(slog.NewTextHandler(cmd.ErrOrStderr(), &slog.HandlerOptions{
-		Level: slog.LevelInfo,
-	}))
+	logger := indexLogger(cmd)
 
 	var (
 		total    index.Stats
@@ -335,6 +342,8 @@ func indexWorkspace(cmd *cobra.Command, ws *config.Workspace, dataDir string) er
 		if len(stats.Unsupported) > 0 {
 			fmt.Fprintf(cmd.OutOrStdout(), "not indexed in %s (no parser): %s\n", member.Name, parse.FormatSkippedLanguages(stats.Unsupported))
 		}
+		total.Unsupported = parse.MergeSkipped(total.Unsupported, stats.Unsupported)
+		total.NotCode = parse.MergeSkipped(total.NotCode, stats.NotCode)
 		total.Processed += stats.Processed
 		total.Skipped += stats.Skipped
 		total.Deleted += stats.Deleted
@@ -375,7 +384,7 @@ func indexWorkspace(cmd *cobra.Command, ws *config.Workspace, dataDir string) er
 	if err != nil {
 		return fmt.Errorf("index workspace types: %w", err)
 	}
-	logger.Info("workspace types linked", "type_edges", typeStats.TypeEdges, "call_edges", typeStats.CallEdges, "shared_external", typeStats.SharedExternal, "client_edges", typeStats.ClientEdges)
+	logger.Info("workspace types linked", "type_edges", typeStats.TypeEdges, "call_edges", typeStats.CallEdges, "shared_external", typeStats.SharedExternal, "typed_client_edges", typeStats.ClientEdges)
 	msgEdges, err := index.LinkWorkspaceMessages(wsMembers, overlay)
 	if err != nil {
 		return fmt.Errorf("index workspace messages: %w", err)
@@ -407,6 +416,8 @@ func indexWorkspace(cmd *cobra.Command, ws *config.Workspace, dataDir string) er
 	fmt.Fprintf(cmd.OutOrStdout(),
 		"workspace index complete: repos=%d processed=%d skipped=%d deleted=%d errors=%d (data-dir=%s workspace=%s)\n",
 		len(ws.Repos), total.Processed, total.Skipped, total.Deleted, total.Errors, dataDir, ws.ConfigPath)
+	printHTTPSummary(cmd.OutOrStdout(), httpStats)
+	printSkipped(cmd.OutOrStdout(), total.Unsupported, total.NotCode)
 	for _, d := range degraded {
 		fmt.Fprintf(cmd.OutOrStdout(), "degraded: %s\n", d)
 	}
@@ -416,6 +427,31 @@ func indexWorkspace(cmd *cobra.Command, ws *config.Workspace, dataDir string) er
 			total.Errors, len(failed), strings.Join(failed, ", "))
 	}
 	return nil
+}
+
+// printHTTPSummary says how many client calls were linked to a route. The
+// others may target a service that is not indexed; the coverage report gives
+// the reason for each.
+func printHTTPSummary(w io.Writer, st bind.HTTPStats) {
+	if st.Clients == 0 {
+		return
+	}
+	missed := st.Unmatched + st.Ambiguous
+	fmt.Fprintf(w, "http client calls: %d, linked to a route: %d, not linked: %d", st.Clients, st.Declared+st.Inferred+st.SameOrigin, missed)
+	if missed > 0 {
+		fmt.Fprint(w, " (synapse feedback coverage lists why)")
+	}
+	fmt.Fprintln(w)
+}
+
+// printSkipped lists the files the run left out, by language or kind.
+func printSkipped(w io.Writer, unsupported, notCode []parse.SkippedLanguage) {
+	if len(unsupported) > 0 {
+		fmt.Fprintf(w, "not indexed (no parser): %s\n", parse.FormatSkippedLanguages(unsupported))
+	}
+	if len(notCode) > 0 {
+		fmt.Fprintf(w, "not indexed (not source code): %s\n", parse.FormatSkippedLanguages(notCode))
+	}
 }
 
 // printFileErrors lists each failed file after the summary, one line each, as
@@ -434,7 +470,7 @@ func logHTTPStats(logger *slog.Logger, st bind.HTTPStats) {
 		"routes", st.Routes, "client_calls", st.Clients,
 		"declared", st.Declared, "inferred", st.Inferred, "same_origin", st.SameOrigin, "own_member", st.OwnMember,
 		"ambiguous", st.Ambiguous, "unmatched", st.Unmatched,
-		"service_edges", st.ServiceEdges, "client_edges", st.ClientEdges, "test_routes_skipped", st.TestRoutes)
+		"service_edges", st.ServiceEdges, "route_client_edges", st.ClientEdges, "test_routes_skipped", st.TestRoutes)
 	if len(st.EnvClashes) > 0 {
 		logger.Warn("http bind: base_env declared by more than one member; calls reading it are matched by path only",
 			"count", len(st.EnvClashes), "names", strings.Join(st.EnvClashes, ","))

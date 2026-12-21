@@ -407,11 +407,14 @@ func ResolveSeedInRepo(store graph.Store, repo, query string) (graph.NodeID, err
 		return ResolveSeed(store, query)
 	}
 	id, err := ResolveSeed(repoOnly{Store: store, ri: ri, repo: repo}, query)
+	if m := repoOfURI(query); err != nil && m != "" && m != repo {
+		return "", fmt.Errorf("%w: %q is in member %q, but --repo is %q; drop --repo", graph.ErrNotFound, query, m, repo)
+	}
 	if err != nil {
 		return "", err
 	}
 	if _, err := ri.GetNodeInRepo(repo, id); err != nil {
-		return "", err
+		return "", fmt.Errorf("symbol %q in member %q: %w", query, repo, err)
 	}
 	return id, nil
 }

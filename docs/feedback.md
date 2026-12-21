@@ -42,8 +42,8 @@ Per member:
 
 | Section | Content |
 |---|---|
-| Files by language | File nodes in the graph |
-| Not indexed (no parser), files that failed | From the last `index` run (`index-stats.json` beside the graph). The step that failed, never the source |
+| Files by language | File nodes in the graph. Markdown and API specs are listed as `Markdown docs`, `OpenAPI`, `GraphQL` and `Protobuf` |
+| Not indexed (no parser), not read (not source code), files that failed | From the last `index` run (`index-stats.json` beside the graph). The step that failed, never the source |
 | Routes by language | Code routes, and routes in test or mock code |
 | Client call sites | Direct calls to an HTTP client, and calls through a wrapper function. Library names are not recorded yet |
 | Edges by kind | Out edges per kind |

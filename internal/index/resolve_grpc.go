@@ -29,8 +29,9 @@ type grpcLink struct {
 // on a `Basket.BasketClient`) to the server method that overrides the RPC
 // (`override DeleteBasket` in a class deriving `Basket.BasketBase`). A link
 // needs a .proto service of that name with that RPC in one of the stores, so
-// a *Client type that is not a gRPC client links nothing.
-func grpcLinks(stores []grpcStore) ([]grpcLink, error) {
+// a *Client type that is not a gRPC client links nothing. It also returns the
+// number of RPCs declared in those .proto files.
+func grpcLinks(stores []grpcStore) ([]grpcLink, int, error) {
 	rpcs := map[string]bool{}     // "Service.Rpc" declared in a .proto
 	servers := map[string][]int{} // "Service" -> indexes into types
 	var types []struct {
@@ -78,7 +79,7 @@ func grpcLinks(stores []grpcStore) ([]grpcLink, error) {
 			return true
 		})
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 	}
 
@@ -109,7 +110,7 @@ func grpcLinks(stores []grpcStore) ([]grpcLink, error) {
 		}
 		return out[i].to.ID < out[j].to.ID
 	})
-	return out, nil
+	return out, len(rpcs), nil
 }
 
 func (l grpcLink) props() map[string]string {
@@ -126,7 +127,7 @@ func (idx *Indexer) resolveGRPC(log *slog.Logger) error {
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
 
-	links, err := grpcLinks([]grpcStore{{store: idx.store}})
+	links, rpcs, err := grpcLinks([]grpcStore{{store: idx.store}})
 	if err != nil {
 		return err
 	}
@@ -166,7 +167,14 @@ func (idx *Indexer) resolveGRPC(log *slog.Logger) error {
 		}
 	}
 	if len(callers) > 0 {
-		log.Info("index resolved grpc", "client_callers", len(callers), "links", len(links))
+		// Before the .proto check, any receiver whose type ends in Client
+		// counts, so a repo without gRPC would look like one that failed to
+		// link: say why there are no links.
+		attrs := []any{"client_type_callers", len(callers), "proto_rpcs", rpcs, "links", len(links)}
+		if rpcs == 0 {
+			attrs = append(attrs, "note", "no .proto service indexed in this repo; callers are uses of any *Client type")
+		}
+		log.Info("index resolved grpc", attrs...)
 	}
 	return nil
 }
@@ -181,7 +189,7 @@ func LinkWorkspaceGRPC(members []WorkspaceMember, overlay graph.Store) (int, err
 	for i, m := range members {
 		ss[i] = grpcStore{name: m.Name, store: m.Store}
 	}
-	links, err := grpcLinks(ss)
+	links, _, err := grpcLinks(ss)
 	if err != nil {
 		return 0, err
 	}
