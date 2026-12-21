@@ -70,6 +70,11 @@
   alias, a JS UI and a Python client. Each task names the Jira issue that
   should complete it. Baseline at 4d280c5: grep 10/10, Synapse 0/10
   (`results/iam-baseline-4d280c5.json`).
+- **Two tasks and two members in the C#-first bench fixture**
+  (`fixture-iam`, now 12 tasks; C#): `orders`, an API that ships its own
+  client library, and `billing`, which calls it only through that library.
+  The fixture's commit changes to 3c4337c; results recorded at 1933eaf have
+  10 tasks.
 - **`bench/harness/report_to_fixture.py`** turns a shared
   `synapse-feedback.json` into a fixture skeleton: one stub file per
   distinct shape card, a README table and a `tasks.<report-id>.json` stub
@@ -87,6 +92,35 @@
 
 ### Fixed
 
+- **A client library in the repo of the service it calls now links to that
+  service's routes** (all languages with HTTP route and client extraction).
+  Such calls stayed unlinked with reason `own_member`, so
+  `query services --endpoint` showed no callers. Now, when no other member
+  serves the path, the call links with `match=own_member`, and the endpoint
+  also lists the code in other members that uses the library:
+  `billing:src/InvoiceJob.cs:10 InvoiceJob.RunAll via OrdersClient.ListAsync
+  [client_method]`. `affected` on the handler reaches the library and, with
+  `--depth 2`, its users. An index of one repo that holds both a service and
+  its callers links these calls too.
+  Limits: the path needs two specific literal segments. A call in test code
+  stays unlinked, and so does one that the matched route's own handler makes
+  (a gateway forwarding to an upstream that is not indexed). A service that
+  calls an unindexed upstream at the path of another of its own routes does
+  link, wrongly, to its own route. Users in other members are found through
+  resolved calls, which cross members in C# only, up to 4 calls deep inside
+  the library's repo; a file known only to use the client type is still listed
+  by `--consumers-of` alone.
+- **`query path` crosses HTTP calls** (all languages with HTTP linking).
+  `path InvoiceJob.RunAll OrdersController.List` found nothing, because the
+  walk stopped at the route. It now steps from the client call to the route
+  and to its handler: `consumes GET /api/v1/tenants/{}/orders`, then
+  `handled_by OrdersController.List`. A route whose handler is not linked (an
+  inline function) still ends the walk.
+- **`query services` no longer prints `calls=0` for a member that uses only a
+  client type.** `consumer calls=0 clients=IOrdersClient` is now
+  `consumer client_type_sites=1 clients=IOrdersClient`: one file uses the
+  client, and which route it calls is not known at that level. `--json` is
+  unchanged. A script that reads `calls=` from the text output needs updating.
 - **`path` says which argument was not found, and what to pass instead** (all
   languages). A `repo://` URI that matched nothing printed only
   `graph: not found`. It now starts with `<from>:` or `<to>:` and lists the

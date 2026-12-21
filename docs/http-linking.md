@@ -151,10 +151,17 @@ Calls are matched by the binder, in `synapse index` (one repo) and
      member has a route at that whole path. That edge has `match=whole_path`.
      A third-party URL whose whole path equals one member's route exactly
      would link too.
-   - Exactly one other member must have a match.
-   - If the caller's own member also matches (a test calling its own API), the
-     call is not linked.
-   - The edge has `provenance=INFERRED`, `match=path_suffix`.
+   - Exactly one member must have a match.
+   - If the caller's own member and another member both match, the call is not
+     linked.
+   - If only the caller's own member matches, the call links to it with
+     `match=own_member`: a client library in the repo of the service it calls.
+     A call in test code does not link, nor does one that the matched route's
+     own handler makes (a gateway forwarding to an upstream that is not
+     indexed). It always needs two specific segments, also for an absolute
+     URL.
+   - The edge has `provenance=INFERRED` and, for another member's route,
+     `match=path_suffix`.
 
 A route matches when its path ends with the tail, segment by segment. A
 literal in the call matches the same literal or a route parameter
@@ -202,7 +209,7 @@ member-level dependency:
 
 ```
 edge calls 1 member(s)
-  people calls=0 clients=AddPeopleClient,IPeopleClient
+  people client_type_sites=2 clients=AddPeopleClient,IPeopleClient
     src/PeopleRepository.cs:6 PeopleRepository -> via IPeopleClient [client_type]
     src/Program.cs Program -> via AddPeopleClient [client_type]
 ```
@@ -248,6 +255,12 @@ no route extraction yet), only a mock serves it, or the call was ambiguous.
 When no provider serves the method asked for, routes at the same path with
 another method are listed (`other_methods` in `--json`). A route declared for
 every method (Express `app.all`) serves any method.
+`--endpoint` also lists code in other members that calls the route through a
+client method in the route's own member (`match=client_method`,
+`via OrdersClient.ListAsync`). This needs resolved calls between members,
+which exist for C# only.
+
+`path` steps from a client call to the route and its handler (`handled_by`).
 
 In workspace mode, `affected` and `dependencies` open every member. `--repo`
 only says which member the seed is in. Results print as `repo:path`.
@@ -304,7 +317,8 @@ Generated clients have their own limits:
 
 - The link is to the service, not to a route: `query services --endpoint`
   does not list these files, and `affected` from a route handler does not
-  reach them.
+  reach them, unless the client's source is indexed in the service's member
+  and its call links to the route.
 - `http.clients` names are written by hand, so a renamed client needs the
   list updated. A name listed by two members is a config error.
 - Names are matched as bare names (`Acme.People.IPeopleClient` and

@@ -28,12 +28,15 @@ another member (MediatR Send/Publish and event-bus events, C#).
 --consumers-of lists the members that call one member; --depth 2 also lists
 members that reach it through those callers. --calls-from lists the members a
 member calls. --endpoint 'GET /api/orders/{id}' lists the code that serves
-one endpoint and the call sites linked to it, in every member; a path without
+one endpoint and the call sites linked to it, in every member, plus the code
+in other members that calls it through a client method in the endpoint's own
+member ("via ItemsClient.List [client_method]"); a path without
 a method matches every method, and routes in test or mock code are listed as
 mocks, not providers. Call sites whose path matches but that are linked to no
 route (no provider indexed, only a mock serves it, or ambiguous) are listed
 as unlinked callers. --consumers-of and --calls-from leave out calls within
-one member and say how many HTTP ones there are. --sites prints up to that many call
+one member and say how many HTTP ones there are. client_type_sites=N counts
+files that use the member's client types, where the route is not known. --sites prints up to that many call
 sites per member.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -119,8 +122,15 @@ func writeServiceNotes(out io.Writer, res rank.ServiceResult) {
 // target drops its member name when the header or the section already names it.
 func writeServiceLink(out io.Writer, member string, l rank.ServiceLink, sites int) {
 	var parts []string
-	// A member linked by messages alone does not print calls=0.
-	if l.Calls > 0 || l.Messages == 0 {
+	clientSites := 0
+	for _, s := range l.Sites {
+		if s.Client != "" {
+			clientSites++
+		}
+	}
+	// A member linked only by messages or by files that use a client type
+	// does not print calls=0: it reads as "does not call".
+	if l.Calls > 0 || l.Messages == 0 && clientSites == 0 {
 		parts = append(parts, fmt.Sprintf("calls=%d", l.Calls))
 	}
 	if l.Messages > 0 {
@@ -131,7 +141,7 @@ func writeServiceLink(out io.Writer, member string, l rank.ServiceLink, sites in
 		parts = append(parts, "env="+strings.Join(l.EnvReads, ","))
 	}
 	if len(l.Clients) > 0 {
-		parts = append(parts, "clients="+strings.Join(l.Clients, ","))
+		parts = append(parts, fmt.Sprintf("client_type_sites=%d", clientSites), "clients="+strings.Join(l.Clients, ","))
 	}
 	if l.Via != "" {
 		parts = append(parts, "via="+l.Via)
@@ -299,7 +309,11 @@ func writeEndpointRoute(out io.Writer, r rank.EndpointRoute, sites int) {
 			if s.Line > 0 {
 				sw += fmt.Sprintf(":%d", s.Line)
 			}
-			fmt.Fprintf(out, "      %s %s [%s]\n", sw, s.Symbol, s.Match)
+			via := ""
+			if s.Via != "" {
+				via = " via " + s.Via
+			}
+			fmt.Fprintf(out, "      %s %s%s [%s]\n", sw, s.Symbol, via, s.Match)
 		}
 	}
 }

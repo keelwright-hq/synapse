@@ -27,8 +27,10 @@ const (
 	// UnlinkedTieRoutes: one member serves the path with several routes
 	// that tie on the binder's rules.
 	UnlinkedTieRoutes = "tie_routes"
-	// UnlinkedOwnMember: the call is not root-relative and its own member
-	// serves the path, so it is not inferred to another member.
+	// UnlinkedOwnMember: the call is not root-relative and only its own
+	// member serves the path, but it is not a client library's call (see
+	// inferOwnMember): it is in test code, the route's handler reaches it,
+	// its member's routes tie, or it has one specific literal.
 	UnlinkedOwnMember = "own_member"
 	// UnlinkedSameOriginSuffix: a root-relative call whose own member serves
 	// a longer path ending with it (/orders/summary against
