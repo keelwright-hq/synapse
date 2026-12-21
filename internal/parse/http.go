@@ -28,7 +28,21 @@ const (
 	// tokens|tail|param|line. kind "direct" is a call to an HTTP client;
 	// "wrapper" is a call to a function that may wrap one, passing a path in
 	// argument arg (a tail, or the caller's own parameter param).
+	//
+	// kind HTTPCallMaybe (C#) is a call to a method HttpClient has (callee)
+	// on a receiver whose type this file does not say. arg then names the
+	// receiver: ReceiverMember+"Class.name" for a member that Class does not
+	// declare here, or ReceiverResult+"Method" for what Method returns. The
+	// index keeps it as a direct call when the receiver is an HttpClient.
 	PropHTTPCalls = "http_calls"
+	// PropHTTPSettled (function, method or module, written by the index):
+	// the lines of the HTTPCallMaybe records that are HttpClient calls.
+	PropHTTPSettled = "http_settled"
+	// PropHTTPClientMembers (C# type): name|private|base|tokens|tail. A
+	// member declared HttpClient. private is "1" when derived classes cannot
+	// use it. The BaseAddress the class sets on it is base when it is a
+	// literal, else tokens and tail.
+	PropHTTPClientMembers = "http_client_members"
 	// PropHTTPWrapper (function or method): arg|METHOD|tokens. The function
 	// sends an HTTP request to a path taken from its parameter arg.
 	PropHTTPWrapper = "http_wrapper"
@@ -55,6 +69,14 @@ const (
 	// with a literal BaseAddress (`AddHttpClient<OrderingService>(c =>
 	// c.BaseAddress = new("https+http://ordering-api"))`).
 	PropHTTPTypedBases = "http_typed_bases"
+)
+
+// HTTPCallMaybe is the PropHTTPCalls kind of a call whose receiver may be an
+// HttpClient; ReceiverMember and ReceiverResult start its receiver field.
+const (
+	HTTPCallMaybe  = "maybe"
+	ReceiverMember = "member:"
+	ReceiverResult = "result:"
 )
 
 // TypedClientToken is the base token of a C# typed client's call when its
@@ -533,6 +555,30 @@ func (r *httpRecorder) direct(method string, url strVal, extraTokens []string, l
 	fields := []string{"direct", "", "", method, JoinTokens(originTokens(tokens, origin)), tail, "", strconv.Itoa(line)}
 	if tmpl != "" {
 		fields = append(fields, JoinTokens(cleanTokens(append(ctokens, extraTokens...))), tmpl)
+	}
+	r.b.addListProp(r.recordOwner(scopeFn, line), PropHTTPCalls, EncodeRecord(fields...))
+}
+
+// maybeDirect records a call to callee on a receiver that only the index can
+// type (HTTPCallMaybe). A URL taken from the enclosing function's parameter
+// is kept as that parameter: the function is a wrapper if the receiver is an
+// HttpClient.
+func (r *httpRecorder) maybeDirect(callee, receiver, method string, url strVal, line int, scopeFn *tree_sitter.Node) {
+	tokens, tail, param, origin := splitURLOrigin(url)
+	tokens = cleanTokens(tokens)
+	if param >= 0 {
+		if owner := r.ownerOfSpan(scopeFn); owner != "" {
+			r.b.addListProp(owner, PropHTTPCalls, EncodeRecord(HTTPCallMaybe, callee, receiver, method, JoinTokens(tokens), "", strconv.Itoa(param), strconv.Itoa(line)))
+		}
+		return
+	}
+	ctokens, tmpl := urlTemplate(url)
+	if tail == "" && tmpl == "" {
+		return
+	}
+	fields := []string{HTTPCallMaybe, callee, receiver, method, JoinTokens(originTokens(tokens, origin)), tail, "", strconv.Itoa(line)}
+	if tmpl != "" {
+		fields = append(fields, JoinTokens(cleanTokens(ctokens)), tmpl)
 	}
 	r.b.addListProp(r.recordOwner(scopeFn, line), PropHTTPCalls, EncodeRecord(fields...))
 }

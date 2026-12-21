@@ -44,6 +44,7 @@ func (idx *Indexer) resolveHTTP(repo string, log *slog.Logger) error {
 	byName := map[string][]graph.Node{}
 	var oldRoutes []graph.NodeID
 	var callers []graph.Node
+	csTypes := newCSClientTypes(idx.store)
 	err := idx.store.ForEachNode(func(n graph.Node) bool {
 		switch n.Kind {
 		case parse.KindFile:
@@ -52,6 +53,8 @@ func (idx *Indexer) resolveHTTP(repo string, log *slog.Logger) error {
 			}
 		case parse.KindModule:
 			modules[n.Path] = n
+		case parse.KindType:
+			csTypes.add(n)
 		case parse.KindFunction, parse.KindMethod:
 			if n.Name != "" {
 				byName[n.Name] = append(byName[n.Name], n)
@@ -82,7 +85,7 @@ func (idx *Indexer) resolveHTTP(repo string, log *slog.Logger) error {
 		}
 	}
 
-	clients, err := idx.resolveClients(callers, byName)
+	clients, err := idx.resolveClients(callers, byName, csTypes)
 	if err != nil {
 		return err
 	}
@@ -506,7 +509,7 @@ type httpWrapper struct {
 // recorded, and calls into wrapper functions with the wrapper's base tokens
 // and method. Wrappers of wrappers (get(path) -> request('GET', path) ->
 // fetch) are found by a bounded fixed point.
-func (idx *Indexer) resolveClients(callers []graph.Node, byName map[string][]graph.Node) (int, error) {
+func (idx *Indexer) resolveClients(callers []graph.Node, byName map[string][]graph.Node, csTypes *csClientTypes) (int, error) {
 	byID := map[graph.NodeID]graph.Node{}
 	for _, list := range byName {
 		for _, n := range list {
@@ -689,10 +692,39 @@ func (idx *Indexer) resolveClients(callers []graph.Node, byName map[string][]gra
 		arg, param, line           int
 		tokens                     []string
 	}
+	// A wrapper record of a call that is settled as an HttpClient call says
+	// the same call again.
+	type callKey struct{ callee, tail, param, line string }
 	recsOf := map[graph.NodeID][]callRec{}
+	settledLines := map[graph.NodeID][]string{}
 	for _, c := range callers {
-		for _, f := range parse.DecodeRecords(c.Props[parse.PropHTTPCalls]) {
-			if len(f) < 8 {
+		settled := map[callKey]bool{}
+		var maybeWrapper *httpWrapper
+		recs := parse.DecodeRecords(c.Props[parse.PropHTTPCalls])
+		members := make([]csClientMember, len(recs))
+		for i, f := range recs {
+			if len(f) < 8 || f[0] != parse.HTTPCallMaybe {
+				continue
+			}
+			m, ok, err := csTypes.receiver(c, f[2], func(name string) ([]graph.Node, error) {
+				ids, err := calleesOf(c.ID, name)
+				var out []graph.Node
+				for _, id := range ids {
+					out = append(out, byID[id])
+				}
+				return out, err
+			})
+			if err != nil {
+				return 0, err
+			}
+			if ok {
+				members[i] = m
+				settled[callKey{f[1], f[5], f[6], f[7]}] = true
+				settledLines[c.ID] = append(settledLines[c.ID], f[7])
+			}
+		}
+		for i, f := range recs {
+			if len(f) < 8 || (f[0] == parse.HTTPCallMaybe || f[0] == "wrapper") && settled[callKey{f[1], f[5], f[6], f[7]}] != (f[0] == parse.HTTPCallMaybe) {
 				continue
 			}
 			tokens, err := expand(c.ID, c.Path, parse.SplitTokens(f[4]))
@@ -722,7 +754,22 @@ func (idx *Indexer) resolveClients(callers []graph.Node, byName map[string][]gra
 				r.param, _ = strconv.Atoi(f[6])
 			}
 			r.line, _ = strconv.Atoi(f[7])
+			if r.kind == parse.HTTPCallMaybe {
+				r.kind = "direct"
+				if r.param < 0 {
+					r.tokens, r.tail = members[i].applyBase(r.tokens, r.tail)
+				} else {
+					r.tokens = members[i].wrapperTokens(r.tokens)
+					if maybeWrapper == nil {
+						maybeWrapper = &httpWrapper{arg: r.param, method: r.method, tokens: r.tokens}
+					}
+					continue
+				}
+			}
 			recsOf[c.ID] = append(recsOf[c.ID], r)
+		}
+		if _, ok := wrappers[c.ID]; !ok && maybeWrapper != nil {
+			wrappers[c.ID] = *maybeWrapper
 		}
 	}
 
@@ -815,7 +862,9 @@ func (idx *Indexer) resolveClients(callers []graph.Node, byName map[string][]gra
 		sort.Strings(out)
 		out = dedupStrings(out)
 		joined := strings.Join(out, ",")
-		if joined == c.Props[parse.PropHTTPClients] {
+		sort.Strings(settledLines[c.ID])
+		settled := strings.Join(dedupStrings(settledLines[c.ID]), ",")
+		if joined == c.Props[parse.PropHTTPClients] && settled == c.Props[parse.PropHTTPSettled] {
 			total += len(out)
 			continue
 		}
@@ -830,6 +879,11 @@ func (idx *Indexer) resolveClients(callers []graph.Node, byName map[string][]gra
 			delete(n.Props, parse.PropHTTPClients)
 		} else {
 			n.Props[parse.PropHTTPClients] = joined
+		}
+		if settled == "" {
+			delete(n.Props, parse.PropHTTPSettled)
+		} else {
+			n.Props[parse.PropHTTPSettled] = settled
 		}
 		if err := idx.store.PutNode(n); err != nil {
 			return 0, err

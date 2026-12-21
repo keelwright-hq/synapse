@@ -1,0 +1,11 @@
+# C# calls whose HttpClient is declared in another file: a field of a base
+# class (storefront/src), and a client that a helper method of a test base
+# class returns (storefront/tests). Synthetic code.
+version: 1
+repos:
+  - name: catalog
+    path: catalog
+    http:
+      base_env: [SERVICES__CATALOG]
+  - name: storefront
+    path: storefront
