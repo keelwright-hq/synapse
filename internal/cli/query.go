@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -30,7 +31,32 @@ var (
 	queryImpactDepth int
 	queryImpactLimit int
 	queryPathHops    int
+
+	queryPick int
 )
+
+// resolveQuerySeed resolves symbol, or, when it is ambiguous and --pick N is
+// set, the Nth candidate of the list the query would print.
+func resolveQuerySeed(store graph.Store, repo, symbol string) (graph.NodeID, error) {
+	if queryPick < 0 {
+		return "", fmt.Errorf("--pick must be 1 or more")
+	}
+	seed, err := rank.ResolveSeedInRepo(store, repo, symbol)
+	var amb *rank.AmbiguousError
+	if !errors.As(err, &amb) {
+		if err == nil && queryPick > 1 {
+			return "", fmt.Errorf("--pick %d: %q matches one symbol, %s; drop --pick", queryPick, symbol, seed)
+		}
+		return seed, err
+	}
+	if queryPick == 0 {
+		return "", fmt.Errorf("%w\nor add --pick N to use candidate N", err)
+	}
+	if queryPick > len(amb.Candidates) {
+		return "", fmt.Errorf("--pick %d: %q lists %d candidates; run without --pick to see them", queryPick, symbol, len(amb.Candidates))
+	}
+	return rank.ResolveSeedInRepo(store, repo, amb.Candidates[queryPick-1].Ref())
+}
 
 var queryCmd = &cobra.Command{
 	Use:   "query",
@@ -61,7 +87,7 @@ var queryNeighborhoodCmd = &cobra.Command{
 		}
 		defer store.Close()
 
-		seed, err := rank.ResolveSeed(store, args[0])
+		seed, err := resolveQuerySeed(store, "", args[0])
 		if err != nil {
 			return err
 		}
@@ -258,7 +284,7 @@ func runWorkspaceNeighborhood(cmd *cobra.Command, symbol string) error {
 		Level: slog.LevelWarn,
 	}))
 
-	seed, err := rank.ResolveSeed(opened.Store, symbol)
+	seed, err := resolveQuerySeed(opened.Store, "", symbol)
 	if err != nil {
 		return err
 	}
@@ -299,7 +325,9 @@ in Swift extensions in other files, so callers of its methods count. A file:
 seed covers everything the file declares. A use inside a nested function also
 counts as a use by the function that defines it.
 
-Every symbol is listed, one line per file. See docs/impact-queries.md.
+Every symbol is listed, one line per file, as "Name L10 at L14": declared on
+line 10, and the first line that names the seed (or the symbol it was reached
+through) is 14. See docs/impact-queries.md.
 
 --depth follows dependents of dependents. A file reached through an import at
 depth 2 or more counts only its imports and top-level code, not everything it
@@ -346,13 +374,16 @@ into one of its methods or from a function into a function nested in it, so
 		defer cleanup()
 		from, err := rank.ResolveSeed(store, args[0])
 		if err != nil {
-			return err
+			return fmt.Errorf("<from>: %w", err)
 		}
 		to, err := rank.ResolveSeed(store, args[1])
 		if err != nil {
-			return err
+			return fmt.Errorf("<to>: %w", err)
 		}
 		res, err := rank.ShortestPath(store, from, to, queryPathHops)
+		if errors.Is(err, graph.ErrNotFound) {
+			return fmt.Errorf("%w%s", err, noPathHint(store, from, to, args))
+		}
 		if err != nil {
 			return err
 		}
@@ -371,12 +402,22 @@ into one of its methods or from a function into a function nested in it, so
 	},
 }
 
+// noPathHint says what to try after path found nothing: the arguments the
+// other way round when that has a path, else the callers of the target.
+func noPathHint(store graph.Store, from, to graph.NodeID, args []string) string {
+	if back, err := rank.ShortestPath(store, to, from, queryPathHops); err == nil {
+		return fmt.Sprintf("\nthe other direction has a path (%d hops): synapse query path '%s' '%s'", len(back.Steps)-1, args[1], args[0])
+	}
+	return fmt.Sprintf("\nno path in the other direction either; synapse query affected '%s' lists what uses it", args[1])
+}
+
 func runImpactQuery(cmd *cobra.Command, symbol string, query func(graph.Store, graph.NodeID, int, int) (rank.ImpactResult, error)) error {
 	var (
 		store   graph.Store
 		cleanup func()
 		err     error
 		paths   rank.PathMapper
+		roots   map[string]string
 	)
 	if workspacePath != "" {
 		// The whole workspace, so the walk can cross API contracts into other
@@ -389,13 +430,14 @@ func runImpactQuery(cmd *cobra.Command, symbol string, query func(graph.Store, g
 		if opened.Workspace != nil {
 			// Text output prints paths from the current directory, which an
 			// agent can open; --json keeps member-relative paths with repo.
-			paths = rank.WorkspacePaths(".", opened.Workspace.RepoRoots())
+			roots = opened.Workspace.RepoRoots()
+			paths = rank.WorkspacePaths(".", roots)
 		}
 	} else if store, cleanup, err = openMemberQueryStore(cmd); err != nil {
 		return err
 	}
 	defer cleanup()
-	seed, err := rank.ResolveSeedInRepo(store, repoName, symbol)
+	seed, err := resolveQuerySeed(store, repoName, symbol)
 	if err != nil {
 		return err
 	}
@@ -404,6 +446,7 @@ func runImpactQuery(cmd *cobra.Command, symbol string, query func(graph.Store, g
 		return err
 	}
 	res.Note = rank.SeedNote(store, symbol, res)
+	res.AddSites(rank.AbsolutePaths(queryRoot, roots))
 	if queryJSON {
 		return writeJSON(cmd, res)
 	}
@@ -428,6 +471,11 @@ func runImpactQuery(cmd *cobra.Command, symbol string, query func(graph.Store, g
 			if sym.Line > 0 {
 				name = fmt.Sprintf("%s L%d", sym.Name, sym.Line)
 			} // else module-level code
+			// The line of the use, when it is not the declaration's own. For
+			// dependencies that line is in the caller, not in this file.
+			if res.Direction == "in" && sym.At > 0 && sym.At != sym.Line {
+				name += fmt.Sprintf(" at L%d", sym.At)
+			}
 			if sym.Event != "" {
 				name += " (" + sym.Event + ")"
 			}
@@ -673,6 +721,9 @@ func init() {
 	}
 	queryAffectedCmd.Flags().IntVar(&queryImpactDepth, "depth", 1, "Hops to follow (1 = direct dependents)")
 	queryDependenciesCmd.Flags().IntVar(&queryImpactDepth, "depth", 1, "Hops to follow (1 = direct dependencies)")
+	for _, c := range []*cobra.Command{queryNeighborhoodCmd, queryAffectedCmd, queryDependenciesCmd} {
+		c.Flags().IntVar(&queryPick, "pick", 0, "When the symbol is ambiguous, use candidate N of the printed list")
+	}
 	queryPathCmd.Flags().IntVar(&queryPathHops, "max-hops", 8, "Longest path to search")
 	for _, c := range []*cobra.Command{queryAffectedCmd, queryDependenciesCmd} {
 		c.Flags().IntVar(&queryImpactLimit, "limit", 100, "Max files")

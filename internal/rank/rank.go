@@ -1,6 +1,7 @@
 package rank
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -521,13 +522,19 @@ func ResolveSeed(store graph.Store, query string) (graph.NodeID, error) {
 	}
 	if strings.HasPrefix(query, uri.Scheme+"://") {
 		n, err := store.GetNodeByURI(query)
-		if err != nil {
-			return "", err
+		if err == nil {
+			return n.ID, nil
 		}
-		return n.ID, nil
+		if !errors.Is(err, graph.ErrNotFound) {
+			return "", fmt.Errorf("symbol %q: %w", query, err)
+		}
+		return resolveUnsigned(store, query)
 	}
 	if n, err := store.GetNode(graph.NodeID(query)); err == nil {
 		return n.ID, nil
+	}
+	if strings.Contains(query, "#") {
+		return resolveUnsigned(store, query)
 	}
 	var (
 		codeMatches []graph.Node
@@ -639,6 +646,39 @@ func ResolveSeed(store graph.Store, query string) (graph.NodeID, error) {
 		return "", newNotFoundError(store, query)
 	}
 	return "", newAmbiguousError(query, matches)
+}
+
+// resolveUnsigned finds the one declaration whose repo:// URI or node ID is
+// ref plus a parameter list: "repo://api/src/S.cs#method:S.Find" for
+// "...#method:S.Find(string)". Overloads are an AmbiguousError; a ref that
+// already has a parameter list, or matches nothing, is a NotFoundError.
+func resolveUnsigned(store graph.Store, ref string) (graph.NodeID, error) {
+	if !strings.Contains(ref, "(") {
+		prefix := ref
+		if u, err := uri.Normalize(ref); err == nil {
+			prefix = u
+		}
+		prefix += "("
+		var matches []graph.Node
+		if err := store.ForEachNode(func(n graph.Node) bool {
+			if strings.HasPrefix(string(n.ID), prefix) || strings.HasPrefix(propURI(n), prefix) {
+				matches = append(matches, n)
+			}
+			return true
+		}); err != nil {
+			return "", err
+		}
+		if len(matches) > 1 {
+			return "", newAmbiguousError(ref, matches)
+		}
+		if len(matches) == 1 {
+			if u := propURI(matches[0]); u != "" {
+				_, _ = store.GetNodeByURI(u) // pins the member in a workspace
+			}
+			return matches[0].ID, nil
+		}
+	}
+	return "", newNotFoundError(store, ref)
 }
 
 // memberQuery turns a Type.Member seed into the form node IDs use after

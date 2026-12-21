@@ -42,6 +42,9 @@ type Stats struct {
 	// Unsupported lists source files of languages with no parser, which the
 	// run left out of the graph.
 	Unsupported []parse.SkippedLanguage `json:"unsupported,omitempty"`
+	// NotCode lists files that are not source code and that nothing read:
+	// SQL, YAML that is not an OpenAPI spec, Terraform, Razor views, scripts.
+	NotCode []parse.SkippedLanguage `json:"not_code,omitempty"`
 	// FileErrors lists the files that failed, sorted by path. Errors also
 	// counts failures that belong to no file, such as call resolution.
 	FileErrors []FileError `json:"file_errors,omitempty"`
@@ -135,10 +138,11 @@ func (idx *Indexer) Run(root string, opts Options) (Stats, error) {
 	if err != nil {
 		return Stats{}, err
 	}
-	files, unsupported, err := parse.ListSourceFilesReport(root, reg, opts.IgnoreDirNames, include...)
+	files, others, err := parse.ListSourceFilesReport(root, reg, opts.IgnoreDirNames, include...)
 	if err != nil {
 		return Stats{}, err
 	}
+	unsupported := parse.SkippedFiles(others, parse.UnsupportedLanguage)
 	for _, u := range unsupported {
 		log.Warn("index skipped language (no parser)", "lang", u.Lang, "files", u.Files, "extensions", strings.Join(u.Extensions, ","))
 	}
@@ -223,6 +227,15 @@ func (idx *Indexer) Run(root string, opts Options) (Stats, error) {
 		seenAbs[abs] = struct{}{}
 		merged = append(merged, abs)
 	}
+
+	// YAML holds OpenAPI specs, which are read.
+	notCode := parse.SkippedFiles(others, func(path string) string {
+		if _, read := seenAbs[path]; read {
+			return ""
+		}
+		return parse.NotCode(path)
+	})
+	log.Info("index started", "files", len(merged))
 
 	existing, err := idx.store.ListFingerprints()
 	if err != nil {
@@ -342,7 +355,7 @@ func (idx *Indexer) Run(root string, opts Options) (Stats, error) {
 				continue
 			}
 			inc(&stats.Processed)
-			log.Info("index processed", "path", j.relPath)
+			log.Debug("index processed", "path", j.relPath)
 		}
 	}
 
@@ -374,7 +387,7 @@ func (idx *Indexer) Run(root string, opts Options) (Stats, error) {
 			continue
 		}
 		stats.Deleted++
-		log.Info("index deleted", "path", path)
+		log.Debug("index deleted", "path", path)
 	}
 
 	if stats.Processed > 0 || stats.Deleted > 0 || stats.Dropped > 0 {
@@ -411,6 +424,7 @@ func (idx *Indexer) Run(root string, opts Options) (Stats, error) {
 	}
 
 	stats.Unsupported = unsupported
+	stats.NotCode = notCode
 	sort.Slice(fileErrs, func(i, j int) bool {
 		if fileErrs[i].Path != fileErrs[j].Path {
 			return fileErrs[i].Path < fileErrs[j].Path

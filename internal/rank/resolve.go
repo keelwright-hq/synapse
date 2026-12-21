@@ -8,6 +8,7 @@ import (
 
 	"github.com/keelwright-hq/synapse/internal/graph"
 	"github.com/keelwright-hq/synapse/internal/parse"
+	"github.com/keelwright-hq/synapse/internal/uri"
 )
 
 // Candidate is one node a seed query could mean, as listed by AmbiguousError.
@@ -261,6 +262,15 @@ func (e *NotFoundError) MapPaths(m PathMapper) {
 func newNotFoundError(store graph.Store, query string) *NotFoundError {
 	e := &NotFoundError{Query: query}
 	q := strings.TrimSuffix(strings.TrimSpace(query), "()")
+	member := "" // Type.Member of a repo:// URI or node ID
+	if _, decl, ok := strings.Cut(q, "#"); ok {
+		// "method:Store.Find(string)" in a URI, "Store.Find(string)" in an ID.
+		decl, _, _ = strings.Cut(decl, "(")
+		if strings.HasPrefix(q, uri.Scheme+"://") {
+			_, decl, _ = strings.Cut(decl, ":") // "" for "#file"
+		}
+		q, member = decl, decl
+	}
 	if q == "" || strings.Contains(q, "://") || strings.HasPrefix(q, "/") {
 		return e
 	}
@@ -285,6 +295,17 @@ func newNotFoundError(store graph.Store, query string) *NotFoundError {
 	})
 	if len(matches) == 0 {
 		return e
+	}
+	// A stale or mistyped URI names its declaration in full: the same
+	// Type.Member elsewhere beats every other member of that name.
+	var same []graph.Node
+	for _, m := range matches {
+		if member != "" && declFragment(m.ID) == member {
+			same = append(same, m)
+		}
+	}
+	if len(same) > 0 {
+		matches = same
 	}
 	amb := newAmbiguousError(query, matches)
 	e.Suggestions = amb.Candidates
