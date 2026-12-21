@@ -137,7 +137,8 @@
 - **C# locals from generic lookups get a type** (C#).
   `var c = sp.GetRequiredService<IItems>(); c.List()` now links to
   `IItems.List` and its implementations, as does a repo method like
-  `T Get<T>()`. Also across workspace members. Not handled yet: method
+  `T Get<T>()`. Also across workspace members, including a lookup through a
+  member chain such as `ctx.RequestServices.GetRequiredService<IItems>()`. Not handled yet: method
   groups as arguments, named arguments, and lookups with more than one type
   argument.
 
