@@ -120,11 +120,13 @@ synapse feedback share out/                   # or a folder, or the .json path
 synapse feedback share --no-open              # print the link only
 ```
 
-`share` prints the path of `synapse-feedback.md` and a one-line summary
-(version, OS, languages, member count, client calls linked to no route),
-then opens the new-issue page of keelwright-hq/synapse with the
-`feedback.yml` form and the summary filled in. Attach the report to the
-issue, or email it if you would rather not post it. Synapse uploads
+`share` prints the path of `synapse-feedback.json` to attach, the path of
+`synapse-feedback.md` to read first, and a one-line summary (version, OS,
+languages, member count, client calls linked to no route). It then opens
+the new-issue page of keelwright-hq/synapse with the `feedback.yml` form
+and the summary filled in. Attach the `.json` to the issue: GitHub's upload
+field does not take `.md` files. Or email the report if you would rather
+not post it. Synapse uploads
 nothing; nothing is sent until you submit the form. The issue is public,
 so `share` warns when the report was made with `--names` or `--snippets`.
 

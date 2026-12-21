@@ -18,14 +18,15 @@ var feedbackShareNoOpen bool
 var feedbackShareCmd = &cobra.Command{
 	Use:   "share [synapse-feedback.json]",
 	Short: "Open a GitHub issue form to send a coverage report to the maintainers",
-	Long: `share prints the path of the coverage report written by feedback coverage,
+	Long: `share prints the paths of the coverage report written by feedback coverage,
 then opens the new-issue page of keelwright-hq/synapse in your browser with the
 feedback form and a one-line summary filled in: Synapse version, languages,
 member count and how many client calls linked to no route.
 
-Attach synapse-feedback.md to the issue, or email it if you prefer. Synapse
-uploads nothing itself, and nothing is sent until you submit the form. Read
-the report first.
+Attach synapse-feedback.json to the issue (GitHub's upload field does not
+take .md files), or email the report if you prefer. Read synapse-feedback.md,
+the same report in Markdown, first. Synapse uploads nothing itself, and
+nothing is sent until you submit the form.
 
   synapse feedback share                       reads ./synapse-feedback.json
   synapse feedback share out/synapse-feedback.json
@@ -77,15 +78,17 @@ func runFeedbackShare(cmd *cobra.Command, args []string) error {
 	}
 
 	out := cmd.OutOrStdout()
-	mdPath := strings.TrimSuffix(jsonPath, filepath.Ext(jsonPath)) + ".md"
+	// GitHub's issue-form upload takes .json but not .md, so the .json is the
+	// file to attach; the .md beside it is the copy to read first.
 	attach := jsonPath
-	if _, err := os.Stat(mdPath); err == nil {
-		attach = mdPath
-	}
 	if abs, err := filepath.Abs(attach); err == nil {
 		attach = abs
 	}
-	fmt.Fprintf(out, "report: %s\n", attach)
+	fmt.Fprintf(out, "attach: %s\n", attach)
+	mdPath := strings.TrimSuffix(attach, filepath.Ext(attach)) + ".md"
+	if _, err := os.Stat(mdPath); err == nil {
+		fmt.Fprintf(out, "read first: %s (same report, easier to read; GitHub does not accept .md uploads)\n", mdPath)
+	}
 	fmt.Fprintf(out, "summary: %s\n", feedback.Summary(&rep))
 	switch {
 	case rep.Header.Names && rep.Header.Snippets:
@@ -96,7 +99,7 @@ func runFeedbackShare(cmd *cobra.Command, args []string) error {
 		fmt.Fprintln(out, "warning: this report has source lines (--snippets); the issue will be public")
 	}
 	u := feedback.IssueURL(&rep)
-	fmt.Fprintln(out, "attach the report to the issue, or email it if you prefer; nothing is sent until you submit")
+	fmt.Fprintln(out, "attach synapse-feedback.json to the issue, or email the report if you prefer; nothing is sent until you submit")
 	if !feedbackShareNoOpen {
 		if err := openBrowser(u); err == nil {
 			fmt.Fprintf(out, "opened %s\n", u)

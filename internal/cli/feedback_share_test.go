@@ -46,9 +46,11 @@ func TestFeedbackShare(t *testing.T) {
 	coverageInto(t, out)
 	resetShareFlags(t)
 	stdout := string(runCLI(t, "feedback", "share", "--no-open", out))
+	js, _ := filepath.Abs(filepath.Join(out, "synapse-feedback.json"))
 	md, _ := filepath.Abs(filepath.Join(out, "synapse-feedback.md"))
 	for _, want := range []string{
-		"report: " + md,
+		"attach: " + js + "\n",
+		"read first: " + md,
 		"summary: Synapse ",
 		"nothing is sent until you submit",
 		"https://github.com/keelwright-hq/synapse/issues/new?",

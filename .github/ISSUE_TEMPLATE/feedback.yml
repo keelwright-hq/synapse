@@ -22,7 +22,7 @@ body:
     id: report
     attributes:
       label: Report
-      description: Attach synapse-feedback.md (or synapse-feedback.json) from the folder where you ran `synapse feedback coverage`.
+      description: Attach synapse-feedback.json from the folder where you ran `synapse feedback coverage`. GitHub does not accept .md uploads; synapse-feedback.md is the same report, for you to read first.
     validations:
       required: false
   - type: textarea

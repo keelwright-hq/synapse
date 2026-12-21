@@ -6,7 +6,8 @@
 
 - **`synapse feedback share` sends a coverage report to the maintainers
   through a GitHub issue form.** It prints the path of
-  `synapse-feedback.md`, then opens the new-issue page of
+  `synapse-feedback.json` to attach (GitHub's upload field does not take
+  `.md`) and of `synapse-feedback.md` to read first, then opens the new-issue page of
   keelwright-hq/synapse with the feedback form and a one-line summary
   filled in, for example `Synapse v0.6.2, darwin/arm64; languages: C#, TS;
   3 member(s); 14 of 52 client calls linked to no route`. You attach the

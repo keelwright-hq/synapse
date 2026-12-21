@@ -127,6 +127,17 @@ class ReportToFixture(unittest.TestCase):
                 run([p, "--out", out])
             self.assertIn("--force", str(e.exception.code))
 
+    def test_force_clears_old_card_stubs(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "fx")
+            run([write_report(d), "--out", out, "--id", "r1"])
+            self.assertEqual(len(os.listdir(os.path.join(out, "cards"))), 4)
+            smaller = dict(REPORT, http={}, precision_hints=[])
+            rc, _ = run([write_report(d, smaller), "--out", out, "--id", "r1", "--force"])
+            self.assertEqual(rc, 0)
+            self.assertEqual(sorted(os.listdir(os.path.join(out, "cards"))), ["01-parse-error.py"])
+            self.assertEqual(len(json.load(open(os.path.join(out, "tasks.r1.json")))["tasks"]), 1)
+
     def test_rejects_unsafe_id(self):
         with tempfile.TemporaryDirectory() as d:
             with self.assertRaises(SystemExit):

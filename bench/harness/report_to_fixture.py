@@ -14,7 +14,8 @@ It writes, under --out:
   tasks.<report-id>.json    a run.py task file with one stub task per card
 
 Identical cards (same kind, language, reason and shape) share one file; the
-file lists every place the report saw them. Fixtures are public: they hold
+file lists every place the report saw them. --force writes into a folder
+that has files and deletes every file under its cards/ first. Fixtures are public: they hold
 synthetic code only. Source lines from --snippets are never copied, and a
 report made with --names is refused unless --allow-names is passed (check the
 names are fine to publish first). The report id is the first 10 hex digits of
@@ -168,7 +169,8 @@ def main(argv=None):
     ap.add_argument("--id", help="report id (default: first 10 hex of the file's SHA-256)")
     ap.add_argument("--allow-names", action="store_true",
                     help="accept a report made with --names (only after checking the names are fine to publish)")
-    ap.add_argument("--force", action="store_true", help="write into a folder that already has files")
+    ap.add_argument("--force", action="store_true",
+                    help="write into a folder that already has files; deletes every file under its cards/ first")
     a = ap.parse_args(argv)
 
     with open(a.report, "rb") as f:
@@ -190,7 +192,15 @@ def main(argv=None):
     out = a.out or f"fixture-report-{rid}"
     if os.path.isdir(out) and os.listdir(out) and not a.force:
         sys.exit(f"report_to_fixture: {out} is not empty; pass --force to write into it")
-    os.makedirs(os.path.join(out, "cards"), exist_ok=True)
+    cards_dir = os.path.join(out, "cards")
+    if a.force and os.path.isdir(cards_dir):
+        # Stubs from an earlier run would no longer match README.md and the
+        # task file, so start cards/ empty.
+        for name in os.listdir(cards_dir):
+            p = os.path.join(cards_dir, name)
+            if os.path.isfile(p) or os.path.islink(p):
+                os.remove(p)
+    os.makedirs(cards_dir, exist_ok=True)
 
     groups = group_cards(collect_cards(rep))
     files = []
