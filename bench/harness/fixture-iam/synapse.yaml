@@ -1,4 +1,4 @@
-# Workspace for the IAM-shaped fixture. No member declares base_env, so every
+# Workspace for fixture-iam. No member declares base_env, so every
 # client call below can only be linked by path inference.
 version: 1
 repos:

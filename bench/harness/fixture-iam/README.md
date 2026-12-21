@@ -1,4 +1,4 @@
-# IAM-shaped fixture
+# fixture-iam
 
 A synthetic C#-first workspace for the benchmark harness, shaped like the
 questions in two v0.6.2 agent runs on a multi-service workspace. All names and

@@ -1,0 +1,13 @@
+# Client URL shapes that need more than one file to read: a path prefix from
+# a constant in another file, and paths with no leading '/'. No member
+# declares base_env, so every call links by path suffix.
+version: 1
+repos:
+  - name: api
+    path: api
+  - name: csclient
+    path: csclient
+  - name: ui
+    path: ui
+  - name: pyclient
+    path: pyclient
