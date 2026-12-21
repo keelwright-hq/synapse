@@ -204,18 +204,52 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 		// via marks a desired target reached only by dispatch: the method the
 		// call names, whose override or implementation the target is.
 		via := map[graph.NodeID]graph.NodeID{}
+		// tied marks a desired target reached only as one of several
+		// overloads the call fits equally well (MatchTiedOverload).
+		tied := map[graph.NodeID]bool{}
 		direct := func(id graph.NodeID, prov string) {
 			desired[id] = prov
 			delete(via, id)
+			delete(tied, id)
 		}
 		fileImports := importsByFile[caller.Path]
 
+		// tied links a C# call to each overload it fits equally well.
+		tiedTo := func(matches []graph.Node, recvType string) {
+			for _, m := range matches {
+				if m.ID == caller.ID {
+					continue
+				}
+				if _, seen := desired[m.ID]; !seen {
+					desired[m.ID] = parse.ProvenanceInferred
+					tied[m.ID] = true
+				}
+				if recvType == "" {
+					continue
+				}
+				for _, impl := range dispatchTargets(caller, m, recvType, defsByName[m.Name], csHier) {
+					if _, seen := desired[impl]; !seen && impl != caller.ID {
+						desired[impl] = parse.ProvenanceInferred
+						via[impl] = m.ID
+						tied[impl] = true
+					}
+				}
+			}
+		}
 		resolveOne := func(calleeName string, args []string) error {
+			if isCS && strings.HasPrefix(calleeName, "this.") && !strings.Contains(calleeName[len("this."):], ".") {
+				// `this.M()` is `M()`: the caller's type or a base type.
+				calleeName = calleeName[len("this."):]
+			}
 			_, memberName := splitCalleeQualifier(calleeName)
 			typedDefs, nameDefs := defsByName[memberName], implsByName[memberName]
 			if isCS {
 				typedDefs = narrowOverloads(caller, typedDefs, args, propTypesByFamily["cs"], csHier)
 				nameDefs = narrowOverloads(caller, nameDefs, args, propTypesByFamily["cs"], csHier)
+				if m, recvType := typedReceiverMatches(caller, calleeName, csScope.keepPinned(caller.Path, typedDefs), propTypesByFamily["cs"], csHier); overloadsTie(caller, m, args, propTypesByFamily["cs"], csHier) {
+					tiedTo(m, recvType)
+					return nil
+				}
 			}
 			// A Swift or C# call through a value with a declared type goes to
 			// that type's method. A concrete type (or a C# interface) settles
@@ -266,6 +300,19 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 			}
 			if typedOK {
 				return nil
+			}
+			if isCS && !strings.Contains(calleeName, ".") {
+				// A bare call to a member of the caller's type or of a base
+				// type in another directory, or to overloads that tie.
+				own := csSelfMethods(caller, nameDefs, csHier)
+				if len(own) == 1 && own[0].ID != caller.ID {
+					direct(own[0].ID, parse.ProvenanceInferred)
+					return nil
+				}
+				if overloadsTie(caller, own, args, propTypesByFamily["cs"], csHier) {
+					tiedTo(own, "")
+					return nil
+				}
 			}
 			symID := graph.NodeID("symbol:" + calleeName)
 			if !existingSymbols[symID] {
@@ -321,6 +368,9 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 			if v, ok := via[to]; ok {
 				props[parse.PropDispatch] = parse.DispatchImplementation
 				props[parse.PropVia] = string(v)
+			}
+			if tied[to] {
+				props[parse.PropMatch] = parse.MatchTiedOverload
 			}
 			if err := idx.store.PutEdge(graph.Edge{
 				From:  caller.ID,
@@ -903,9 +953,24 @@ func varTypes(caller graph.Node, name string, viaSelf bool, propTypes map[string
 // resolve, nearest base first, and impls lists the methods that override or
 // implement the target on types inheriting x's type (see dispatchTargets).
 func pickTypedReceiver(caller graph.Node, calleeName string, candidates []graph.Node, propTypes map[string]map[string][]string, hier *typeHierarchy) (graph.NodeID, []graph.NodeID, bool) {
+	match, recvType := typedReceiverMatches(caller, calleeName, candidates, propTypes, hier)
+	if len(match) != 1 {
+		return "", nil, false
+	}
+	var impls []graph.NodeID
+	if hier != nil {
+		impls = dispatchTargets(caller, match[0], recvType, candidates, hier)
+	}
+	return match[0].ID, impls, true
+}
+
+// typedReceiverMatches returns the methods pickTypedReceiver chooses from:
+// those of the name declared on the one known type of the receiver, or on
+// its nearest base type that declares any, and that type's name.
+func typedReceiverMatches(caller graph.Node, calleeName string, candidates []graph.Node, propTypes map[string]map[string][]string, hier *typeHierarchy) ([]graph.Node, string) {
 	qualifier, _ := splitCalleeQualifier(calleeName)
 	if qualifier == "" {
-		return "", nil, false
+		return nil, ""
 	}
 	segs := strings.Split(qualifier, ".")
 	self := "self"
@@ -917,15 +982,15 @@ func pickTypedReceiver(caller graph.Node, calleeName string, candidates []graph.
 		segs = segs[1:]
 	}
 	if len(segs) != 1 {
-		return "", nil, false
+		return nil, ""
 	}
 	name := strings.TrimRight(segs[0], "?!")
 	if name == "" {
-		return "", nil, false
+		return nil, ""
 	}
 	types := varTypes(caller, name, viaSelf, propTypes, hier)
 	if len(types) != 1 {
-		return "", nil, false
+		return nil, ""
 	}
 	fam := languageFamily(caller.Path)
 	// Go records only types of the caller's own package, so the method is
@@ -952,14 +1017,7 @@ func pickTypedReceiver(caller graph.Node, calleeName string, candidates []graph.
 			}
 		}
 	}
-	if len(match) != 1 {
-		return "", nil, false
-	}
-	var impls []graph.NodeID
-	if hier != nil {
-		impls = dispatchTargets(caller, match[0], types[0], candidates, hier)
-	}
-	return match[0].ID, impls, true
+	return match, types[0]
 }
 
 // methodSig returns the parameter list in a method node ID ("(string,int)"),

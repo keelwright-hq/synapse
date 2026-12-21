@@ -110,12 +110,24 @@ const (
 	PropTypeKind      = "type_kind"
 	PropReturns       = "returns"
 	PropArity         = "arity"
+	// PropTypeParamCount is a C# generic method's type-parameter count, "N", or
+	// "N!" when some type parameter appears in no parameter type, so a call
+	// must give the type arguments (`T Get<T>(string key)`).
+	PropTypeParamCount = "type_param_count"
 	// PropCallArgs holds "Callee(a;b)" entries, one per distinct argument
 	// list a C# caller passes: a literal kind (int, string, null...), $name
 	// for a variable, a type name for `new T()` or a cast, or ? when unknown.
-	// PropVarCalls holds "x=Callee" ("x=await:Callee") for `var x = Callee(...)`.
+	// A call with N explicit type arguments is "Callee<N>(a;b)"; the callee
+	// name itself never keeps its type arguments.
+	// PropVarCalls holds "x=Callee" ("x=await:Callee") for `var x = Callee(...)`,
+	// and "x=Callee<T>" when the call passes the one type argument T.
 	PropCallArgs = "call_args"
 	PropVarCalls = "var_calls"
+	// PropMatch on a calls edge says how the target was picked.
+	// MatchTiedOverload: the C# call fits several overloads of one method
+	// equally well, and is linked to each of them.
+	PropMatch         = "match"
+	MatchTiedOverload = "tied_overload"
 	// PropExternal is "1" on a type node made for a C# type the code uses but
 	// no indexed file declares (an interface from a NuGet package), so
 	// `affected IPeopleClient` lists its users. It has no path.
