@@ -372,6 +372,9 @@ Synapse is v0.6.2, a public beta. If it misses something or links the wrong serv
 please [open an issue](https://github.com/keelwright-hq/synapse/issues). Notes on how you
 ran it (stack, number of repos, what you asked) help most.
 
+`synapse feedback share` opens a GitHub issue form with a one-line summary of your
+coverage report. You attach the report yourself, or email it. Synapse uploads nothing.
+
 ## License
 
 Apache License 2.0 — see [LICENSE](LICENSE).

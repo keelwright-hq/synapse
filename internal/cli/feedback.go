@@ -162,6 +162,7 @@ func runFeedbackCoverage(cmd *cobra.Command, args []string) error {
 	default:
 		fmt.Fprintln(out, "names are redacted; read the report before you share it")
 	}
+	fmt.Fprintln(out, "to send it to the Synapse maintainers: synapse feedback share "+jsonPath)
 	return nil
 }
 

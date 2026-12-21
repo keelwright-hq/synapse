@@ -112,6 +112,31 @@ always given.
 
 Each guess carries its evidence as a comment. Nothing is applied.
 
+## Sharing a report
+
+```bash
+synapse feedback share                        # reads ./synapse-feedback.json
+synapse feedback share out/                   # or a folder, or the .json path
+synapse feedback share --no-open              # print the link only
+```
+
+`share` prints the path of `synapse-feedback.json` to attach, the path of
+`synapse-feedback.md` to read first, and a one-line summary (version, OS,
+languages, member count, client calls linked to no route). It then opens
+the new-issue page of keelwright-hq/synapse with the `feedback.yml` form
+and the summary filled in. Attach the `.json` to the issue: GitHub's upload
+field does not take `.md` files. Or email the report if you would rather
+not post it. Synapse uploads
+nothing; nothing is sent until you submit the form. The issue is public,
+so `share` warns when the report was made with `--names` or `--snippets`.
+
+What happens to a shared report: `bench/harness/report_to_fixture.py`
+turns its `.json` into a fixture skeleton, one stub file per shape card
+and a `tasks.<report-id>.json` stub. A maintainer writes synthetic code
+with each card's shape; no code from your repos goes into the fixture. A
+card counts as reproduced when its task fails for the reason the report
+gives.
+
 ## Not covered yet
 
 - Library and framework names.
