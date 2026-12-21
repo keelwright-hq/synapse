@@ -1,0 +1,15 @@
+# orders ships its own client library (client/). billing uses it. gateway
+# forwards a path it serves itself to an upstream that is not indexed.
+# shop and mirror serve the same path, so shop's own client stays unlinked.
+version: 1
+repos:
+  - name: orders
+    path: orders
+  - name: billing
+    path: billing
+  - name: gateway
+    path: gateway
+  - name: shop
+    path: shop
+  - name: mirror
+    path: mirror

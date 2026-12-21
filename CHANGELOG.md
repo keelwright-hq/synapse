@@ -2,8 +2,39 @@
 
 ## Unreleased
 
+### Changed
+
+- **`synapse index` logs one line per step, not one per file** (all
+  languages). A 4,800-file run printed about 4,800 `index processed` lines.
+  They are now debug lines: pass `--verbose` (`-v`) to see them. The run ends
+  with a summary of what was linked and left out, totalled over a workspace:
+  `http client calls: 8, linked to a route: 4, not linked: 4 (synapse feedback
+  coverage lists why)` and `not indexed (not source code): sql (2 .sql files),
+  yaml (2 .yaml/.yml files)`. Only SQL, YAML that is not an OpenAPI spec,
+  Terraform, HCL, Razor views, shell and PowerShell files are counted there;
+  other files that are not read (JSON, HTML, images) are still not mentioned.
+- **Two index log counts that shared the name `client_edges` have their own
+  names**: `route_client_edges` on the `http bind` line and
+  `typed_client_edges` on the `workspace types linked` line. The gRPC line's
+  `client_callers` is now `client_type_callers`, since it counts calls on any
+  C# `*Client` type, and it says `no .proto service indexed in this repo` when
+  that is why nothing linked. Scripts that read these log fields need the new
+  names.
+- **`affected` prints the line of the use** (all languages).
+  `ItemsController.List L11 at L12` is declared on line 11 and names the
+  symbol on line 12; `at` is left out when both are the same line. `--json`
+  for `affected` and `dependencies` gains `at`, `code` and `in`, as the MCP
+  tools have. Limits: it is the first matching line in the declaration, read
+  from the file on disk, so it is missing when the use is not written by name
+  or `--root` is not the indexed repo; calls across HTTP have none.
+
 ### Added
 
+- **`--pick N` answers an ambiguous name in one more command**:
+  `synapse query affected Get --pick 2` uses the second candidate the query
+  listed. Works on `affected`, `dependencies` and `neighborhood`, not `path`.
+  The list can change after a re-index; the `seed=` line shows what was used.
+  An ambiguous name still prints its candidates and exits 0.
 - **`synapse mcp` counts its tool calls on your machine** (all languages).
   Per tool, `<data-dir>/usage.json` counts calls, answers, empty answers,
   answers for a picked match (several symbols matched, or none and the
@@ -33,13 +64,21 @@
   `--snippets`. `--no-open` prints the link instead of opening a browser.
   The summary never holds names, but GitHub issues are public.
 - **A C#-first multi-service bench fixture** (`bench/harness/fixture-iam`,
-  `tasks.iam.json`, 11 tasks; C#, JS, Python). Six members: a C# API, a C#
+  `tasks.iam.json`, 10 tasks; C#, JS, Python). Six members: a C# API, a C#
   client library, a C# BFF with overloaded and generic HTTP helpers, C#
   code that uses a client through `GetRequiredService<T>()` and a `using`
   alias, a JS UI and a Python client. Each task names the Jira issue that
-  should complete it. Baseline at 4d280c5, on the first 10 tasks: grep
-  10/10, Synapse 0/10
+  should complete it. Baseline at 4d280c5: grep 10/10, Synapse 0/10
   (`results/iam-baseline-4d280c5.json`).
+- **Two tasks and two members in the C#-first bench fixture**
+  (`fixture-iam`, now 12 tasks; C#): `orders`, an API that ships its own
+  client library, and `billing`, which calls it only through that library.
+  The fixture's commit changes to 3c4337c; results recorded at 1933eaf have
+  10 tasks.
+- **A URL-helper task in the C#-first bench fixture** (`fixture-iam`, now 13
+  tasks; C#): a shipments API and a client whose URLs come from helper
+  methods. The fixture's commit changes to 4c37aa6; results recorded at
+  3c4337c have 12 tasks.
 - **`bench/harness/report_to_fixture.py`** turns a shared
   `synapse-feedback.json` into a fixture skeleton: one stub file per
   distinct shape card, a README table and a `tasks.<report-id>.json` stub
@@ -57,6 +96,52 @@
 
 ### Fixed
 
+- **A client library in the repo of the service it calls now links to that
+  service's routes** (all languages with HTTP route and client extraction).
+  Such calls stayed unlinked with reason `own_member`, so
+  `query services --endpoint` showed no callers. Now, when no other member
+  serves the path, the call links with `match=own_member`, and the endpoint
+  also lists the code in other members that uses the library:
+  `billing:src/InvoiceJob.cs:10 InvoiceJob.RunAll via OrdersClient.ListAsync
+  [client_method]`. `affected` on the handler reaches the library and, with
+  `--depth 2`, its users. An index of one repo that holds both a service and
+  its callers links these calls too.
+  Limits: the path needs two specific literal segments. A call in test code
+  stays unlinked, and so does one that the matched route's own handler makes
+  (a gateway forwarding to an upstream that is not indexed). A service that
+  calls an unindexed upstream at the path of another of its own routes does
+  link, wrongly, to its own route. Users in other members are found through
+  resolved calls, which cross members in C# only, up to 4 calls deep inside
+  the library's repo; a file known only to use the client type is still listed
+  by `--consumers-of` alone.
+- **`query path` crosses HTTP calls** (all languages with HTTP linking).
+  `path InvoiceJob.RunAll OrdersController.List` found nothing, because the
+  walk stopped at the route. It now steps from the client call to the route
+  and to its handler: `consumes GET /api/v1/tenants/{}/orders`, then
+  `handled_by OrdersController.List`. A route whose handler is not linked (an
+  inline function) still ends the walk.
+- **`query services` no longer prints `calls=0` for a member that uses only a
+  client type.** `consumer calls=0 clients=IOrdersClient` is now
+  `consumer client_type_sites=1 clients=IOrdersClient`: one file uses the
+  client, and which route it calls is not known at that level. `--json` is
+  unchanged. A script that reads `calls=` from the text output needs updating.
+- **`path` says which argument was not found, and what to pass instead** (all
+  languages). A `repo://` URI that matched nothing printed only
+  `graph: not found`. It now starts with `<from>:` or `<to>:` and lists the
+  declarations of the same name. A URI or node ID may leave out the parameter
+  list: `repo://core/src/IItems.cs#method:IItems.All` finds
+  `IItems.All(string)`, and overloads are listed as candidates. When there is
+  no path, `path` says whether the other direction has one. The MCP tools
+  accept the shorter URIs too.
+- **`query services --endpoint` names routes at the same path with another
+  method** (all languages with route extraction). `--endpoint 'POST /items'`
+  with only a GET route printed `0 provider route(s)`; it now adds
+  `1 route at this path with another method:` and the route. `--json` has it
+  as `other_methods`. A route declared for every method (`app.all`) now counts
+  as a provider for any method.
+- **The coverage report labels Markdown and API spec files** (`Markdown docs`,
+  `OpenAPI`, `GraphQL`, `Protobuf`) instead of `other`, and lists files that
+  are not source code and were not read.
 - **C# client URLs returned by a helper method now link to their route**
   (C#). With `string Base(string t) => $"/api/v1/tenants/{t}"` and
   `string Items(string t) => $"{Base(t)}/items"`,

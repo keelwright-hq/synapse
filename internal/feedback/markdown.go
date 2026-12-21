@@ -12,7 +12,7 @@ var reasonText = map[string]string{
 	"dynamic_path":       "too few specific literal segments to pick a target (two by suffix; an absolute URL with one needs a member serving that exact path)",
 	"tie_members":        "two or more other members serve the path",
 	"tie_routes":         "one member serves the path with routes that tie",
-	"own_member":         "the caller's own member serves the path, so it is not inferred to another member",
+	"own_member":         "only the caller's own member serves the path, and the call is in test code, is made by that route's own handler, ties between routes, or has one specific literal",
 	"own_and_other":      "the caller's own member and another member both serve the path",
 	"same_origin_suffix": "root-relative call; its own member serves a longer path that ends with it (same-origin needs the exact path)",
 	"mock_only":          "only a route in test or mock code serves the path",
@@ -50,6 +50,9 @@ func WriteMarkdown(w io.Writer, rep *Report) error {
 		} else {
 			if len(m.Corpus.NoParser) > 0 {
 				p.f("**Not indexed (no parser):** %s\n\n", counts(m.Corpus.NoParser))
+			}
+			if len(m.Corpus.NotCode) > 0 {
+				p.f("**Not read (not source code):** %s\n\n", counts(m.Corpus.NotCode))
 			}
 			if len(m.Corpus.ParseErrors) > 0 {
 				p.f("**Files that failed (%d):**\n\n", len(m.Corpus.ParseErrors))

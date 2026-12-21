@@ -734,7 +734,8 @@ type PathResult struct {
 // edges in their own direction. A type may step into its members (a contains
 // hop, counted like any other), and the search also ends on any member of a
 // type target, so "A reaches Repository" means A reaches one of Repository's
-// methods. It never climbs from a member up to its owner type, which would
+// methods. A client call steps into the route it consumes and from there to the
+// route's handler (handled_by). It never climbs from a member up to its owner type, which would
 // turn "lives in the same type" into a path.
 func ShortestPath(store graph.Store, from, to graph.NodeID, maxDepth int) (PathResult, error) {
 	if maxDepth <= 0 {
@@ -805,6 +806,19 @@ func ShortestPath(store graph.Store, from, to graph.NodeID, maxDepth int) (PathR
 				}
 				for _, m := range nested {
 					edges = append(edges, graph.Edge{From: cur, To: m.ID, Type: parse.EdgeContains})
+				}
+			}
+			if n.Kind == parse.KindOperation && prev[cur].edge == string(parse.EdgeConsumes) {
+				// Across an API contract, as Dependencies does: from a route a
+				// client consumes to the code that handles it. Not from a
+				// route reached through its own handler, which would link two
+				// handlers of one operation.
+				impl, err := store.InEdges(cur, parse.EdgeImplements)
+				if err != nil {
+					return PathResult{}, err
+				}
+				for _, e := range impl {
+					edges = append(edges, graph.Edge{From: cur, To: e.From, Type: EdgeHandledBy})
 				}
 			}
 			sort.Slice(edges, func(i, j int) bool {

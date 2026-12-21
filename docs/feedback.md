@@ -42,8 +42,8 @@ Per member:
 
 | Section | Content |
 |---|---|
-| Files by language | File nodes in the graph |
-| Not indexed (no parser), files that failed | From the last `index` run (`index-stats.json` beside the graph). The step that failed, never the source |
+| Files by language | File nodes in the graph. Markdown and API specs are listed as `Markdown docs`, `OpenAPI`, `GraphQL` and `Protobuf` |
+| Not indexed (no parser), not read (not source code), files that failed | From the last `index` run (`index-stats.json` beside the graph). The step that failed, never the source |
 | Routes by language | Code routes, and routes in test or mock code |
 | Client call sites | Direct calls to an HTTP client, and calls through a wrapper function. Library names are not recorded yet |
 | Edges by kind | Out edges per kind |
@@ -75,7 +75,7 @@ counts those calls as `unknown_reindex`.
 | `dynamic_path` | Too few specific literal segments to pick a target. Suffix inference needs two; an absolute URL with one links only when one other member serves that exact path. The members with a route that ends with the path are named |
 | `tie_members` | Two or more other members serve the path |
 | `tie_routes` | One member serves it with routes that tie |
-| `own_member` | The call is not root-relative and its own member serves the path, so it is not inferred to another member |
+| `own_member` | Only the caller's own member serves the path, and the call is in test code, is made by that route's own handler, ties between routes, or has one specific literal |
 | `same_origin_suffix` | A root-relative call whose own member serves a longer path ending with it (`/orders/summary` against `/api/orders/summary`). Same-origin needs the exact path, and inference stops because its own member serves it |
 | `own_and_other` | The caller's own member and another one serve it |
 | `mock_only` | Only a route in test or mock code serves it |

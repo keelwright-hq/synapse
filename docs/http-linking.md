@@ -96,18 +96,31 @@ parameters go. A URL is read as *base + tail*:
 - A root-relative URL with no base (`fetch('/api/users')`,
   `` fetch(`/api/users/${id}`) ``) is *same-origin*: it goes to whatever served
   the caller. Protocol-relative (`//host/x`) and absolute URLs are not.
-
-In C#, the index also fills in two parts that the calling file can't show.
-Such a call is matched by path suffix, never as same-origin:
-
-- **A constant in another file:** `$"{Routes.ItemsBase}/{t}/items"`, with
-  `Routes.ItemsBase = "/api/v1/tenants"`. Only names that start with an
-  uppercase letter are tried.
-- **A helper method that returns the URL:** `_paths.Items(t)`, with
-  `string Items(string t) => $"{Base(t)}/items"`. The helper returns a
-  `string` or `Uri` from one expression or a single `return`, and may call
-  other helpers (up to 5 deep). Literal arguments are filled in. Through an
-  interface, the implementations must agree.
+- A path with no scheme and no leading `/` (`fetch('api/v1/admin/users')`,
+  `` api.get(`api/v1/users/${name}`) ``, `httpx.Client(base_url=...)` then
+  `client.get(f"api/v1/users/{n}")`) is read under `/` with no origin, in
+  JS/TS, Python and C#. It is matched by suffix only, never as same-origin,
+  since a page-relative URL depends on the page. It needs two literal
+  segments (`users` and `users/{}` are not read); `./x`, `../x`, `?q`, `#x`,
+  `mailto:` and static files (`.html`, `.js`, `.css`, images) are not calls.
+  A relative literal passed to a wrapper counts only when the callee looks
+  like a request (`get`, `fetch`, `request`, `api`, ...).
+- C#: a constant declared in another file (`$"{Routes.ItemsBase}/{t}/items"`,
+  `$"{_baseUrl}{Paths.TenantPrefix}{t}/items/count"`, or one in the middle of
+  a path) is filled in by the index from the constant the method references,
+  picked the same way `query affected <Constant>` finds its users. Only names
+  that start with an uppercase letter are tried (`ItemsBase`, `ITEMS_BASE`).
+  The value must be a path (`/api/v1` or `api/v1`); the call is then matched
+  by suffix. A constant in another workspace member, one whose value has a
+  scheme, a query or a space, one that is computed, or one after a leading
+  parameter is not filled in, and the call is read as before: the name is
+  its base token.
+- C#: a URL returned by a helper method (`_paths.Items(t)`, with
+  `string Items(string t) => $"{Base(t)}/items"`) is evaluated by the index.
+  The helper returns a `string` or `Uri` from one expression or a single
+  `return`, and may call other helpers (up to 5 deep). Literal arguments are
+  filled in. Through an interface, the implementations must agree. The call
+  is matched by suffix.
 
 Normalizers such as `BASE.replace(/\/api$/, '')` are never evaluated, because
 only the tail is matched.
@@ -144,10 +157,17 @@ Calls are matched by the binder, in `synapse index` (one repo) and
      member has a route at that whole path. That edge has `match=whole_path`.
      A third-party URL whose whole path equals one member's route exactly
      would link too.
-   - Exactly one other member must have a match.
-   - If the caller's own member also matches (a test calling its own API), the
-     call is not linked.
-   - The edge has `provenance=INFERRED`, `match=path_suffix`.
+   - Exactly one member must have a match.
+   - If the caller's own member and another member both match, the call is not
+     linked.
+   - If only the caller's own member matches, the call links to it with
+     `match=own_member`: a client library in the repo of the service it calls.
+     A call in test code does not link, nor does one that the matched route's
+     own handler makes (a gateway forwarding to an upstream that is not
+     indexed). It always needs two specific segments, also for an absolute
+     URL.
+   - The edge has `provenance=INFERRED` and, for another member's route,
+     `match=path_suffix`.
 
 A route matches when its path ends with the tail, segment by segment. A
 literal in the call matches the same literal or a route parameter
@@ -195,7 +215,7 @@ member-level dependency:
 
 ```
 edge calls 1 member(s)
-  people calls=0 clients=AddPeopleClient,IPeopleClient
+  people client_type_sites=2 clients=AddPeopleClient,IPeopleClient
     src/PeopleRepository.cs:6 PeopleRepository -> via IPeopleClient [client_type]
     src/Program.cs Program -> via AddPeopleClient [client_type]
 ```
@@ -238,6 +258,15 @@ some of its calls reach a path that only a mock serves. `--endpoint
 member included), and, as unlinked callers, call sites whose path matches but
 that are linked to no route: the provider is not indexed (Ruby, for one, has
 no route extraction yet), only a mock serves it, or the call was ambiguous.
+When no provider serves the method asked for, routes at the same path with
+another method are listed (`other_methods` in `--json`). A route declared for
+every method (Express `app.all`) serves any method.
+`--endpoint` also lists code in other members that calls the route through a
+client method in the route's own member (`match=client_method`,
+`via OrdersClient.ListAsync`). This needs resolved calls between members,
+which exist for C# only.
+
+`path` steps from a client call to the route and its handler (`handled_by`).
 
 In workspace mode, `affected` and `dependencies` open every member. `--repo`
 only says which member the seed is in. Results print as `repo:path`.
@@ -253,10 +282,9 @@ These are not linked:
   it is taken for a mock. `--include-test-routes` links it again.
 
 - Base URLs or paths built in another file: a constant imported from another
-  module (except in C#, see [What is extracted](#what-is-extracted)), or a `base` key looked up in a map of
-  base URLs.
-- C# constants in another workspace member, computed ones, and ones whose
-  value has a scheme, a query or a space.
+  module (C# constants are filled in, see
+  [What is extracted](#what-is-extracted)), or a `base` key looked up in a
+  map of base URLs.
 - C# URL helpers with several returns or a reassigned variable, helper
   properties and extension methods, calls with named, `ref` or `params`
   arguments, helpers in another workspace member, and helpers that return a
@@ -302,7 +330,8 @@ Generated clients have their own limits:
 
 - The link is to the service, not to a route: `query services --endpoint`
   does not list these files, and `affected` from a route handler does not
-  reach them.
+  reach them, unless the client's source is indexed in the service's member
+  and its call links to the route.
 - `http.clients` names are written by hand, so a renamed client needs the
   list updated. A name listed by two members is a config error.
 - Names are matched as bare names (`Acme.People.IPeopleClient` and

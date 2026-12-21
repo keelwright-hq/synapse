@@ -33,6 +33,9 @@ type ServiceSite struct {
 	// Client names the client types or methods (match client_type) the
 	// file uses, comma-separated, from the target's http.clients.
 	Client string `json:"client,omitempty"`
+	// Via (match client_method, EndpointServices only) is the client method
+	// in the target member that the site calls and that calls the route.
+	Via string `json:"via,omitempty"`
 	// Event, Handler and HandlerFile describe a message link (a triggers
 	// edge between members: MediatR Send/Publish or an event-bus event):
 	// the message types, the handler symbol and the file declaring it.
@@ -404,11 +407,14 @@ func ResolveSeedInRepo(store graph.Store, repo, query string) (graph.NodeID, err
 		return ResolveSeed(store, query)
 	}
 	id, err := ResolveSeed(repoOnly{Store: store, ri: ri, repo: repo}, query)
+	if m := repoOfURI(query); err != nil && m != "" && m != repo {
+		return "", fmt.Errorf("%w: %q is in member %q, but --repo is %q; drop --repo", graph.ErrNotFound, query, m, repo)
+	}
 	if err != nil {
 		return "", err
 	}
 	if _, err := ri.GetNodeInRepo(repo, id); err != nil {
-		return "", err
+		return "", fmt.Errorf("symbol %q in member %q: %w", query, repo, err)
 	}
 	return id, nil
 }

@@ -124,6 +124,25 @@ func (b *builder) lang(p string) string {
 	return ""
 }
 
+// fileLabel names an indexed file's language, or for a file no language
+// parser read, what it was indexed as.
+func (b *builder) fileLabel(p string) string {
+	if l := b.lang(p); l != "" {
+		return langLabel(l)
+	}
+	switch strings.ToLower(filepath.Ext(p)) {
+	case ".md", ".markdown":
+		return "Markdown docs"
+	case ".yaml", ".yml", ".json":
+		return "OpenAPI"
+	case ".graphql", ".gql", ".graphqls":
+		return "GraphQL"
+	case ".proto":
+		return "Protobuf"
+	}
+	return langLabel("")
+}
+
 func (b *builder) where(member, p string, line int) string {
 	w := b.r.file(member, p)
 	if line > 0 {
@@ -179,7 +198,7 @@ func (b *builder) member(m Member) (MemberReport, error) {
 		}
 		switch n.Kind {
 		case parse.KindFile:
-			files[langLabel(b.lang(n.Path))]++
+			files[b.fileLabel(n.Path)]++
 		case parse.KindOperation:
 			if n.Props["source"] == "code" {
 				if n.Props["unmounted"] == "1" {
@@ -247,6 +266,9 @@ func (b *builder) member(m Member) (MemberReport, error) {
 		mr.Corpus.StatsSaved = true
 		for _, u := range m.Stats.Unsupported {
 			mr.Corpus.NoParser = append(mr.Corpus.NoParser, Count{Name: u.Lang, Count: u.Files})
+		}
+		for _, u := range m.Stats.NotCode {
+			mr.Corpus.NotCode = append(mr.Corpus.NotCode, Count{Name: u.Lang, Count: u.Files})
 		}
 		for _, fe := range m.Stats.FileErrors {
 			op := fe.Op

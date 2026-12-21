@@ -127,10 +127,14 @@ type Corpus struct {
 	Files []Count `json:"files_by_language"`
 	// NoParser lists languages Synapse has no parser for.
 	NoParser []Count `json:"no_parser,omitempty"`
+	// NotCode lists files that are not source code and were not read (SQL,
+	// YAML, Terraform, Razor views, scripts).
+	NotCode []Count `json:"not_code,omitempty"`
 	// ParseErrors lists files that failed, with the failing step only.
 	ParseErrors []Card `json:"parse_errors,omitempty"`
 	// StatsSaved is false when the last index run was made by a Synapse
-	// that did not save its stats: NoParser and ParseErrors are then unknown.
+	// that did not save its stats: NoParser, NotCode and
+	// ParseErrors are then unknown.
 	StatsSaved bool `json:"stats_saved"`
 }
 

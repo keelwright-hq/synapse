@@ -7,12 +7,12 @@ code are invented; nothing comes from the testers' repos.
 - `catalog`: a C# ASP.NET Core API. `ItemsController` serves
   `/api/v1/tenants/{tenant}/items` (list, `{id}`, `count`) and calls
   `IItemRepository`; `UsersController` serves `/api/v1/users`, and
-  `OrdersController` serves `/api/v1/tenants/{tenant}/orders`.
+  `ShipmentsController` serves `/api/v1/tenants/{tenant}/shipments`.
 - `clients`: a C# client library. `DirectClient` builds the items path from a
   same-file constant, from `Routes.ItemsBase` in another file, and from a path
   with no leading `/`. `ItemsClient` implements `IItemsClient`.
-  `OrdersClient` passes URLs returned by `OrderPaths`, whose methods call
-  each other.
+  `ShipmentsClient` passes URLs returned by `ShipmentPaths`, whose methods
+  call each other.
 - `gateway`: a C# BFF. `ApiHttp` has a generic and a plain `GetJsonAsync`
   overload and two `PostJsonAsync` overloads that differ after optional
   parameters. `CatalogGateway` calls them with
@@ -24,6 +24,9 @@ code are invented; nothing comes from the testers' repos.
   `GetRequiredService<IItemsClient>()` locals and through
   `using Items = Brightwater.Clients.IItemsClient;`.
 - `reports`: a Python `httpx.Client(base_url=...)` that calls relative paths.
+- `orders`: a C# API at `/api/v1/tenants/{tenant}/orders` that ships its own
+  client library (`client/OrdersClient.cs`).
+- `billing`: C# code that calls the orders API only through `IOrdersClient`.
 
 No member declares `base_env`, so every client call can only be linked by path
 inference.

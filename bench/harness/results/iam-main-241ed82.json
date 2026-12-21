@@ -1,6 +1,6 @@
 {
  "repo": "iam",
- "repo_commit": "e6cbb16",
+ "repo_commit": "3c4337c",
  "token_estimate": "ceil(characters / 4); command text + full stdout/stderr",
  "tasks": [
   {
@@ -502,35 +502,35 @@
    }
   },
   {
-   "id": "iam-url-helper-methods",
-   "question": "Which functions call GET /api/v1/tenants/{tenant}/orders? They pass a URL returned by a helper method that calls another helper. The calls for one order do not count.",
+   "id": "iam-own-client-callers",
+   "question": "Which functions call GET /api/v1/tenants/{tenant}/orders, including code in other services that goes through the orders client library? The order-by-id call does not.",
    "approaches": {
     "grep": {
      "steps": [
       {
-       "command": "grep -rn -F '/orders' --include='*.cs' .",
+       "command": "grep -rn -E '/orders\"|=> ListAsync\\(' --include='*.cs' orders",
        "exit": 0,
-       "output_bytes": 189,
-       "output_lines": 2
+       "output_bytes": 323,
+       "output_lines": 3
       },
       {
-       "command": "grep -rn -B 2 -F '.Orders(' --include='*.cs' .",
+       "command": "grep -rn -E '_orders\\.(ListAsync|FirstAsync)' --include='*.cs' billing",
        "exit": 0,
-       "output_bytes": 460,
-       "output_lines": 6
+       "output_bytes": 213,
+       "output_lines": 2
       }
      ],
      "tool_calls": 2,
-     "chars_read": 737,
-     "est_tokens": 185,
-     "found": 2,
-     "expected": 2,
+     "chars_read": 669,
+     "est_tokens": 168,
+     "found": 3,
+     "expected": 3,
      "missing": [],
      "complete": true,
      "wrong": 0,
      "wrong_items": [],
      "fallback_to_grep": false,
-     "est_tokens_to_answer": 185,
+     "est_tokens_to_answer": 168,
      "tool_calls_to_answer": 2
     },
     "synapse": {
@@ -538,43 +538,107 @@
       {
        "command": "{syn} query services --endpoint 'GET /api/v1/tenants/{tenant}/orders'",
        "exit": 0,
-       "output_bytes": 427,
+       "output_bytes": 368,
        "output_lines": 6
       }
      ],
      "tool_calls": 1,
-     "chars_read": 497,
-     "est_tokens": 125,
+     "chars_read": 438,
+     "est_tokens": 110,
+     "found": 1,
+     "expected": 3,
+     "missing": [
+      "RunAll",
+      "RunFirst"
+     ],
+     "complete": false,
+     "wrong": 0,
+     "wrong_items": [],
+     "fallback_to_grep": true,
+     "est_tokens_to_answer": 278,
+     "tool_calls_to_answer": 3
+    }
+   }
+  },
+  {
+   "id": "iam-own-client-path",
+   "question": "How does InvoiceJob.RunOne in billing reach OrdersController.Get? Name the client method and the route between them.",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -n '_orders\\.' billing/src/InvoiceJob.cs",
+       "exit": 0,
+       "output_bytes": 254,
+       "output_lines": 3
+      },
+      {
+       "command": "grep -n -F 'orders/{id}' orders/client/OrdersClient.cs",
+       "exit": 0,
+       "output_bytes": 128,
+       "output_lines": 1
+      },
+      {
+       "command": "grep -n -E 'Route|HttpGet|IActionResult' orders/src/OrdersController.cs",
+       "exit": 0,
+       "output_bytes": 303,
+       "output_lines": 6
+      }
+     ],
+     "tool_calls": 3,
+     "chars_read": 858,
+     "est_tokens": 215,
      "found": 2,
      "expected": 2,
      "missing": [],
      "complete": true,
-     "wrong": 0,
-     "wrong_items": [],
      "fallback_to_grep": false,
-     "est_tokens_to_answer": 125,
-     "tool_calls_to_answer": 1
+     "est_tokens_to_answer": 215,
+     "tool_calls_to_answer": 3
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query path InvoiceJob.RunOne OrdersController.Get",
+       "exit": 1,
+       "output_bytes": 184,
+       "output_lines": 1
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 240,
+     "est_tokens": 60,
+     "found": 0,
+     "expected": 2,
+     "missing": [
+      "OrdersClient.GetAsync",
+      "/orders/{}"
+     ],
+     "complete": false,
+     "fallback_to_grep": true,
+     "est_tokens_to_answer": 275,
+     "tool_calls_to_answer": 4
     }
    }
   }
  ],
  "totals": {
   "grep": {
-   "est_tokens": 1483,
-   "est_tokens_to_answer": 1483,
-   "tool_calls_to_answer": 12,
-   "tasks_complete": 11,
-   "items_found": 29,
-   "items_expected": 29,
+   "est_tokens": 1681,
+   "est_tokens_to_answer": 1681,
+   "tool_calls_to_answer": 15,
+   "tasks_complete": 12,
+   "items_found": 32,
+   "items_expected": 32,
    "items_wrong": 0
   },
   "synapse": {
-   "est_tokens": 1582,
-   "est_tokens_to_answer": 1582,
-   "tool_calls_to_answer": 16,
-   "tasks_complete": 11,
-   "items_found": 29,
-   "items_expected": 29,
+   "est_tokens": 1627,
+   "est_tokens_to_answer": 2010,
+   "tool_calls_to_answer": 22,
+   "tasks_complete": 10,
+   "items_found": 28,
+   "items_expected": 32,
    "items_wrong": 0
   }
  }
