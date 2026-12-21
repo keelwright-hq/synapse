@@ -147,6 +147,25 @@ func (cm *csWorkspaceMember) sees(path, ns string) bool {
 	return false
 }
 
+// seesType reports whether code in file path can name a type called name
+// declared in the namespaces nss (none: the global namespace) without
+// qualifying it. A `using Alias = Ns.Type;` in the file makes uses of the
+// alias name Ns.Type and no other type of that name.
+func (cm *csWorkspaceMember) seesType(path, name string, nss []string) bool {
+	if cm.scope.pinned(path, name) {
+		return cm.scope.rank(path, name, nss) < csRankHidden
+	}
+	if len(nss) == 0 {
+		return true
+	}
+	for _, ns := range nss {
+		if cm.sees(path, ns) || containsString(cm.usings[path], ns+"."+name) || containsString(cm.globalUsings, ns+"."+name) {
+			return true
+		}
+	}
+	return false
+}
+
 type remoteType struct {
 	member *csWorkspaceMember
 	node   graph.Node
@@ -186,8 +205,15 @@ func LinkWorkspaceTypes(members []WorkspaceMember, overlay graph.Store) (Workspa
 	}
 
 	resolve := func(cm *csWorkspaceMember, path, name string) (remoteType, bool) {
-		if name == "" || len(cm.types[name]) > 0 {
+		if name == "" {
 			return remoteType{}, false
+		}
+		for _, t := range cm.types[name] {
+			// The member's own type of that name wins, unless a using
+			// alias in the file names a type in another namespace.
+			if !cm.scope.pinned(path, name) || cm.seesType(path, name, cm.namespaces[t.Path]) {
+				return remoteType{}, false
+			}
 		}
 		var hits []remoteType
 		for _, other := range cms {
@@ -195,14 +221,7 @@ func LinkWorkspaceTypes(members []WorkspaceMember, overlay graph.Store) (Workspa
 				continue
 			}
 			for _, t := range other.types[name] {
-				nss := other.namespaces[t.Path]
-				visible := len(nss) == 0
-				for _, ns := range nss {
-					if cm.sees(path, ns) {
-						visible = true
-					}
-				}
-				if visible {
+				if cm.seesType(path, name, other.namespaces[t.Path]) {
 					hits = append(hits, remoteType{member: other, node: t})
 				}
 			}
@@ -643,12 +662,9 @@ func remoteFactoryLocals(cm *csWorkspaceMember, caller graph.Node, argLists map[
 func (cm *csWorkspaceMember) declaredType(path, name string) (remoteType, bool) {
 	var hits []graph.Node
 	for _, t := range cm.types[name] {
-		nss := cm.namespaces[t.Path]
-		visible := len(nss) == 0 || len(cm.types[name]) == 1
-		for _, ns := range nss {
-			if cm.sees(path, ns) {
-				visible = true
-			}
+		visible := cm.seesType(path, name, cm.namespaces[t.Path])
+		if !cm.scope.pinned(path, name) && len(cm.types[name]) == 1 {
+			visible = true
 		}
 		if visible {
 			hits = append(hits, t)

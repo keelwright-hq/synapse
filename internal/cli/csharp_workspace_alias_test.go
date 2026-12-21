@@ -1,0 +1,72 @@
+package cli_test
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// SYN-174 follow-up: a `using Items = Lib.Clients.IItemsClient;` alias in one
+// workspace member linked nothing to the type another member declares,
+// because cross-member visibility looked only at namespace usings.
+func TestWorkspaceCSharpUsingAliasAcrossMembers(t *testing.T) {
+	ws := t.TempDir()
+	files := map[string]string{
+		"synapse.yaml": "version: 1\nrepos:\n  - name: lib\n    path: lib\n  - name: app\n    path: app\n",
+		"lib/src/IItemsClient.cs": `namespace Lib.Clients;
+public interface IItemsClient { object Fetch(); }
+`,
+		// The app member declares its own IItemsClient in its own namespace:
+		// the alias still means the library's.
+		"app/src/Own.cs": `namespace App;
+public interface IItemsClient { object Fetch(); }
+public class W
+{
+    private readonly IItemsClient _own;
+    public object Run() => _own.Fetch();
+}
+`,
+		"app/src/U.cs": `using Items = Lib.Clients.IItemsClient;
+namespace App;
+public class U
+{
+    private readonly Items _i;
+    public U(Items i) { _i = i; }
+    public object Run() => _i.Fetch();
+}
+`,
+		"app/src/V.cs": `namespace App
+{
+    using Other = global::Lib.Clients.IItemsClient;
+    public class V
+    {
+        private readonly Other _o;
+        public object Run() => _o.Fetch();
+    }
+}
+`,
+	}
+	for rel, src := range files {
+		p := filepath.Join(ws, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	yaml := filepath.Join(ws, "synapse.yaml")
+	data := t.TempDir()
+	runCLI(t, "index", "--workspace", yaml, "--data-dir", data)
+
+	check := func(sym string, want ...string) {
+		t.Helper()
+		if got := affectedSymbols(t, yaml, data, sym); strings.Join(got, "\n") != strings.Join(want, "\n") {
+			t.Errorf("affected %s:\n%s\nwant:\n%s", sym, strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+	}
+	check("repo://lib/src/IItemsClient.cs#method:IItemsClient.Fetch()", "app U.Run", "app V.Run")
+	check("repo://app/src/Own.cs#method:IItemsClient.Fetch()", "app W.Run")
+	check("repo://lib/src/IItemsClient.cs#type:IItemsClient", "app U", "app U.Run", "app U.U", "app V", "app V.Run")
+}

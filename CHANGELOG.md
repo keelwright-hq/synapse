@@ -56,6 +56,14 @@
 
 ### Fixed
 
+- **C# `using` aliases now link across workspace members** (C#). With
+  `synapse index --workspace`, `using Items = Lib.Clients.IItemsClient;` in
+  one member linked nothing to the `IItemsClient` another member declares:
+  `affected IItemsClient` missed the files that use the alias. Now the
+  alias's uses and calls through it (`_i.Fetch()`) link to the other
+  member's type, also when the file's own member declares a type of the
+  same name in another namespace. The next `synapse index` applies it;
+  unchanged files are not re-parsed.
 - **C# client URLs built from a constant in another file now link to their
   route** (C#). `_http.GetStringAsync($"{Routes.ItemsBase}/{t}/items")`, with
   `Routes.ItemsBase = "/api/v1/tenants"` declared in another file, links to
