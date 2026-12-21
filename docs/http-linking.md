@@ -97,6 +97,18 @@ parameters go. A URL is read as *base + tail*:
   `` fetch(`/api/users/${id}`) ``) is *same-origin*: it goes to whatever served
   the caller. Protocol-relative (`//host/x`) and absolute URLs are not.
 
+In C#, the index also fills in two parts that the calling file can't show.
+Such a call is matched by path suffix, never as same-origin:
+
+- **A constant in another file:** `$"{Routes.ItemsBase}/{t}/items"`, with
+  `Routes.ItemsBase = "/api/v1/tenants"`. Only names that start with an
+  uppercase letter are tried.
+- **A helper method that returns the URL:** `_paths.Items(t)`, with
+  `string Items(string t) => $"{Base(t)}/items"`. The helper returns a
+  `string` or `Uri` from one expression or a single `return`, and may call
+  other helpers (up to 5 deep). Literal arguments are filled in. Through an
+  interface, the implementations must agree.
+
 Normalizers such as `BASE.replace(/\/api$/, '')` are never evaluated, because
 only the tail is matched.
 
@@ -241,7 +253,15 @@ These are not linked:
   it is taken for a mock. `--include-test-routes` links it again.
 
 - Base URLs or paths built in another file: a constant imported from another
-  module, or a `base` key looked up in a map of base URLs.
+  module (except in C#, see [What is extracted](#what-is-extracted)), or a `base` key looked up in a map of
+  base URLs.
+- C# constants in another workspace member, computed ones, and ones whose
+  value has a scheme, a query or a space.
+- C# URL helpers with several returns or a reassigned variable, helper
+  properties and extension methods, calls with named, `ref` or `params`
+  arguments, helpers in another workspace member, and helpers that return a
+  full `https://` URL. When one method calls two same-named helpers through
+  fields of different types and they give different URLs, neither call links.
 - Base URLs taken from request headers or other runtime input.
 - Pub/Sub push subscriptions and scheduler jobs that call routes.
 - gRPC and GraphQL clients without spec files ([openapi.md](openapi.md),
