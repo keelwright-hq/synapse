@@ -92,15 +92,25 @@ func (b *builder) setProp(id graph.NodeID, key, value string) {
 // dropListValues removes values from a comma-separated list prop added with
 // addListProp.
 func (b *builder) dropListValues(id graph.NodeID, key string, drop map[string]bool) {
+	if len(drop) == 0 {
+		return
+	}
+	b.dropListValuesFunc(id, key, func(v string) bool {
+		// pkg.Name is dropped too when pkg is a declared local (t.name).
+		qual, _, _ := strings.Cut(v, ".")
+		return drop[v] || drop[qual]
+	})
+}
+
+// dropListValuesFunc removes the values drop accepts from a list prop.
+func (b *builder) dropListValuesFunc(id graph.NodeID, key string, drop func(string) bool) {
 	node, ok := b.nodes[id]
-	if !ok || len(drop) == 0 || node.Props[key] == "" {
+	if !ok || node.Props[key] == "" {
 		return
 	}
 	var keep []string
 	for _, v := range strings.Split(node.Props[key], ",") {
-		// pkg.Name is dropped too when pkg is a declared local (t.name).
-		qual, _, _ := strings.Cut(v, ".")
-		if drop[v] || drop[qual] {
+		if drop(v) {
 			if seen := b.lists[id][key]; seen != nil {
 				delete(seen, v)
 			}

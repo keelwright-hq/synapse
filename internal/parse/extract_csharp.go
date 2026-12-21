@@ -148,6 +148,9 @@ func walkCSharp(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 			declared := csharpDeclaredNames(b, n)
 			b.dropListValues(id, PropConstRefs, declared)
 			b.dropListValues(id, PropNameofRefs, declared)
+			// Likewise `Run(load)` with a local named load is not a method.
+			// `load.Start` stays: the index looks up the local's type.
+			b.dropListValuesFunc(id, PropMethodGroups, func(v string) bool { return declared[v] })
 			return
 		}
 
@@ -177,6 +180,11 @@ func walkCSharp(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 		// enclosing method they could shadow a same-named local.
 		if n.Kind() != "parameter" || !inCSharpLambda(n) {
 			recordCSharpVarType(b, ownerOr(current, module), field(n, "name"), field(n, "type"), nil)
+		}
+
+	case "argument":
+		if name := csharpMethodGroupArg(b, n); name != "" {
+			b.addListProp(ownerOr(current, module), PropMethodGroups, name)
 		}
 
 	case "generic_name":
@@ -1082,6 +1090,72 @@ func csharpReturnName(b *builder, ret *tree_sitter.Node, tparams []string) strin
 		}
 	}
 	return one(ret)
+}
+
+// csharpMethodGroupArg returns the name an argument passes when it may be a
+// method group: `Load`, `this.Load`, `_client.Find`, `this._client.Find` or
+// `Parser.Parse`, without type arguments. Longer receiver chains, `ref` and
+// `out` arguments and indexer arguments give "". So does a member declared in
+// this file only as a property or field.
+func csharpMethodGroupArg(b *builder, a *tree_sitter.Node) string {
+	if p := a.Parent(); p == nil || p.Kind() != "argument_list" {
+		return ""
+	}
+	for i := uint(0); i < a.ChildCount(); i++ {
+		if c := a.Child(i); c != nil {
+			switch c.Kind() {
+			case "ref", "out", "in":
+				return ""
+			}
+		}
+	}
+	if a.NamedChildCount() == 0 {
+		return ""
+	}
+	// The last child is the value: `fn: _client.Find` names the parameter first.
+	e := a.NamedChild(a.NamedChildCount() - 1)
+	for e != nil {
+		if e.Kind() == "parenthesized_expression" && e.NamedChildCount() == 1 {
+			e = e.NamedChild(0)
+		} else if e.Kind() == "cast_expression" {
+			e = field(e, "value")
+		} else {
+			break
+		}
+	}
+	if e == nil {
+		return ""
+	}
+	var name string
+	switch e.Kind() {
+	case "identifier", "generic_name":
+		name = b.text(e)
+	case "member_access_expression":
+		recv := field(e, "expression")
+		if recv == nil || recv.Kind() == "invocation_expression" {
+			return "" // `Get().Find`: calleeName would read it as Get.Find
+		}
+		name = calleeName(b, e)
+	default:
+		return ""
+	}
+	name = csharpStripTypeArgs(name)
+	segs := strings.Split(strings.TrimPrefix(name, "this."), ".")
+	if len(segs) > 2 || strings.ContainsAny(name, ",() \t\r\n") {
+		return ""
+	}
+	for _, s := range segs {
+		if s == "" || s == "_" {
+			return ""
+		}
+	}
+	if m := segs[len(segs)-1]; b.csMembers[m] && !b.csMethods[m] {
+		return ""
+	}
+	if len(segs) == 2 && !strings.HasPrefix(name, "this.") && !b.csMembers[segs[0]] {
+		return b.csAlias(segs[0]) + "." + segs[1]
+	}
+	return name
 }
 
 // csharpArgKinds describes each argument for overload resolution: a literal

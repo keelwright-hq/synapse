@@ -96,6 +96,22 @@
 
 ### Fixed
 
+- **A C# method passed as an argument links to that method** (C#).
+  `Execute(_client.FindUserAsync, name)` made no edge, so `affected
+  UsersClient.FindUserAsync` missed the caller. It now lists it as
+  `[calls_method_group] Lookup.ByGroup L8`: the caller hands the method over
+  and does not call it by name. Covers a field, property, parameter or typed
+  local as receiver (also when its type is in another workspace member), a
+  method of the caller's own or base type (`items.Select(ToDto)`,
+  `app.MapGet("/items", GetItems)`), and a static method of a type in the same
+  repo (`Parser.Parse`). An interface method also reaches its implementations.
+  A property or field in the same position links nothing. When the method has
+  overloads, each is linked as `calls_tied_overload`.
+  Not handled yet: method groups outside an argument list
+  (`Changed += OnChanged`, `Func<string, int> f = Parse;`), inside `? :` or
+  `??`, through a chain (`a.B.Find`), in a field initializer, on `base`, a
+  static method of a type in another member, and Moq `Setup(x => x.Find())`.
+  Existing indexes re-parse every file once on the next `synapse index`.
 - **A client library in the repo of the service it calls now links to that
   service's routes** (all languages with HTTP route and client extraction).
   Such calls stayed unlinked with reason `own_member`, so
@@ -248,9 +264,8 @@
   `var c = sp.GetRequiredService<IItems>(); c.List()` now links to
   `IItems.List` and its implementations, as does a repo method like
   `T Get<T>()`. Also across workspace members, including a lookup through a
-  member chain such as `ctx.RequestServices.GetRequiredService<IItems>()`. Not handled yet: method
-  groups as arguments, named arguments, and lookups with more than one type
-  argument.
+  member chain such as `ctx.RequestServices.GetRequiredService<IItems>()`. Not handled yet: named
+  arguments, and lookups with more than one type argument.
 
 ## v0.6.2
 

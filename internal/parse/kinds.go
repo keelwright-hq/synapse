@@ -126,8 +126,16 @@ const (
 	// PropMatch on a calls edge says how the target was picked.
 	// MatchTiedOverload: the C# call fits several overloads of one method
 	// equally well, and is linked to each of them.
+	// MatchMethodGroup: the C# method is passed as an argument
+	// (`Execute(_client.FindAsync, id)`), not called by name.
 	PropMatch         = "match"
 	MatchTiedOverload = "tied_overload"
+	MatchMethodGroup  = "method_group"
+	// PropMethodGroups lists the arguments of a C# caller that may name a
+	// method: `_client.FindAsync`, `this.Load`, `Parser.Parse`, `Load`. Most
+	// are properties or fields; the index links only those that name a
+	// method on the receiver's type.
+	PropMethodGroups = "method_groups"
 	// PropExternal is "1" on a type node made for a C# type the code uses but
 	// no indexed file declares (an interface from a NuGet package), so
 	// `affected IPeopleClient` lists its users. It has no path.
