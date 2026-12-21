@@ -4,6 +4,40 @@
 
 ### Added
 
+- **`synapse mcp` counts its tool calls on your machine** (all languages).
+  Per tool, `<data-dir>/usage.json` counts calls, answers, empty answers,
+  answers for a picked match (several symbols matched, or none and the
+  closest declaration was used), errors by kind (`error_not_found`,
+  `error_ambiguous`, `error_no_path`, `error_args`, `error_other`), answer
+  sizes in characters, and whether the agent's next Synapse call within 5
+  minutes after an error was the same tool, another Synapse tool, or none.
+  It records no query text, names or paths, and sends nothing.
+  `synapse feedback coverage` adds an "Agent tool calls" section from it,
+  and `synapse feedback usage` prints it (`--reset` deletes it). A row
+  reads like `| affected | 12 | 7 | 1 | 1 | 3 | 0 (0) | 0 | 3 |`: 3 errors,
+  none followed by another Synapse call.
+  Turn it off with `synapse mcp --no-usage` or `SYNAPSE_USAGE=off`, and
+  leave it out of a report with `feedback coverage --no-usage`. Limits: the
+  server sees only Synapse calls, so "none" means the agent used another
+  tool (such as Grep) or stopped, and it cannot tell which. An answer for a
+  picked match counts as picked even when it is empty.
+- **`synapse feedback share` sends a coverage report to the maintainers
+  through a GitHub issue form.** It prints the path of
+  `synapse-feedback.json` to attach (GitHub's upload field does not take
+  `.md`) and of `synapse-feedback.md` to read first, then opens the new-issue page of
+  keelwright-hq/synapse with the feedback form and a one-line summary
+  filled in, for example `Synapse v0.6.2, darwin/arm64; languages: C#, TS;
+  3 member(s); 14 of 52 client calls linked to no route`. You attach the
+  file yourself, or email it. Synapse uploads nothing, and nothing is sent
+  until you submit. It warns when the report was made with `--names` or
+  `--snippets`. `--no-open` prints the link instead of opening a browser.
+  The summary never holds names, but GitHub issues are public.
+- **`bench/harness/report_to_fixture.py`** turns a shared
+  `synapse-feedback.json` into a fixture skeleton: one stub file per
+  distinct shape card, a README table and a `tasks.<report-id>.json` stub
+  for `run.py`. A person still writes the synthetic code and the tasks.
+  It never copies `--snippets` lines and refuses a `--names` report unless
+  `--allow-names` is passed.
 - **A pinned Bitwarden agent bench** (`bench/harness`, C#).
   `tasks.bitwarden.json` has 10 tasks on bitwarden/server at 416c90a, and
   `make_bitwarden_fixture.sh` fetches that commit with one workspace member per

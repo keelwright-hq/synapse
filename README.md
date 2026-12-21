@@ -176,6 +176,11 @@ runs. If you indexed from outside the repo or used a custom `--data-dir`, pass
 the same `--data-dir` (or `--root`) to subsequent `query`, `otel`, `graph`, and
 `mcp` commands.
 
+`synapse mcp` counts its tool calls (tool name, outcome, answer size; no
+queries, names or paths) in `<data-dir>/usage.json` and sends them nowhere.
+Turn it off with `--no-usage` or `SYNAPSE_USAGE=off`; see
+[docs/feedback.md](docs/feedback.md#agent-tool-calls).
+
 `affected`, `dependencies` and `path` group results by file and list every
 symbol. A function includes the functions and closures nested in it, and Swift
 calls through a typed value resolve to that type's method. Details:
@@ -371,6 +376,9 @@ Details: [docs/federation.md](docs/federation.md).
 Synapse is v0.6.2, a public beta. If it misses something or links the wrong service,
 please [open an issue](https://github.com/keelwright-hq/synapse/issues). Notes on how you
 ran it (stack, number of repos, what you asked) help most.
+
+`synapse feedback share` opens a GitHub issue form with a one-line summary of your
+coverage report. You attach the report yourself, or email it. Synapse uploads nothing.
 
 ## License
 

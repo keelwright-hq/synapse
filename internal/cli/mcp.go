@@ -1,13 +1,38 @@
 package cli
 
 import (
+	"fmt"
+	"path/filepath"
+
 	"github.com/spf13/cobra"
 	"github.com/keelwright-hq/synapse/internal/graph"
 	mcpserver "github.com/keelwright-hq/synapse/internal/mcp"
 	"github.com/keelwright-hq/synapse/internal/store/badger"
+	"github.com/keelwright-hq/synapse/internal/usage"
 )
 
-var mcpRoot string
+var (
+	mcpRoot    string
+	mcpNoUsage bool
+)
+
+// mcpUsage returns the recorder for usage.json under dir, or nil when the
+// counters are off.
+func mcpUsage(cmd *cobra.Command, dir string) *usage.Recorder {
+	if mcpNoUsage {
+		return nil
+	}
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
+	rec := usage.NewRecorder(dir)
+	if rec != nil {
+		rec.Warn = func(err error) {
+			fmt.Fprintf(cmd.ErrOrStderr(), "synapse mcp: usage counters not saved: %v\n", err)
+		}
+	}
+	return rec
+}
 
 var mcpCmd = &cobra.Command{
 	Use:   "mcp",
@@ -18,7 +43,13 @@ Configure Cursor/Claude to launch:
   synapse mcp --data-dir .synapse --root .
   synapse mcp --workspace . --data-dir .synapse
 
-Requires a prior synapse index (single-repo or --workspace).`,
+Requires a prior synapse index (single-repo or --workspace).
+
+The server counts its tool calls in <data-dir>/usage.json: per tool, how
+many answered, came back empty, answered one of several matching names, or
+failed. It records no query text, names or paths and sends nothing; synapse
+feedback coverage includes the counts. Turn it off with --no-usage or
+SYNAPSE_USAGE=off.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		root := mcpRoot
 		if root == "" {
@@ -43,6 +74,7 @@ Requires a prior synapse index (single-repo or --workspace).`,
 			opts := mcpserver.Options{
 				RootDir:   root,
 				RepoRoots: repoRoots,
+				Usage:     mcpUsage(cmd, dir),
 				OpenSession: func() (graph.Store, []string, func(), error) {
 					cur, err := openWorkspaceStore(wsPath, dir, scope)
 					if err != nil {
@@ -75,6 +107,7 @@ Requires a prior synapse index (single-repo or --workspace).`,
 
 		s := mcpserver.New(mcpserver.Options{
 			RootDir: root,
+			Usage:   mcpUsage(cmd, resolvedDataDir),
 			OpenSession: func() (graph.Store, []string, func(), error) {
 				cur, err := badger.OpenSingleOrRepo(resolvedDataDir, repo)
 				if err != nil {
@@ -89,4 +122,5 @@ Requires a prior synapse index (single-repo or --workspace).`,
 
 func init() {
 	mcpCmd.Flags().StringVar(&mcpRoot, "root", ".", "Repository root for snippet extraction (single-repo mode)")
+	mcpCmd.Flags().BoolVar(&mcpNoUsage, "no-usage", false, "Do not count tool calls in <data-dir>/usage.json")
 }
