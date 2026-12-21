@@ -1,0 +1,26 @@
+# fixture-iam
+
+A synthetic C#-first workspace for the benchmark harness, shaped like the
+questions in two v0.6.2 agent runs on a multi-service workspace. All names and
+code are invented; nothing comes from the testers' repos.
+
+- `catalog`: a C# ASP.NET Core API. `ItemsController` serves
+  `/api/v1/tenants/{tenant}/items` (list, `{id}`, `count`) and calls
+  `IItemRepository`; `UsersController` serves `/api/v1/users`.
+- `clients`: a C# client library. `DirectClient` builds the items path from a
+  same-file constant, from `Routes.ItemsBase` in another file, and from a path
+  with no leading `/`. `ItemsClient` implements `IItemsClient`.
+- `gateway`: a C# BFF. `ApiHttp` has a generic and a plain `GetJsonAsync`
+  overload and two `PostJsonAsync` overloads that differ after optional
+  parameters. `CatalogGateway` calls them with
+  `$"{_baseUrl}{Paths.TenantPrefix}{tenant}/items/count"`-style URLs, where
+  `Paths` is in another file. It serves `/api/v1/admin/users`.
+- `admin-ui`: a plain JS UI that calls the gateway's `/api/v1/admin/users`
+  with paths that have no leading `/`, and loads a page-relative HTML template.
+- `worker`: C# code that uses `IItemsClient` through
+  `GetRequiredService<IItemsClient>()` locals and through
+  `using Items = Brightwater.Clients.IItemsClient;`.
+- `reports`: a Python `httpx.Client(base_url=...)` that calls relative paths.
+
+No member declares `base_env`, so every client call can only be linked by path
+inference.

@@ -19,6 +19,7 @@ your own repos, or on the small synthetic fixture here.
 | `fixture-mesh-retest/` | A second mesh from the v0.6.0 retest: a Padrino-style Ruby `suggest-svc`, a Python `service-b` with f-string clients, a generic helper and `mock_server.py`, C# `identity` and `edge` members (an interface shared across members, and one from a NuGet package), and a C# `people` service that `edge` reaches only through that package's client |
 | `make_mesh_retest_fixture.sh` | Copies `fixture-mesh-retest/` to a new folder and commits it once |
 | `tasks.mesh-retest.json` | 8 tasks against the retest mesh: which code serves or calls a Ruby route, which members and functions call it, C# types used across members or from a package, and which files call a service through a generated client. Two tasks list wrong callers as `unexpected` |
+| `fixture-iam/`, `make_iam_fixture.sh`, `tasks.iam.json` | A C#-first workspace from two v0.6.2 agent runs, rebuilt from scratch: overloaded and generic HTTP helpers, type seeds, `using` aliases, URL prefixes from constants in other files, and JS and Python paths with no leading `/`. 10 tasks; each names the Jira issue that should complete it (`fixed_by`) |
 | `agent_run.py` | Real-agent check: Claude Code answers the mesh and eShop tasks with and without the Synapse MCP server; scores correct answers, wrong items and Synapse-sufficient runs. Python 3 standard library only |
 | `make_eshop_fixture.sh`, `tasks.eshop.json` | dotnet/eShop cloned at f75cb1d with one workspace member per project, and 15 tasks where plain search is easy to get wrong or the answer is long |
 | `make_bitwarden_fixture.sh`, `tasks.bitwarden.json` | bitwarden/server fetched at 416c90a with one workspace member per project, and 10 tasks on a 9,160-file C# repo where plain search is easy to get wrong. Not in the default task list |
@@ -151,6 +152,30 @@ scratch: no code comes from their repos.
   `synapse.yaml` names the client, since no URL is in `edge`'s code. Before
   `2aac307` the fixture had no `people` member (HEAD `f687e5a`); results
   recorded at `f687e5a` have 7 tasks.
+
+## Run it on fixture-iam (C# overloads, type seeds, client URL shapes)
+
+```bash
+cd bench/harness
+./make_iam_fixture.sh /tmp/bench/iam    # HEAD is 1933eaf on every machine
+(cd /tmp/bench/iam && synapse index --workspace synapse.yaml --data-dir /tmp/bench/iws)
+
+python3 run.py --repo /tmp/bench/iam --workspace /tmp/bench/iam/synapse.yaml \
+  --synapse "$(command -v synapse)" --data-dir /tmp/bench/iws \
+  --tasks tasks.iam.json --approaches grep,synapse --out /tmp/bench/iam.json
+```
+
+- No member declares `base_env`, so client calls link only by path suffix.
+- The JS UI is its own member (`admin-ui`): a call that its own member also
+  serves is not inferred.
+- `fixed_by` on each task names the issue whose fix should complete it;
+  `run.py` ignores it. Tasks marked with more than one issue need all of them.
+- Where Synapse answers "ambiguous symbol" for an overloaded helper, the next
+  commands pass each URI it listed, as in the mesh protocol.
+- Two tasks list wrong items as `unexpected`: the item-by-id and count
+  calls for the list route, and a page-relative HTML template load.
+- Baseline at 4d280c5 (main before batch 1): grep 10/10, Synapse 0/10,
+  `results/iam-baseline-4d280c5.json`.
 
 ## Real-agent check: Claude Code with and without Synapse MCP
 

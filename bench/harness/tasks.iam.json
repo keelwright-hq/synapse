@@ -1,0 +1,290 @@
+{
+ "repo": "iam",
+ "repo_commit": "1933eaf",
+ "tasks": [
+  {
+   "id": "iam-generic-wrapper-callers",
+   "fixed_by": [
+    "SYN-169"
+   ],
+   "question": "Which methods call ApiHttp.GetJsonAsync, either the generic or the plain overload?",
+   "expected": [
+    [
+     "CountForTenant"
+    ],
+    [
+     "ItemsForTenant"
+    ],
+    [
+     "UserByName"
+    ]
+   ],
+   "approaches": {
+    "grep": [
+     "grep -rn -B 1 -F '.GetJsonAsync' --include='*.cs' gateway"
+    ],
+    "synapse": [
+     "{syn} query affected ApiHttp.GetJsonAsync",
+     "{syn} query affected 'repo://gateway/src/Http/ApiHttp.cs#method:ApiHttp.GetJsonAsync(string,string,string,Converter,string)'",
+     "{syn} query affected 'repo://gateway/src/Http/ApiHttp.cs#method:ApiHttp.GetJsonAsync(string,string,string,string)'"
+    ]
+   }
+  },
+  {
+   "id": "iam-overload-callers",
+   "fixed_by": [
+    "SYN-169"
+   ],
+   "question": "Which methods call ApiHttp.PostJsonAsync? Some pass a local of unknown or built-in type as the fourth argument.",
+   "expected": [
+    [
+     "SaveWithVar"
+    ],
+    [
+     "SaveWithString"
+    ],
+    [
+     "SaveAllTypes"
+    ],
+    [
+     "SaveShort"
+    ]
+   ],
+   "approaches": {
+    "grep": [
+     "grep -rn -F '.PostJsonAsync' --include='*.cs' gateway"
+    ],
+    "synapse": [
+     "{syn} query affected ApiHttp.PostJsonAsync",
+     "{syn} query affected 'repo://gateway/src/Http/ApiHttp.cs#method:ApiHttp.PostJsonAsync(string,object,string,bool,string,string)'",
+     "{syn} query affected 'repo://gateway/src/Http/ApiHttp.cs#method:ApiHttp.PostJsonAsync(string,object,string,string,string)'"
+    ]
+   }
+  },
+  {
+   "id": "iam-factory-local",
+   "fixed_by": [
+    "SYN-175"
+   ],
+   "question": "Which methods call IItemsClient.ListAsync, including through a local from GetRequiredService<IItemsClient>()?",
+   "expected": [
+    [
+     "CheckAsync"
+    ],
+    [
+     "CheckExplicit"
+    ]
+   ],
+   "approaches": {
+    "grep": [
+     "grep -rn -B 3 -F '.ListAsync(' --include='*.cs' worker"
+    ],
+    "synapse": [
+     "{syn} query affected IItemsClient.ListAsync"
+    ]
+   }
+  },
+  {
+   "id": "iam-type-seed-members",
+   "fixed_by": [
+    "SYN-170"
+   ],
+   "question": "Which controller actions break if IItemRepository changes? Each one calls a member of it.",
+   "expected": [
+    [
+     "ItemsController.List",
+     ".List L",
+     "IActionResult List("
+    ],
+    [
+     "ItemsController.Get",
+     ".Get L",
+     "IActionResult Get("
+    ],
+    [
+     "ItemsController.Count",
+     ".Count L",
+     "IActionResult Count("
+    ]
+   ],
+   "approaches": {
+    "grep": [
+     "grep -rn -E '_repo\\.(All|Find)' --include='*.cs' catalog"
+    ],
+    "synapse": [
+     "{syn} query affected IItemRepository"
+    ]
+   }
+  },
+  {
+   "id": "iam-path-to-type",
+   "fixed_by": [
+    "SYN-170"
+   ],
+   "question": "How does ItemsController.List reach IItemRepository?",
+   "expected": [
+    [
+     "IItemRepository.All",
+     "_repo.All"
+    ]
+   ],
+   "approaches": {
+    "grep": [
+     "grep -n -F '_repo.' catalog/src/Controllers/ItemsController.cs"
+    ],
+    "synapse": [
+     "{syn} query path ItemsController.List IItemRepository"
+    ]
+   }
+  },
+  {
+   "id": "iam-using-alias",
+   "fixed_by": [
+    "SYN-174"
+   ],
+   "question": "Which files use IItemsClient, including through a using alias?",
+   "expected": [
+    [
+     "AuthFilter.cs"
+    ],
+    [
+     "AliasUser.cs"
+    ],
+    [
+     "ItemsClient.cs"
+    ]
+   ],
+   "approaches": {
+    "grep": [
+     "grep -rlw IItemsClient --include='*.cs' ."
+    ],
+    "synapse": [
+     "{syn} query affected IItemsClient"
+    ]
+   }
+  },
+  {
+   "id": "iam-const-prefix-list",
+   "fixed_by": [
+    "SYN-171",
+    "SYN-172"
+   ],
+   "question": "Which functions call GET /api/v1/tenants/{tenant}/items? Some build the path from a constant in another file, some use a path with no leading slash. The item-by-id and count calls do not.",
+   "expected": [
+    [
+     "ListSameFile"
+    ],
+    [
+     "ListOtherFile"
+    ],
+    [
+     "ListRelative"
+    ],
+    [
+     "ItemsClient.ListAsync",
+     "ListAsync"
+    ],
+    [
+     "ItemsForTenant"
+    ],
+    [
+     "tenant_items"
+    ]
+   ],
+   "unexpected": [
+    [
+     "GetItem"
+    ],
+    [
+     "FetchAsync"
+    ],
+    [
+     "CountForTenant"
+    ]
+   ],
+   "approaches": {
+    "grep": [
+     "grep -rn -B 1 -E '(tenants|ItemsBase|TenantPrefix).*/items\"' --include='*.cs' --include='*.py' clients gateway reports"
+    ],
+    "synapse": [
+     "{syn} query services --endpoint 'GET /api/v1/tenants/{tenant}/items'"
+    ]
+   }
+  },
+  {
+   "id": "iam-const-prefix-count",
+   "fixed_by": [
+    "SYN-171",
+    "SYN-169"
+   ],
+   "question": "Which function calls GET /api/v1/tenants/{tenant}/items/count? It builds the URL from a runtime base and a constant in another file, through a generic wrapper.",
+   "expected": [
+    [
+     "CountForTenant"
+    ]
+   ],
+   "approaches": {
+    "grep": [
+     "grep -rn -B 1 -F 'items/count' --include='*.cs' gateway"
+    ],
+    "synapse": [
+     "{syn} query services --endpoint 'GET /api/v1/tenants/{tenant}/items/count'"
+    ]
+   }
+  },
+  {
+   "id": "iam-relative-js",
+   "fixed_by": [
+    "SYN-172"
+   ],
+   "question": "Which UI functions call the admin users API (GET /api/v1/admin/users/{name} and POST /api/v1/admin/users)? The UI uses paths with no leading slash.",
+   "expected": [
+    [
+     "lookupUser"
+    ],
+    [
+     "createUser"
+    ]
+   ],
+   "unexpected": [
+    [
+     "loadRowTemplate"
+    ]
+   ],
+   "approaches": {
+    "grep": [
+     "grep -rn -B 1 -F 'api/v1/admin/users' --include='*.js' admin-ui"
+    ],
+    "synapse": [
+     "{syn} query services --endpoint 'GET /api/v1/admin/users/{name}'",
+     "{syn} query services --endpoint 'POST /api/v1/admin/users'"
+    ]
+   }
+  },
+  {
+   "id": "iam-users-by-name-callers",
+   "fixed_by": [
+    "SYN-171",
+    "SYN-172",
+    "SYN-169"
+   ],
+   "question": "Which functions call GET /api/v1/users/by-name/{name}? One is a Python client with a base_url and a relative path, one builds the path from a constant through a generic wrapper.",
+   "expected": [
+    [
+     "UserByName"
+    ],
+    [
+     "find_user"
+    ]
+   ],
+   "approaches": {
+    "grep": [
+     "grep -rn -B 1 -E 'by-name' --include='*.cs' --include='*.py' gateway reports"
+    ],
+    "synapse": [
+     "{syn} query services --endpoint 'GET /api/v1/users/by-name/{name}'"
+    ]
+   }
+  }
+ ]
+}

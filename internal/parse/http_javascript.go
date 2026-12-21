@@ -724,7 +724,7 @@ func (x *jsHTTP) wrapperCalls(callee string, args []*tree_sitter.Node, scope *js
 			continue
 		}
 		v := x.eval(a, scope, 0)
-		if s, ok := v.literal(); ok && !strings.HasPrefix(s, "/") {
+		if s, ok := v.literal(); ok && !strings.HasPrefix(s, "/") && !(requestLikeName(callee) && isRelativeAPIPath(s)) {
 			continue
 		}
 		x.rec.wrapperCall(callee, i, method, v, line, scope.node())

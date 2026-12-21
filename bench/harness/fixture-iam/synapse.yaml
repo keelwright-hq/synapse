@@ -1,0 +1,16 @@
+# Workspace for fixture-iam. No member declares base_env, so every
+# client call below can only be linked by path inference.
+version: 1
+repos:
+  - name: catalog
+    path: catalog
+  - name: clients
+    path: clients
+  - name: gateway
+    path: gateway
+  - name: worker
+    path: worker
+  - name: reports
+    path: reports
+  - name: admin-ui
+    path: admin-ui

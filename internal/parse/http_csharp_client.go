@@ -951,6 +951,9 @@ func (x *csClients) eval(n *tree_sitter.Node, scope *csScope, depth int) strVal 
 		if v := x.consts[name]; v != nil {
 			return x.eval(v, nil, depth+1)
 		}
+		if csConstLike(name) {
+			return constVal(name, name)
+		}
 		return dynVal(name)
 	case "member_access_expression":
 		name := x.b.text(field(n, "name"))
@@ -961,6 +964,9 @@ func (x *csClients) eval(n *tree_sitter.Node, scope *csScope, depth int) strVal 
 		}
 		if v := x.consts[name]; v != nil {
 			return x.eval(v, nil, depth+1)
+		}
+		if q := csConstQualifier(x.b, field(n, "expression")); q != "" && csConstLike(name) {
+			return constVal(name, q+"."+name)
 		}
 		return dynVal(name)
 	case "object_creation_expression", "implicit_object_creation_expression":
@@ -1029,6 +1035,42 @@ func (x *csClients) eval(n *tree_sitter.Node, scope *csScope, depth int) strVal 
 		return dynVal(name)
 	}
 	return dynVal()
+}
+
+// csConstLike reports a PascalCase name, the way C# names constants and
+// static members; fields such as _baseUrl and locals are camelCase.
+func csConstLike(name string) bool {
+	return name != "" && name[0] >= 'A' && name[0] <= 'Z'
+}
+
+// csConstQualifier is the type part of a qualified constant use
+// (Routes.ItemsBase, Api.Routes.ItemsBase), or "" when the receiver is an
+// instance (this, _options, a call).
+func csConstQualifier(b *builder, e *tree_sitter.Node) string {
+	if e == nil {
+		return ""
+	}
+	switch e.Kind() {
+	case "identifier", "member_access_expression", "qualified_name", "alias_qualified_name":
+	default:
+		return ""
+	}
+	q := strings.TrimPrefix(b.text(e), "global::")
+	for _, part := range strings.Split(q, ".") {
+		if !csConstLike(part) || !isIdentWord(part) {
+			return ""
+		}
+	}
+	return q
+}
+
+func isIdentWord(s string) bool {
+	for _, r := range s {
+		if !(r == '_' || r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9') {
+			return false
+		}
+	}
+	return s != ""
 }
 
 // configRead is a configuration key read: ASP.NET Core loads key A:B from

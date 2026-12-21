@@ -32,6 +32,13 @@
   until you submit. It warns when the report was made with `--names` or
   `--snippets`. `--no-open` prints the link instead of opening a browser.
   The summary never holds names, but GitHub issues are public.
+- **A C#-first multi-service bench fixture** (`bench/harness/fixture-iam`,
+  `tasks.iam.json`, 10 tasks; C#, JS, Python). Six members: a C# API, a C#
+  client library, a C# BFF with overloaded and generic HTTP helpers, C#
+  code that uses a client through `GetRequiredService<T>()` and a `using`
+  alias, a JS UI and a Python client. Each task names the Jira issue that
+  should complete it. Baseline at 4d280c5: grep 10/10, Synapse 0/10
+  (`results/iam-baseline-4d280c5.json`).
 - **`bench/harness/report_to_fixture.py`** turns a shared
   `synapse-feedback.json` into a fixture skeleton: one stub file per
   distinct shape card, a README table and a `tasks.<report-id>.json` stub
@@ -49,6 +56,34 @@
 
 ### Fixed
 
+- **C# client URLs built from a constant in another file now link to their
+  route** (C#). `_http.GetStringAsync($"{Routes.ItemsBase}/{t}/items")`, with
+  `Routes.ItemsBase = "/api/v1/tenants"` declared in another file, links to
+  `GET /api/v1/tenants/{tenant}/items`; so does a constant after a runtime
+  base (`$"{_baseUrl}{Paths.TenantPrefix}{t}/items/count"`) and one in the
+  middle of a path. The index fills in the value of the constant the method
+  references, picked the same way `query affected <Constant>` finds its
+  users.
+  Limits: only names that start with an uppercase letter are tried
+  (`ItemsBase`, `ITEMS_BASE`; not `_baseUrl`). A constant in another
+  workspace member, one whose value has a scheme, a query or a space, one
+  that is computed, or one after a leading parameter (`$"{path}{Routes.X}"`)
+  is not filled in, and the call is read as before (the name is its base
+  token).
+  A filled-in call is always matched by path suffix, even when its class is
+  a typed client whose `BaseAddress` is set in another file.
+- **JS/TS and Python client paths with no leading `/` are read** (JS/TS,
+  Python, C# already did). `fetch('api/v1/admin/users')`,
+  `` api.get(`api/v1/admin/users/${name}`) `` and
+  `httpx.Client(base_url=...).get(f"api/v1/users/{n}")` were dropped before
+  binding and the coverage report; they now link by path suffix, never as a
+  same-origin exact path, since a page-relative URL depends on the page.
+  Limits: a path needs two literal segments (`users` or `users/{}` is not
+  read), and a static file (`templates/row.html`, `.js`, `.css`, images)
+  is not a call. As with any suffix match, a route needs two specific
+  segments to be inferred: `api/v1/users` stays unlinked.
+- Re-index after upgrading: the extractor version changed, so every file is
+  parsed again.
 - **`affected <Type>` and `path X <Type>` include the type's methods in C#
   and Java** (C#, Java). The help text said a type covers its members, but
   C# and Java methods were not linked to their type, so a caller of a
