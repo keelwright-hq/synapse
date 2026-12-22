@@ -2,7 +2,7 @@
 
 # Synapse
 
-Synapse is a local code graph that gives AI agents the right code in fewer tokens. On 60 questions across 9 repos it answered 53 completely using an estimated 21,848 tokens, where grep and git answered all 60 using 221,856. Public beta (v0.6.4), Apache-2.0.
+Synapse is a local code graph that gives AI agents the right code in fewer tokens. On 8 questions about a private Swift app, v0.6.4 answered all 8 using an estimated 3,530 tokens, where grep and git answered all 8 using 13,132. On 60 questions across 9 other repos, a build from before v0.5.0 answered 53 completely using 21,848, where grep and git answered all 60 using 221,856; that test has not been rerun since. Public beta (v0.6.4), Apache-2.0.
 
 - Video: https://youtu.be/IyLAM20jICw
 - Website, full benchmarks and their limits: https://www.keelwright.ca/synapse
@@ -11,29 +11,36 @@ Synapse indexes your repositories with tree-sitter, stores a code graph in an em
 
 ## Three reasons to try it
 
-1. **It spends far fewer tokens on questions about how code connects.** On a private Swift app (8 questions), finding the callers of a function across files cost grep 5,713 estimated tokens and Synapse 218. A type's dependencies cost 4,751 and 324.
-2. **It follows links that grep cannot follow cheaply.** It records calls, imports, type edges, git co-changes and doc links, and links HTTP routes to client calls across repos. On 8 cross-service questions it answered 8 of 8 with base-URL env vars declared and 3 of 8 with nothing declared. In a random sample of 30 links, all 30 were correct.
+1. **It spends far fewer tokens on questions about how code connects.** On a private Swift app (8 questions), finding the callers of a function across files cost grep 5,713 estimated tokens and Synapse 239. A type's dependencies cost 4,751 and 288.
+2. **It follows links that grep cannot follow cheaply.** It records calls, imports, type edges, git co-changes and doc links, and links HTTP routes to client calls across repos. On 8 cross-service questions, a build from before v0.5.0 answered 8 of 8 with base-URL env vars declared and 3 of 8 with nothing declared. In a random sample of 30 links, all 30 were correct.
 3. **It runs where your code is.** One binary for macOS and Linux, a graph stored in your repo's `.synapse` folder, no server to host.
 
 ## Where grep still wins, and how to read these numbers
 
-- grep was cheaper on plain text patterns (docs that mention a name: 17 tokens against 45) and on a well-built git log (138 against 549). In the cross-service test it used 557 tokens against Synapse's 1,570, because its commands already knew the env var names.
+- grep was cheaper on plain text patterns (docs that mention a name: 17 tokens against 43; files that mention a type: 285 against 1,297) and on a well-built git log (145 against 549).
+- On a large C# repo Synapse is behind grep. On 10 questions about [bitwarden/server](https://github.com/bitwarden/server) (commit 416c90a, 9,160 files), chosen because plain search gets them wrong easily, v0.6.4 fully answered 3 and grep 4. Synapse found 16 of the 25 expected items and grep 24; Synapse named 4 wrong items and grep 11. Counting a grep fallback for incomplete answers, Synapse used 15,466 tokens and grep 9,011. You can rerun this one: see [bench/harness](bench/harness/README.md#bitwarden-tasks).
+- In the cross-service test grep used 557 tokens against Synapse's 1,570, because its commands already knew the env var names.
 - The author wrote the questions, the answer keys and the fixes, and wrote the fixes after seeing the results. An independent task set would be a better test.
-- The test repos are private, so the original runs cannot be reproduced. The harness in `bench/harness` ships with a small synthetic fixture.
+- The Swift app and the 9 repos are private, so you cannot reproduce those runs. The harness in `bench/harness` ships with small synthetic fixtures and scripts that fetch two public C# repos.
 - Tokens are estimated as characters divided by 4. No live agent ran.
-- Type edges exist for Swift, JavaScript, TypeScript, Python, C#, Go, Java and Kotlin. Go, Java, Kotlin, Ruby, PHP, C, C++, C# and Clojure are not benchmarked.
-- Numbers were measured on `main` before the v0.5.0 tag.
+- Type edges exist for Swift, JavaScript, TypeScript, Python, C#, Go, Java and Kotlin. Go, Java, Kotlin, Ruby, PHP, C, C++ and Clojure are not benchmarked.
+- The Swift and Bitwarden numbers were measured on v0.6.4 (6f0e6d0) on 2026-12-22 with `bench/harness/run.py`. The 60-question and cross-service numbers were measured on 2026-11-03, on d94e09f and 99e6f00, before the v0.5.0 tag.
 
 It also indexes **OpenAPI 3.x**, **GraphQL SDL**, and **Protobuf / gRPC** specs into the
 graph and links handlers/clients across repos with `implements` / `consumes` edges.
 Without spec files, it links HTTP routes to client calls found in code: Express, Hono,
-FastAPI, Flask, Next.js and ASP.NET Core routes, and `fetch`, axios, got, ky, httpx,
-requests, Faraday, Net::HTTP and HTTParty clients. Routes in test and mock code (MSW handlers, test servers) are not used
-as providers.
+FastAPI, Flask, Next.js, ASP.NET Core, Rails, Sinatra, Padrino and Grape routes, and
+`fetch`, axios, got, ky, httpx, requests, C# `HttpClient`, Faraday, Net::HTTP and HTTParty
+clients. Routes in test and mock code (MSW handlers, test servers) are not used as providers.
+
+In C# it also links MediatR sends, event-bus publishes and gRPC client calls to the code
+that handles them, across workspace members. gRPC links need the `.proto` file in the
+workspace. Events are matched by class name, not by topic. Details:
+[docs/impact-queries.md](docs/impact-queries.md).
 
 ## Requirements
 
-- Go 1.22+ (developed with Go 1.27)
+- Go 1.27+ (`go.mod` asks for 1.27.0; Go 1.21 to 1.26 downloads that toolchain by itself unless `GOTOOLCHAIN=local` is set)
 - A C toolchain (**CGO required** for tree-sitter grammars — see [docs/tree-sitter.md](docs/tree-sitter.md))
 
 Supported source languages: **Go**, **JavaScript/JSX**, **TypeScript/TSX**, **Python**, **Swift**, **Java**, **Kotlin**, **Ruby**, **PHP**, **C**, **C++**, **C#**, and **Clojure** (`.clj`, `.cljc`, `.cljs`). Extension map, grammar packages, and extractor completeness: [docs/tree-sitter.md](docs/tree-sitter.md).
@@ -45,15 +52,16 @@ Supported source languages: **Go**, **JavaScript/JSX**, **TypeScript/TSX**, **Py
 | Swift | Yes; calls through typed values resolve by type | Yes | No |
 | JavaScript, TypeScript | Yes; relative imports resolve to files | Yes | Express, Hono, Next.js routes; `fetch`, axios, got, ky clients |
 | Python | Yes; local imports resolve to files | Yes | FastAPI, Flask routes; httpx, requests clients |
-| C# | See [docs/tree-sitter.md](docs/tree-sitter.md) | Yes, from type positions and base lists, also to a type in another workspace member whose namespace the file imports; a type no file declares (a NuGet interface) gets one external node; `Foo.Bar()` receivers are a guess; not attributes, generic constraints or `nameof` | ASP.NET Core attribute, minimal-API and conventional (`MapControllerRoute`) routes, matched case-insensitively; `HttpClient` calls with a `BaseAddress` set in the same file. Not read: a `BaseAddress` set in another file (typed clients registered in `Program.cs`), the base path under a wrapper's URL parameter, Refit, RestSharp and Flurl. Conventional routes need `*Controller` and a `public` action; class visibility is not checked and a partial class is judged per file |
+| C# | See [docs/tree-sitter.md](docs/tree-sitter.md) | Yes, from type positions and base lists, also to a type in another workspace member whose namespace the file imports; a type no file declares (a NuGet interface) gets one external node; `Foo.Bar()` receivers are a guess; attributes, generic constraints and `nameof(Type)` count, but not a fully qualified `nameof(Ns.Type)` | ASP.NET Core attribute, minimal-API and conventional (`MapControllerRoute`) routes, matched case-insensitively; `HttpClient` calls, with a `BaseAddress` set in the same file, in a base class, or where the typed client is registered in the same member (`Program.cs`; string literals only). Not read: the base path under a wrapper's URL parameter, Refit, RestSharp and Flurl. Conventional routes need `*Controller` and a `public` action; class visibility is not checked and a partial class is judged per file |
 | Ruby | See [docs/tree-sitter.md](docs/tree-sitter.md) | Not yet | Sinatra, Padrino, Grape routes under `config.ru`, `Padrino.mount` and `mount` prefixes, and Rails `routes.rb` (verbs, `namespace`/`scope`, `resources`), with each Rails route linked to its controller method; Faraday, Net::HTTP, HTTParty clients (same-file connections only) |
 | Go | See [docs/tree-sitter.md](docs/tree-sitter.md) | `references` from field, embedded, parameter and result types, composite literals, type assertions, generic arguments and conversions, to a type in the same directory or in a repo directory the file imports by path; not the method's own receiver type, dot imports, type aliases, a package-level `var` using a type of its own package, or types outside the repo; no `inherits` | Not yet |
 | Java, Kotlin | See [docs/tree-sitter.md](docs/tree-sitter.md) | Yes, from type positions, `new` and Kotlin constructor calls, generic arguments, static receivers (`Status.PAID`) and `extends` / `implements` / `: Base()`; Java and Kotlin link to each other. A name links only to a type in scope: same file, import, same package, wildcard import. Not Kotlin import aliases, nested types inherited from a supertype, annotations, or types in another workspace member | Not yet |
 | PHP, C, C++ | See [docs/tree-sitter.md](docs/tree-sitter.md) | Not yet | Not yet |
 | Clojure | Yes; `alias/name`, `:refer` and `:refer :all` calls resolve by namespace, and requires resolve to files. Read by a built-in reader, not tree-sitter. Macros other than the `def` forms are not expanded | Record and protocol names only | Not yet |
 
-Benchmarked so far: Swift, JavaScript, TypeScript, React, Python and Next.js. Not
-benchmarked yet: Go, Java, Kotlin, Ruby, PHP, C, C++, C# and Clojure.
+Benchmarked on v0.6.4: Swift (one app) and C# (bitwarden/server). Benchmarked before
+v0.5.0 and not rerun: JavaScript, TypeScript, React, Python and Next.js. Not benchmarked
+yet: Go, Java, Kotlin, Ruby, PHP, C, C++ and Clojure.
 
 ## Install
 
@@ -61,7 +69,7 @@ Install once, then run `synapse` from any repository.
 
 ### Go install (recommended)
 
-Requires Go 1.22+ and a C toolchain (CGO / tree-sitter — see [docs/tree-sitter.md](docs/tree-sitter.md)).
+Requires Go 1.27+ (see [Requirements](#requirements)) and a C toolchain (CGO / tree-sitter — see [docs/tree-sitter.md](docs/tree-sitter.md)).
 
 ```bash
 go install github.com/keelwright-hq/synapse/cmd/synapse@latest
