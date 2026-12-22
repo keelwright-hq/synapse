@@ -15,8 +15,8 @@ type wrapperSite struct {
 	reason       string
 }
 
-// wrapperCalls sorts a member's wrapper call sites (undecidedCall ones left
-// out) by what became of them, with the reason the index recorded. The
+// wrapperCalls sorts a member's wrapper call sites (undecidedCall and
+// settledCall ones left out) by what became of them, with the reason the index recorded. The
 // callee's name only decides whether it reads like a request; it is never
 // reported.
 func (b *builder) wrapperCalls(member string, callers []graph.Node) WrapperReport {
@@ -37,7 +37,7 @@ func (b *builder) wrapperCalls(member string, callers []graph.Node) WrapperRepor
 			}
 		}
 		for _, rec := range parse.DecodeRecords(c.Props[parse.PropHTTPCalls]) {
-			if len(rec) < 8 || rec[0] == "direct" || undecidedCall(c, rec) {
+			if len(rec) < 8 || rec[0] != "wrapper" || settledCall(c, rec) || undecidedCall(c, rec) {
 				continue
 			}
 			w.Sites++

@@ -127,3 +127,37 @@ app.Run();
 		t.Errorf("--max-items 2 listed %d", len(w.Cards))
 	}
 }
+
+// Calls the index settled as HttpClient calls (a base class's field, a local
+// a method returns) are direct client calls, not wrapper sites. The same
+// method on an inherited field of another type stays a wrapper site.
+func TestCoverageInheritedClientIsNotAWrapper(t *testing.T) {
+	w, rep, _ := wrapperCoverage(t, map[string]string{
+		"Base.cs": `namespace Acme.Bff;
+public abstract class ClientBase
+{
+    protected readonly HttpClient _http;
+    protected readonly IStore _store;
+    protected HttpClient CreateHttpClient() => new HttpClient();
+}
+`,
+		"Items.cs": `namespace Acme.Bff;
+public class Items : ClientBase
+{
+    public Task List() => _http.GetAsync("/api/v1/items/all");
+    public async Task Made() { var c = CreateHttpClient(); await c.GetAsync("/api/v1/items/made"); }
+    public Task Stored() => _store.GetAsync("/api/v1/items/stored");
+}
+`,
+	})
+	if w.Sites != 1 || w.Unresolved != 1 {
+		t.Errorf("wrapper sites = %+v, want only _store.GetAsync", w)
+	}
+	got := map[string]int{}
+	for _, c := range rep.Members[0].ClientCalls {
+		got[c.Name] = c.Count
+	}
+	if got["direct"] != 2 || got["wrapper"] != 1 || rep.HTTP.ClientCalls != 2 {
+		t.Errorf("client calls = %v, total %d", got, rep.HTTP.ClientCalls)
+	}
+}
