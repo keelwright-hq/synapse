@@ -45,7 +45,10 @@
       "id": "module:python/sample/greet.py",
       "kind": "module",
       "name": "greet",
-      "path": "python/sample/greet.py"
+      "path": "python/sample/greet.py",
+      "props": {
+        "py_imports": "os=os:,Path=pathlib:Path"
+      }
     },
     {
       "id": "symbol:Greeter",

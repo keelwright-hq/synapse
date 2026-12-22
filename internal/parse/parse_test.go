@@ -618,7 +618,7 @@ app = create_app(Settings())
 			calls:    [][2]string{{"module:app.py", "symbol:create_app"}, {"method:app.py#Service.run", "symbol:Result"}, {"method:app.py#Service.run", "symbol:cached"}},
 			contains: [][2]string{{"type:app.py#Service", "method:app.py#Service.run"}},
 			props: []want{
-				{"type:app.py#Service", "supertypes", "Model,Mixin"},
+				{"type:app.py#Service", "supertypes", "base.Model,Mixin"},
 				{"method:app.py#Service.run", "type_refs", "Request,Result"},
 				{"module:app.py", "type_refs", "Settings"},
 			},

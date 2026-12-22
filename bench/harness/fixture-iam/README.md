@@ -24,6 +24,9 @@ code are invented; nothing comes from the testers' repos.
   `GetRequiredService<IItemsClient>()` locals and through
   `using Items = Brightwater.Clients.IItemsClient;`.
 - `reports`: a Python `httpx.Client(base_url=...)` that calls relative paths.
+  `reports/store.py` declares `ReportStore`, used through an import, an alias
+  and `mocker.patch.object`; `tests/fakes/store.py` declares a fake of the
+  same name.
 - `orders`: a C# API at `/api/v1/tenants/{tenant}/orders` that ships its own
   client library (`client/OrdersClient.cs`).
 - `billing`: C# code that calls the orders API only through `IOrdersClient`.

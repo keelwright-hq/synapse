@@ -409,4 +409,7 @@ there is no path, the error says whether the other direction has one.
   imports or type aliases). In Java and Kotlin a name links only to a type in
   scope (same file, import, same package, wildcard import); Kotlin import
   aliases, nested types inherited from a supertype, annotations and types in
-  another workspace member are not linked.
+  another workspace member are not linked. In Python a name links to the
+  class the file declares or imports; a class imported from a library is not
+  linked, and a name the imports don't settle links only when the repo has one
+  class of that name.

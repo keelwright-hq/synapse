@@ -60,6 +60,11 @@ const (
 	// declaration uses or inherits from; the index resolves them to type nodes.
 	PropTypeRefs   = "type_refs"
 	PropSupertypes = "supertypes"
+	// PropPyImports holds the names a Python file imports, on its module
+	// node, as comma-separated local=module:name entries: `from a.b import C
+	// as D` is D=a.b:C, `import a.b as m` is m=a.b:, `import a.b` is a=a:,
+	// `from a import *` is *=a:*.
+	PropPyImports = "py_imports"
 	// PropAttrRefs holds the C# attribute names a declaration carries, as
 	// written (`Audited` for [Audited]). The index links `Audited` to a repo
 	// type AuditedAttribute first, then Audited; never to an external stub.

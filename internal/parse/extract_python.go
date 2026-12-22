@@ -43,6 +43,15 @@ func walkPython(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 		}
 		return
 
+	case "attribute":
+		// `client_mod.DbClient` keeps its qualifier, which says which of
+		// several same-named classes is meant.
+		if name := pythonDottedType(b, n); name != "" {
+			b.addListProp(ownerOr(current, module), PropTypeRefs, name)
+			walkPython(b, field(n, "object"), module, current)
+			return
+		}
+
 	case "decorated_definition":
 		// `@mark(...)` belongs to the function or class it decorates, not to
 		// whatever encloses the definition.
@@ -110,7 +119,7 @@ func walkPython(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 			id := typeID(b.path, name)
 			b.putSpan(n, graph.Node{ID: id, Kind: KindType, Name: name, Path: b.path})
 			b.edge(module, id, EdgeContains)
-			for _, t := range heritageNames(b, field(n, "superclasses")) {
+			for _, t := range pythonBases(b, field(n, "superclasses")) {
 				b.addListProp(id, PropSupertypes, t)
 			}
 			current = id
@@ -206,6 +215,100 @@ func extractPythonImport(b *builder, n *tree_sitter.Node, parent graph.NodeID) {
 		b.put(graph.Node{ID: iid, Kind: KindImport, Name: spec, Path: b.path})
 		b.edge(parent, iid, EdgeImports)
 	}
+	for _, binding := range pythonImportBindings(b, n) {
+		b.addListProp(parent, PropPyImports, binding)
+	}
+}
+
+// pythonImportBindings returns the names an import statement binds, in the
+// form PropPyImports documents.
+func pythonImportBindings(b *builder, n *tree_sitter.Node) []string {
+	mod := field(n, "module_name")
+	from := ""
+	if mod != nil {
+		from = strings.Join(strings.Fields(b.text(mod)), "")
+	}
+	var out []string
+	for i := uint(0); i < n.NamedChildCount(); i++ {
+		c := n.NamedChild(i)
+		if c == nil || (mod != nil && sameNode(c, mod)) {
+			continue
+		}
+		name, alias := "", ""
+		switch c.Kind() {
+		case "dotted_name":
+			name = b.text(c)
+		case "aliased_import":
+			name, alias = b.text(field(c, "name")), b.text(field(c, "alias"))
+		case "wildcard_import":
+			name = "*"
+		}
+		switch {
+		case name == "":
+		case mod != nil:
+			if alias == "" {
+				alias = name
+			}
+			out = append(out, alias+"="+from+":"+name)
+		case alias != "":
+			out = append(out, alias+"="+name+":")
+		default:
+			// `import a.b` binds a.
+			top, _, _ := strings.Cut(name, ".")
+			out = append(out, top+"="+top+":")
+		}
+	}
+	return out
+}
+
+// pythonDottedType returns an attribute written as plain names that ends in a
+// type name (`client_mod.DbClient`), or "".
+func pythonDottedType(b *builder, n *tree_sitter.Node) string {
+	last := b.text(field(n, "attribute"))
+	if !looksLikeTypeName(last) {
+		return ""
+	}
+	obj := field(n, "object")
+	for o := obj; o != nil; o = field(o, "object") {
+		switch o.Kind() {
+		case "identifier":
+			return strings.Join(strings.Fields(b.text(obj)), "") + "." + last
+		case "attribute":
+		default:
+			return ""
+		}
+	}
+	return ""
+}
+
+// pythonBases returns the base classes of a superclass list, with the module
+// qualifier when one is written.
+func pythonBases(b *builder, n *tree_sitter.Node) []string {
+	if n == nil {
+		return nil
+	}
+	switch n.Kind() {
+	case "identifier":
+		if t := b.text(n); looksLikeTypeName(t) {
+			return []string{t}
+		}
+		return nil
+	case "attribute":
+		if t := pythonDottedType(b, n); t != "" {
+			return []string{t}
+		}
+		if t := b.text(field(n, "attribute")); looksLikeTypeName(t) {
+			return []string{t}
+		}
+		return nil
+	case "keyword_argument":
+		return nil // metaclass=...
+	}
+	var out []string
+	for i := uint(0); i < n.NamedChildCount(); i++ {
+		out = append(out, pythonBases(b, n.NamedChild(i))...)
+	}
+	return out
 }
 
 // isPythonModuleStatement reports an assignment written directly at module
