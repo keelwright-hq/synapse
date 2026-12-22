@@ -86,6 +86,7 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 	csScope := newCSNameScope()
 	csHier.scope = csScope
 	pyNames := newPyScope()
+	pyFuncs := map[string][]graph.Node{}
 	goFuncs := map[string][]graph.Node{}
 	var callers, typeUsers []graph.Node
 	existingSymbols := make(map[graph.NodeID]bool)
@@ -98,6 +99,9 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 		case parse.KindFunction, parse.KindMethod:
 			if n.Kind == parse.KindFunction && n.Name != "" && strings.EqualFold(filepath.Ext(n.Path), ".go") {
 				goFuncs[n.Name] = append(goFuncs[n.Name], n)
+			}
+			if n.Kind == parse.KindFunction && n.Name != "" && languageFamily(n.Path) == "py" {
+				pyFuncs[n.Name] = append(pyFuncs[n.Name], n)
 			}
 			if n.Name != "" {
 				defsByName[n.Name] = append(defsByName[n.Name], n)
@@ -286,9 +290,16 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 				prov     string
 				ok       bool
 			)
-			if languageFamily(caller.Path) == "clj" {
+			switch languageFamily(caller.Path) {
+			case "clj":
 				targetID, prov, ok = pickClojureTarget(caller, calleeName, typedDefs, fileImports)
-			} else {
+			case "py":
+				id, found := pickPythonCall(caller, calleeName, pyFuncs, typesByFamily["py"], pyNames)
+				targetID, prov, ok = id, parse.ProvenanceInferred, found == pyResolved
+				if found == pyUnknown {
+					targetID, prov, ok = pickCalleeTarget(caller, calleeName, nameDefs, fileImports, goPkgs)
+				}
+			default:
 				targetID, prov, ok = pickCalleeTarget(caller, calleeName, nameDefs, fileImports, goPkgs)
 			}
 			if !ok && isSwiftPath(caller.Path) {

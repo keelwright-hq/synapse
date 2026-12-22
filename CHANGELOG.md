@@ -2,14 +2,36 @@
 
 ## Unreleased
 
+### Changed
+
+- **Every file is parsed again once after you upgrade** (all languages): the
+  extractor version changed, so the first `synapse index` takes about as long
+  as a first index and adds the links below.
+
 ### Fixed
 
+- **Calls on an imported module are linked** (Python). After
+  `from app.recs import ranker`, the call `ranker.score(i)` now links to
+  `score` in `app/recs/ranker.py`, so `affected score` lists the caller, also
+  when another file has a `score`. It works for `import a.b`, `import a.b as
+  m`, relative imports, imports inside a function, and names a module
+  re-exports. A parameter or variable with the module's name is not taken for
+  the module.
+- **A call on an imported library no longer links to your code by name**
+  (Python). `time.strftime()` after `import time` could link to a method of a
+  class called `time` in the repository.
+
+  Limits: a module function passed as a value (`map(ranker.score, xs)`) is not
+  linked, nor is a name the module sets by assignment (`score = impl.score`),
+  a module chosen at run time (`os.path`), or a module in another workspace
+  member. A variable set by `match`/`case` with the module's name is still
+  taken for the module.
 - **`query services --calls-from` is fast again on large workspaces** (all
   languages). To count `mock_only_calls`, it compared every call that no route
   is linked to with every route in the workspace. It now looks routes up by
   their path. On a generated 11-member, 42,599-file workspace, the largest
   member (12,600 files, 7,740 unlinked calls) takes about 2.8 s, down from
-  51-55 s in v0.6.4. The answer is the same, and there is no need to re-index.
+  51-55 s in v0.6.4. The answer is the same, and this fix needs no re-index.
   Limits: the gain grows with unlinked calls and routes, so a member with few
   of either sees little change.
 

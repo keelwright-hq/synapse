@@ -444,3 +444,7 @@ there is no path, the error says whether the other direction has one.
   class the file declares or imports; a class imported from a library is not
   linked, and a name the imports don't settle links only when the repo has one
   class of that name.
+- In Python, a call on an imported module (`ranker.score()`) links to that
+  module's function. Functions passed as values, names set by assignment,
+  modules chosen at run time (`os.path`) and modules in another workspace
+  member are not linked.
