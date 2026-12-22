@@ -46,6 +46,7 @@ Per member:
 | Not indexed (no parser), not read (not source code), files that failed | From the last `index` run (`index-stats.json` beside the graph). The step that failed, never the source |
 | Routes by language | Code routes, and routes in test or mock code |
 | Client call sites | Direct calls to an HTTP client, and calls through a wrapper function. Library names are not recorded yet |
+| Wrapper call sites | Calls that pass a URL path to a function that may send the request, by what became of them. The parts add up to the total (below) |
 | Edges by kind | Out edges per kind |
 | Interface and abstract methods | C#, Swift and Clojure only. Methods with no `calls` edge in, and those whose type nothing inherits from |
 
@@ -60,6 +61,36 @@ Across members:
 | Contracts and shared types | OpenAPI, Protobuf and GraphQL operations, bound and bound from another member; type edges between members; external type stubs |
 | Precision hints | Links that are probably wrong (below) |
 | Suggested synapse.yaml | Several members only |
+
+### Wrapper call sites
+
+Synapse records any call given a path-like string, because the function it
+calls may be an HTTP helper. Most such calls can turn out not to be requests,
+so the total is not a count of missed calls.
+
+| Part | Meaning |
+|---|---|
+| became a client call | The helper was followed. The call is in the HTTP client calls section, linked or with an unlinked reason |
+| pass on the caller's own path parameter | One helper calling another. The outer call is counted where the path is given |
+| declare a route | `app.MapGet("/items", …)` |
+| call a name that does not read like a request | `page.goto("/login")`. A helper named `LoadUsers` lands here too |
+| `wrapper_unresolved` | The called name reads like a request (get, post, send, fetch), but the call became no client call. It is in no other count. Some may send no request |
+
+Reasons for `wrapper_unresolved`. The called name is not reported, even with
+`--names`.
+
+| Reason | Meaning |
+|---|---|
+| `not_declared` | No function in this member has the called name: a library, or another member |
+| `call_unresolved` | A function of that name exists in this member, but the call did not link to it |
+| `no_request_found` | The called function was found, but no HTTP request in it |
+| `other_argument` | The called function sends a request, but takes its path from another parameter |
+| `url_unresolved` | The URL is built from a constant or helper method that could not be read |
+
+C#, JS/TS, Python and Ruby only. C# calls whose URL is only a string
+parameter passed on, or only a helper method's result, are left out unless
+they became a client call. A graph built before this version reports
+`unknown_reindex`: index again.
 
 ### Unlinked reasons
 
