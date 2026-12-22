@@ -182,6 +182,19 @@ func (cm *csWorkspaceMember) owns(path, name string) bool {
 	return false
 }
 
+// aliasedIn reports whether the type names that user lists under prop include
+// a using alias of cm's own type own.
+func (cm *csWorkspaceMember) aliasedIn(user graph.Node, prop string, own graph.Node) bool {
+	for _, used := range strings.Split(user.Props[prop], ",") {
+		used = strings.TrimSpace(used)
+		leaf, target := parse.SplitAliasedType(used)
+		if target != "" && leaf == own.Name && cm.seesType(user.Path, used, cm.namespaces[own.Path]) {
+			return true
+		}
+	}
+	return false
+}
+
 type remoteType struct {
 	member *csWorkspaceMember
 	node   graph.Node
@@ -362,6 +375,9 @@ func LinkWorkspaceTypes(members []WorkspaceMember, overlay graph.Store) (Workspa
 							continue
 						}
 						for _, own := range cm.types[name] {
+							if cm.aliasedIn(user, spec.prop, own) {
+								continue
+							}
 							if err := cm.Store.DeleteEdge(user.ID, own.ID, spec.typ); err != nil && err != graph.ErrNotFound {
 								return stats, err
 							}

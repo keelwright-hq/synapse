@@ -127,3 +127,44 @@ public class Controller
 		}
 	}
 }
+
+// A class that names a library type and, through an alias, its own member's
+// type of the same name keeps both links: Repository<Plan, EfPlan>.
+func TestWorkspaceCSharpAliasOfOwnTypeKeepsItsLink(t *testing.T) {
+	ws := t.TempDir()
+	files := map[string]string{
+		"synapse.yaml":  "version: 1\nrepos:\n  - name: core\n    path: core\n  - name: ef\n    path: ef\n",
+		"core/Plan.cs":  "namespace Core.Entities;\npublic class Plan { }\n",
+		"ef/Plan.cs":    "namespace Ef.Models;\npublic class Plan { }\n",
+		"ef/Generic.cs": "namespace Ef.Repositories;\npublic class Repository<T, TEntity> { }\n",
+		"ef/PlanRepository.cs": `using Core.Entities;
+using EfPlan = Ef.Models.Plan;
+namespace Ef.Repositories;
+public class PlanRepository : Repository<Plan, EfPlan>
+{
+    public Plan Get() { return null; }
+    public void Copy(Plan from, EfPlan to) { }
+}
+`,
+	}
+	for rel, src := range files {
+		p := filepath.Join(ws, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	yaml := filepath.Join(ws, "synapse.yaml")
+	data := t.TempDir()
+	runCLI(t, "index", "--workspace", yaml, "--data-dir", data)
+	for sym, want := range map[string]string{
+		"repo://core/Plan.cs#type:Plan": "ef PlanRepository, ef PlanRepository.Copy, ef PlanRepository.Get",
+		"repo://ef/Plan.cs#type:Plan":   "ef PlanRepository, ef PlanRepository.Copy",
+	} {
+		if got := strings.Join(affectedSymbols(t, yaml, data, sym), ", "); got != want {
+			t.Errorf("affected %s: %q, want %q", sym, got, want)
+		}
+	}
+}
