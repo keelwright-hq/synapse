@@ -61,7 +61,7 @@ func (idx *Indexer) resolveHTTP(repo string, log *slog.Logger) error {
 				oldRoutes = append(oldRoutes, n.ID)
 			}
 		}
-		if n.Props[parse.PropHTTPCalls] != "" || n.Props[parse.PropHTTPClients] != "" {
+		if n.Props[parse.PropHTTPCalls] != "" || n.Props[parse.PropHTTPClients] != "" || n.Props[parse.PropHTTPWrapperUnresolved] != "" {
 			callers = append(callers, n)
 		}
 		return true
@@ -82,7 +82,7 @@ func (idx *Indexer) resolveHTTP(repo string, log *slog.Logger) error {
 		}
 	}
 
-	clients, err := idx.resolveClients(callers, byName)
+	clients, err := idx.resolveClients(callers, byName, modules)
 	if err != nil {
 		return err
 	}
@@ -505,8 +505,10 @@ type httpWrapper struct {
 // resolveClients writes each caller's resolved client calls: direct calls as
 // recorded, and calls into wrapper functions with the wrapper's base tokens
 // and method. Wrappers of wrappers (get(path) -> request('GET', path) ->
-// fetch) are found by a bounded fixed point.
-func (idx *Indexer) resolveClients(callers []graph.Node, byName map[string][]graph.Node) (int, error) {
+// fetch) are found by a bounded fixed point. Calls that may go through a
+// wrapper and became no client call are kept with the reason
+// (PropHTTPWrapperUnresolved).
+func (idx *Indexer) resolveClients(callers []graph.Node, byName map[string][]graph.Node, modules map[string]graph.Node) (int, error) {
 	byID := map[graph.NodeID]graph.Node{}
 	for _, list := range byName {
 		for _, n := range list {
@@ -688,6 +690,7 @@ func (idx *Indexer) resolveClients(callers []graph.Node, byName map[string][]gra
 		kind, callee, method, tail string
 		arg, param, line           int
 		tokens                     []string
+		helperURL                  bool // the URL calls a helper method
 	}
 	recsOf := map[graph.NodeID][]callRec{}
 	for _, c := range callers {
@@ -704,6 +707,7 @@ func (idx *Indexer) resolveClients(callers []graph.Node, byName map[string][]gra
 				// A URL built from constants in other files or by helper
 				// methods: fill them in from the constants the caller
 				// references and the methods it calls.
+				r.helperURL = parse.HasHelperCall(f[9])
 				base := parse.SplitTokens(f[8])
 				ttokens, tail, ok := parse.FillURLTemplate(f[9], len(base) > 0, urlScope(c.ID))
 				if scopeErr != nil {
@@ -776,11 +780,39 @@ func (idx *Indexer) resolveClients(callers []graph.Node, byName map[string][]gra
 		}
 	}
 
+	routeLines := map[string]map[int]bool{} // module path -> lines that declare a route
+	declaresRoute := func(path string, line int) bool {
+		lines, ok := routeLines[path]
+		if !ok {
+			lines = map[int]bool{}
+			for _, rec := range parse.DecodeRecords(modules[path].Props[parse.PropHTTPRoutes]) {
+				if len(rec) >= 5 {
+					n, _ := strconv.Atoi(rec[4])
+					lines[n] = true
+				}
+			}
+			routeLines[path] = lines
+		}
+		return lines[line]
+	}
+
 	total := 0
 	for _, c := range callers {
-		var out []string
+		var out, unresolved []string
 		for _, r := range recsOf[c.ID] {
+			unresolvedAs := func(reason string) {
+				if declaresRoute(c.Path, r.line) {
+					reason = parse.WrapperRouteDeclaration
+				}
+				unresolved = append(unresolved, parse.EncodeRecord(r.callee, strconv.Itoa(r.arg), r.method, r.tail, strconv.Itoa(r.line), reason))
+			}
 			if r.tail == "" {
+				// A parameter passed on is a link in a wrapper chain, and a
+				// URL that is only a helper's result may be any string
+				// (Label(Name())): neither is a known request.
+				if r.kind == "wrapper" && r.param < 0 && !r.helperURL {
+					unresolvedAs(parse.WrapperURLUnresolved)
+				}
 				continue
 			}
 			switch r.kind {
@@ -809,13 +841,17 @@ func (idx *Indexer) resolveClients(callers []graph.Node, byName map[string][]gra
 				// method is an HTTP verb is still a likely request.
 				if !matched && isVerbCallee(r.callee) {
 					out = append(out, parse.EncodeRecord(r.method, parse.JoinTokens(r.tokens), r.tail, strconv.Itoa(r.line)))
+				} else if !matched {
+					unresolvedAs(wrapperReason(r.callee, ws, wrappers, byName))
 				}
 			}
 		}
 		sort.Strings(out)
 		out = dedupStrings(out)
 		joined := strings.Join(out, ",")
-		if joined == c.Props[parse.PropHTTPClients] {
+		sort.Strings(unresolved)
+		joinedUnresolved := strings.Join(unresolved, ",")
+		if joined == c.Props[parse.PropHTTPClients] && joinedUnresolved == c.Props[parse.PropHTTPWrapperUnresolved] {
 			total += len(out)
 			continue
 		}
@@ -826,17 +862,39 @@ func (idx *Indexer) resolveClients(callers []graph.Node, byName map[string][]gra
 		if n.Props == nil {
 			n.Props = map[string]string{}
 		}
-		if joined == "" {
-			delete(n.Props, parse.PropHTTPClients)
-		} else {
-			n.Props[parse.PropHTTPClients] = joined
-		}
+		setOrDelete(n.Props, parse.PropHTTPClients, joined)
+		setOrDelete(n.Props, parse.PropHTTPWrapperUnresolved, joinedUnresolved)
 		if err := idx.store.PutNode(n); err != nil {
 			return 0, err
 		}
 		total += len(out)
 	}
 	return total, nil
+}
+
+// wrapperReason says why a call to callee, whose calls edges reach callees,
+// went through no known wrapper.
+func wrapperReason(callee string, callees []graph.NodeID, wrappers map[graph.NodeID]httpWrapper, byName map[string][]graph.Node) string {
+	for _, id := range callees {
+		if _, ok := wrappers[id]; ok {
+			return parse.WrapperOtherArgument
+		}
+	}
+	if len(callees) > 0 {
+		return parse.WrapperNoRequest
+	}
+	if len(byName[callee[strings.LastIndex(callee, ".")+1:]]) > 0 {
+		return parse.WrapperCallUnresolved
+	}
+	return parse.WrapperNotDeclared
+}
+
+func setOrDelete(props map[string]string, key, val string) {
+	if val == "" {
+		delete(props, key)
+	} else {
+		props[key] = val
+	}
 }
 
 type urlHelper struct {

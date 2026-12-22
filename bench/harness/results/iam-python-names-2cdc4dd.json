@@ -1,0 +1,751 @@
+{
+ "repo": "iam",
+ "repo_commit": "bfbb58c",
+ "token_estimate": "ceil(characters / 4); command text + full stdout/stderr",
+ "tasks": [
+  {
+   "id": "iam-generic-wrapper-callers",
+   "question": "Which methods call ApiHttp.GetJsonAsync, either the generic or the plain overload?",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -rn -B 1 -F '.GetJsonAsync' --include='*.cs' gateway",
+       "exit": 0,
+       "output_bytes": 660,
+       "output_lines": 6
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 718,
+     "est_tokens": 180,
+     "found": 3,
+     "expected": 3,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 180,
+     "tool_calls_to_answer": 1
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query affected ApiHttp.GetJsonAsync",
+       "exit": 0,
+       "output_bytes": 371,
+       "output_lines": 4
+      },
+      {
+       "command": "{syn} query affected 'repo://gateway/src/Http/ApiHttp.cs#method:ApiHttp.GetJsonAsync(string,string,string,Converter,string)'",
+       "exit": 0,
+       "output_bytes": 230,
+       "output_lines": 3
+      },
+      {
+       "command": "{syn} query affected 'repo://gateway/src/Http/ApiHttp.cs#method:ApiHttp.GetJsonAsync(string,string,string,string)'",
+       "exit": 0,
+       "output_bytes": 196,
+       "output_lines": 3
+      }
+     ],
+     "tool_calls": 3,
+     "chars_read": 1079,
+     "est_tokens": 270,
+     "found": 3,
+     "expected": 3,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 270,
+     "tool_calls_to_answer": 3
+    }
+   }
+  },
+  {
+   "id": "iam-overload-callers",
+   "question": "Which methods call ApiHttp.PostJsonAsync? Some pass a local of unknown or built-in type as the fourth argument.",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -rn -F '.PostJsonAsync' --include='*.cs' gateway",
+       "exit": 0,
+       "output_bytes": 685,
+       "output_lines": 4
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 739,
+     "est_tokens": 185,
+     "found": 4,
+     "expected": 4,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 185,
+     "tool_calls_to_answer": 1
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query affected ApiHttp.PostJsonAsync",
+       "exit": 0,
+       "output_bytes": 383,
+       "output_lines": 4
+      },
+      {
+       "command": "{syn} query affected 'repo://gateway/src/Http/ApiHttp.cs#method:ApiHttp.PostJsonAsync(string,object,string,bool,string,string)'",
+       "exit": 0,
+       "output_bytes": 200,
+       "output_lines": 3
+      },
+      {
+       "command": "{syn} query affected 'repo://gateway/src/Http/ApiHttp.cs#method:ApiHttp.PostJsonAsync(string,object,string,string,string)'",
+       "exit": 0,
+       "output_bytes": 231,
+       "output_lines": 3
+      }
+     ],
+     "tool_calls": 3,
+     "chars_read": 1108,
+     "est_tokens": 277,
+     "found": 4,
+     "expected": 4,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 277,
+     "tool_calls_to_answer": 3
+    }
+   }
+  },
+  {
+   "id": "iam-factory-local",
+   "question": "Which methods call IItemsClient.ListAsync, including through a local from GetRequiredService<IItemsClient>()?",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -rn -B 3 -F '.ListAsync(' --include='*.cs' worker",
+       "exit": 0,
+       "output_bytes": 570,
+       "output_lines": 9
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 625,
+     "est_tokens": 157,
+     "found": 2,
+     "expected": 2,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 157,
+     "tool_calls_to_answer": 1
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query affected IItemsClient.ListAsync",
+       "exit": 0,
+       "output_bytes": 183,
+       "output_lines": 3
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 227,
+     "est_tokens": 57,
+     "found": 2,
+     "expected": 2,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 57,
+     "tool_calls_to_answer": 1
+    }
+   }
+  },
+  {
+   "id": "iam-type-seed-members",
+   "question": "Which controller actions break if IItemRepository changes? Each one calls a member of it.",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -rn -E '_repo\\.(All|Find)' --include='*.cs' catalog",
+       "exit": 0,
+       "output_bytes": 374,
+       "output_lines": 3
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 431,
+     "est_tokens": 108,
+     "found": 3,
+     "expected": 3,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 108,
+     "tool_calls_to_answer": 1
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query affected IItemRepository",
+       "exit": 0,
+       "output_bytes": 331,
+       "output_lines": 4
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 368,
+     "est_tokens": 92,
+     "found": 3,
+     "expected": 3,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 92,
+     "tool_calls_to_answer": 1
+    }
+   }
+  },
+  {
+   "id": "iam-path-to-type",
+   "question": "How does ItemsController.List reach IItemRepository?",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -n -F '_repo.' catalog/src/Controllers/ItemsController.cs",
+       "exit": 0,
+       "output_bytes": 245,
+       "output_lines": 3
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 308,
+     "est_tokens": 77,
+     "found": 1,
+     "expected": 1,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 77,
+     "tool_calls_to_answer": 1
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query path ItemsController.List IItemRepository",
+       "exit": 0,
+       "output_bytes": 292,
+       "output_lines": 3
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 346,
+     "est_tokens": 87,
+     "found": 1,
+     "expected": 1,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 87,
+     "tool_calls_to_answer": 1
+    }
+   }
+  },
+  {
+   "id": "iam-using-alias",
+   "question": "Which files use IItemsClient, including through a using alias?",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -rlw IItemsClient --include='*.cs' .",
+       "exit": 0,
+       "output_bytes": 82,
+       "output_lines": 3
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 124,
+     "est_tokens": 31,
+     "found": 3,
+     "expected": 3,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 31,
+     "tool_calls_to_answer": 1
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query affected IItemsClient",
+       "exit": 0,
+       "output_bytes": 328,
+       "output_lines": 6
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 362,
+     "est_tokens": 91,
+     "found": 3,
+     "expected": 3,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 91,
+     "tool_calls_to_answer": 1
+    }
+   }
+  },
+  {
+   "id": "iam-const-prefix-list",
+   "question": "Which functions call GET /api/v1/tenants/{tenant}/items? Some build the path from a constant in another file, some use a path with no leading slash. The item-by-id and count calls do not.",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -rn -B 1 -E '(tenants|ItemsBase|TenantPrefix).*/items\"' --include='*.cs' --include='*.py' clients gateway reports",
+       "exit": 0,
+       "output_bytes": 1022,
+       "output_lines": 12
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 1141,
+     "est_tokens": 286,
+     "found": 6,
+     "expected": 6,
+     "missing": [],
+     "complete": true,
+     "wrong": 0,
+     "wrong_items": [],
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 286,
+     "tool_calls_to_answer": 1
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query services --endpoint 'GET /api/v1/tenants/{tenant}/items'",
+       "exit": 0,
+       "output_bytes": 727,
+       "output_lines": 10
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 796,
+     "est_tokens": 199,
+     "found": 6,
+     "expected": 6,
+     "missing": [],
+     "complete": true,
+     "wrong": 0,
+     "wrong_items": [],
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 199,
+     "tool_calls_to_answer": 1
+    }
+   }
+  },
+  {
+   "id": "iam-const-prefix-count",
+   "question": "Which function calls GET /api/v1/tenants/{tenant}/items/count? It builds the URL from a runtime base and a constant in another file, through a generic wrapper.",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -rn -B 1 -F 'items/count' --include='*.cs' gateway",
+       "exit": 0,
+       "output_bytes": 225,
+       "output_lines": 2
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 281,
+     "est_tokens": 71,
+     "found": 1,
+     "expected": 1,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 71,
+     "tool_calls_to_answer": 1
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query services --endpoint 'GET /api/v1/tenants/{tenant}/items/count'",
+       "exit": 0,
+       "output_bytes": 370,
+       "output_lines": 5
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 445,
+     "est_tokens": 112,
+     "found": 1,
+     "expected": 1,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 112,
+     "tool_calls_to_answer": 1
+    }
+   }
+  },
+  {
+   "id": "iam-relative-js",
+   "question": "Which UI functions call the admin users API (GET /api/v1/admin/users/{name} and POST /api/v1/admin/users)? The UI uses paths with no leading slash.",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -rn -B 1 -F 'api/v1/admin/users' --include='*.js' admin-ui",
+       "exit": 0,
+       "output_bytes": 303,
+       "output_lines": 5
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 367,
+     "est_tokens": 92,
+     "found": 2,
+     "expected": 2,
+     "missing": [],
+     "complete": true,
+     "wrong": 0,
+     "wrong_items": [],
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 92,
+     "tool_calls_to_answer": 1
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query services --endpoint 'GET /api/v1/admin/users/{name}'",
+       "exit": 0,
+       "output_bytes": 311,
+       "output_lines": 5
+      },
+      {
+       "command": "{syn} query services --endpoint 'POST /api/v1/admin/users'",
+       "exit": 0,
+       "output_bytes": 303,
+       "output_lines": 5
+      }
+     ],
+     "tool_calls": 2,
+     "chars_read": 738,
+     "est_tokens": 185,
+     "found": 2,
+     "expected": 2,
+     "missing": [],
+     "complete": true,
+     "wrong": 0,
+     "wrong_items": [],
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 185,
+     "tool_calls_to_answer": 2
+    }
+   }
+  },
+  {
+   "id": "iam-users-by-name-callers",
+   "question": "Which functions call GET /api/v1/users/by-name/{name}? One is a Python client with a base_url and a relative path, one builds the path from a constant through a generic wrapper.",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -rn -B 1 -E 'by-name' --include='*.cs' --include='*.py' gateway reports",
+       "exit": 0,
+       "output_bytes": 364,
+       "output_lines": 5
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 441,
+     "est_tokens": 111,
+     "found": 2,
+     "expected": 2,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 111,
+     "tool_calls_to_answer": 1
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query services --endpoint 'GET /api/v1/users/by-name/{name}'",
+       "exit": 0,
+       "output_bytes": 418,
+       "output_lines": 6
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 485,
+     "est_tokens": 122,
+     "found": 2,
+     "expected": 2,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 122,
+     "tool_calls_to_answer": 1
+    }
+   }
+  },
+  {
+   "id": "iam-own-client-callers",
+   "question": "Which functions call GET /api/v1/tenants/{tenant}/orders, including code in other services that goes through the orders client library? The order-by-id call does not.",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -rn -E '/orders\"|=> ListAsync\\(' --include='*.cs' orders",
+       "exit": 0,
+       "output_bytes": 323,
+       "output_lines": 3
+      },
+      {
+       "command": "grep -rn -E '_orders\\.(ListAsync|FirstAsync)' --include='*.cs' billing",
+       "exit": 0,
+       "output_bytes": 213,
+       "output_lines": 2
+      }
+     ],
+     "tool_calls": 2,
+     "chars_read": 669,
+     "est_tokens": 168,
+     "found": 3,
+     "expected": 3,
+     "missing": [],
+     "complete": true,
+     "wrong": 0,
+     "wrong_items": [],
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 168,
+     "tool_calls_to_answer": 2
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query services --endpoint 'GET /api/v1/tenants/{tenant}/orders'",
+       "exit": 0,
+       "output_bytes": 517,
+       "output_lines": 7
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 587,
+     "est_tokens": 147,
+     "found": 3,
+     "expected": 3,
+     "missing": [],
+     "complete": true,
+     "wrong": 0,
+     "wrong_items": [],
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 147,
+     "tool_calls_to_answer": 1
+    }
+   }
+  },
+  {
+   "id": "iam-own-client-path",
+   "question": "How does InvoiceJob.RunOne in billing reach OrdersController.Get? Name the client method and the route between them.",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -n '_orders\\.' billing/src/InvoiceJob.cs",
+       "exit": 0,
+       "output_bytes": 254,
+       "output_lines": 3
+      },
+      {
+       "command": "grep -n -F 'orders/{id}' orders/client/OrdersClient.cs",
+       "exit": 0,
+       "output_bytes": 128,
+       "output_lines": 1
+      },
+      {
+       "command": "grep -n -E 'Route|HttpGet|IActionResult' orders/src/OrdersController.cs",
+       "exit": 0,
+       "output_bytes": 303,
+       "output_lines": 6
+      }
+     ],
+     "tool_calls": 3,
+     "chars_read": 858,
+     "est_tokens": 215,
+     "found": 2,
+     "expected": 2,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 215,
+     "tool_calls_to_answer": 3
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query path InvoiceJob.RunOne OrdersController.Get",
+       "exit": 0,
+       "output_bytes": 409,
+       "output_lines": 5
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 465,
+     "est_tokens": 117,
+     "found": 2,
+     "expected": 2,
+     "missing": [],
+     "complete": true,
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 117,
+     "tool_calls_to_answer": 1
+    }
+   }
+  },
+  {
+   "id": "iam-url-helper-methods",
+   "question": "Which functions call GET /api/v1/tenants/{tenant}/shipments? They pass a URL returned by a helper method that calls another helper. The calls for one shipment do not count.",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -rn -F '/shipments' --include='*.cs' .",
+       "exit": 0,
+       "output_bytes": 204,
+       "output_lines": 2
+      },
+      {
+       "command": "grep -rn -B 2 -F '.Shipments(' --include='*.cs' .",
+       "exit": 0,
+       "output_bytes": 493,
+       "output_lines": 6
+      }
+     ],
+     "tool_calls": 2,
+     "chars_read": 791,
+     "est_tokens": 198,
+     "found": 2,
+     "expected": 2,
+     "missing": [],
+     "complete": true,
+     "wrong": 0,
+     "wrong_items": [],
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 198,
+     "tool_calls_to_answer": 2
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query services --endpoint 'GET /api/v1/tenants/{tenant}/shipments'",
+       "exit": 0,
+       "output_bytes": 463,
+       "output_lines": 6
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 536,
+     "est_tokens": 134,
+     "found": 2,
+     "expected": 2,
+     "missing": [],
+     "complete": true,
+     "wrong": 0,
+     "wrong_items": [],
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 134,
+     "tool_calls_to_answer": 1
+    }
+   }
+  },
+  {
+   "id": "iam-python-same-name-class",
+   "question": "Which functions use the ReportStore class declared in reports/reports/store.py, tests included? A test fake has the same class name; its users do not count.",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -rn -w 'ReportStore' --include='*.py' reports",
+       "exit": 0,
+       "output_bytes": 523,
+       "output_lines": 8
+      },
+      {
+       "command": "grep -n -E 'def |Store' reports/reports/jobs.py reports/reports/backfill.py reports/tests/test_jobs.py",
+       "exit": 0,
+       "output_bytes": 534,
+       "output_lines": 8
+      }
+     ],
+     "tool_calls": 2,
+     "chars_read": 1211,
+     "est_tokens": 303,
+     "found": 3,
+     "expected": 3,
+     "missing": [],
+     "complete": true,
+     "wrong": 0,
+     "wrong_items": [],
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 303,
+     "tool_calls_to_answer": 2
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query affected ReportStore --depth 1",
+       "exit": 0,
+       "output_bytes": 270,
+       "output_lines": 5
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 313,
+     "est_tokens": 79,
+     "found": 3,
+     "expected": 3,
+     "missing": [],
+     "complete": true,
+     "wrong": 0,
+     "wrong_items": [],
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 79,
+     "tool_calls_to_answer": 1
+    }
+   }
+  }
+ ],
+ "totals": {
+  "grep": {
+   "est_tokens": 2182,
+   "est_tokens_to_answer": 2182,
+   "tool_calls_to_answer": 19,
+   "tasks_complete": 14,
+   "items_found": 37,
+   "items_expected": 37,
+   "items_wrong": 0
+  },
+  "synapse": {
+   "est_tokens": 1969,
+   "est_tokens_to_answer": 1969,
+   "tool_calls_to_answer": 19,
+   "tasks_complete": 14,
+   "items_found": 37,
+   "items_expected": 37,
+   "items_wrong": 0
+  }
+ }
+}

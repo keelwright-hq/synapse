@@ -30,6 +30,20 @@
 
 ### Added
 
+- **`synapse feedback coverage` counts wrapper calls that became no client
+  call** (C#, JS/TS, Python, Ruby). A call such as
+  `_helper.Get<User>("/api/v1/users")` was in no count when the helper could
+  not be followed. Each member now has a "Wrapper call sites" line that adds
+  up (became a client call, passes on a path parameter, declares a route,
+  other names, `wrapper_unresolved`), a count per reason (`not_declared`,
+  `call_unresolved`, `no_request_found`, `other_argument`, `url_unresolved`)
+  and redacted items like
+  `C#: GET /api/v1/{seg}/{param} passed as argument 1 from a method`.
+  The called name is not reported. Limits: a site counts as
+  `wrapper_unresolved` only when that name reads like a request (get, post,
+  send, fetch), so a wrapper called `LoadUsers` lands in "other names", and
+  some counted sites may send no request. The next `synapse index` re-reads
+  every file once.
 - **`--pick N` answers an ambiguous name in one more command**:
   `synapse query affected Get --pick 2` uses the second candidate the query
   listed. Works on `affected`, `dependencies` and `neighborhood`, not `path`.
@@ -79,6 +93,9 @@
   tasks; C#): a shipments API and a client whose URLs come from helper
   methods. The fixture's commit changes to 4c37aa6; results recorded at
   3c4337c have 12 tasks.
+- **A Python task in the C#-first bench fixture** (`fixture-iam`, now 14
+  tasks): who uses a class when a test fake has the same name. The fixture's
+  commit changes to bfbb58c; results recorded at 4c37aa6 have 13 tasks.
 - **`bench/harness/report_to_fixture.py`** turns a shared
   `synapse-feedback.json` into a fixture skeleton: one stub file per
   distinct shape card, a README table and a `tasks.<report-id>.json` stub
@@ -113,6 +130,40 @@
   field initializer, a static method of a type in another member, and Moq
   `Setup(x => x.Find())`.
   Existing indexes re-parse every file once on the next `synapse index`.
+- **Java calls through a field, parameter or local now link to the method of
+  its declared type** (Java). `repo.all()`, with `repo` declared as an
+  `ItemRepository`, made no `calls` edge, so
+  `synapse query affected ItemRepository.all` listed none of these callers.
+  They now link to the interface method, and as `calls_impl` to the methods
+  that implement or override it. The type is found through the file's imports
+  and package, so an `ItemRepository` in another package is not mixed in, and
+  a local or lambda parameter named `repo` hides the field. Also covered:
+  class types, `this.repo`, `var x = new T()`, pattern variables, and fields
+  of an outer class or a superclass. Overloads are chosen by argument count
+  and type; a call that fits several equally links to each, marked
+  `match=tied_overload`. Existing indexes re-parse once.
+  Limits: no link through a call's result (`a.b().c()`), an array element, a
+  type parameter, a method reference (`repo::all`), a method the type inherits
+  from a library (Spring Data's `findAll`), or a type in another workspace
+  member. A call with more than 16 implementations links to the interface
+  method only, and an implementation in a test file counts only for callers in
+  tests. Kotlin callers are not covered.
+- **A second Python class of the same name no longer hides every use of the
+  first** (Python). `affected DbClient` listed nothing once a test fake
+  `class DbClient` existed anywhere in the repo. A class name now links to the
+  class the file imports: `from libs.db.client import DbClient` followed by
+  `DbClient(...)`, a type hint, a base class or
+  `mocker.patch.object(client_mod.DbClient, "connect")`. Followed too:
+  `import ... as`, relative imports, `from x import *`, and names re-exported
+  by an `__init__.py`. A class imported from a library (`from typing import
+  Any`) no longer links to a repo class that happens to be called `Any`, so
+  `affected` on such a class lists fewer, correct uses. Limits: method calls
+  on a parameter or local (`c: DbClient`, then `c.connect()`) are still not
+  linked to the method, nor is a class named only in a string
+  (`mocker.patch("libs.db.client.DbClient")`, quoted type hints); a file that
+  imports two repo classes under one name links that name to neither; classes
+  in another workspace member are not linked. Existing indexes re-parse every
+  file once on upgrade.
 - **A client library in the repo of the service it calls now links to that
   service's routes** (all languages with HTTP route and client extraction).
   Such calls stayed unlinked with reason `own_member`, so

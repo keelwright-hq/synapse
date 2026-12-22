@@ -84,6 +84,7 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 	goPkgs := goPackageNames{}
 	jvmPkgs := map[string]string{}
 	csScope := newCSNameScope()
+	pyNames := newPyScope()
 	goFuncs := map[string][]graph.Node{}
 	var callers, typeUsers []graph.Node
 	existingSymbols := make(map[graph.NodeID]bool)
@@ -141,6 +142,7 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 			}
 		case parse.KindModule:
 			csScope.add(n)
+			pyNames.add(n)
 		case parse.KindPackage:
 			csScope.add(n)
 			if strings.EqualFold(filepath.Ext(n.Path), ".go") && n.Name != "" {
@@ -188,6 +190,7 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 	}
 	sort.Slice(callers, func(i, j int) bool { return callers[i].ID < callers[j].ID })
 
+	jvm := newJVMCallResolver(typesByFamily["jvm"], defsByName, importsByFile, jvmPkgs)
 	for _, caller := range callers {
 		calleeNames := strings.Split(caller.Props[propCallees], ",")
 		isCS := languageFamily(caller.Path) == "cs"
@@ -235,6 +238,7 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 				}
 			}
 		}
+		typedCalls := parseTypedCalls(caller.Props[parse.PropTypedCalls])
 		resolveOne := func(calleeName string, args []string) error {
 			if isCS && strings.HasPrefix(calleeName, "this.") && !strings.Contains(calleeName[len("this."):], ".") {
 				// `this.M()` is `M()`: the caller's type or a base type.
@@ -331,6 +335,39 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 			calleeName = strings.TrimSpace(calleeName)
 			if calleeName == "" {
 				continue
+			}
+			if calls := typedCalls[calleeName]; len(calls) > 0 {
+				// Java calls through a variable with a declared type.
+				all := true
+				for _, c := range calls {
+					matches, recvType, ok := jvm.resolve(caller, calleeName, c)
+					if !ok {
+						all = false
+						continue
+					}
+					for _, m := range matches {
+						if len(matches) == 1 {
+							if m.ID != caller.ID {
+								direct(m.ID, parse.ProvenanceInferred)
+							}
+						} else if _, seen := desired[m.ID]; !seen && m.ID != caller.ID {
+							desired[m.ID] = parse.ProvenanceInferred
+							tied[m.ID] = true
+						}
+						for _, impl := range jvm.dispatch(caller, m, recvType) {
+							if _, seen := desired[impl]; !seen && impl != caller.ID {
+								desired[impl] = parse.ProvenanceInferred
+								via[impl] = m.ID
+								if len(matches) > 1 {
+									tied[impl] = true
+								}
+							}
+						}
+					}
+				}
+				if all {
+					continue
+				}
 			}
 			// Each distinct argument list is a call of its own: `Save()` and
 			// `Save(order)` may go to different overloads.
@@ -439,7 +476,7 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 		if fam != "cs" {
 			ext = nil
 		}
-		if err := idx.resolveTypeEdges(user, typesByFamily[fam], constsByFamily[fam], constScope{imports: importsByFile[user.Path], goPkgs: goPkgs, goFuncs: goFuncs, jvmPkgs: jvmPkgs, cs: csScope}, ext); err != nil {
+		if err := idx.resolveTypeEdges(user, typesByFamily[fam], constsByFamily[fam], constScope{imports: importsByFile[user.Path], goPkgs: goPkgs, goFuncs: goFuncs, jvmPkgs: jvmPkgs, cs: csScope, py: pyNames}, ext); err != nil {
 			return err
 		}
 	}
@@ -495,7 +532,9 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 // type_refs become references edges and supertypes become inherits edges.
 // Names resolve within the declaration's language family (typesByName), and
 // only when exactly one repo type declares them (String, Codable, Promise
-// produce no edge and no placeholder node).
+// produce no edge and no placeholder node). Go, Java, Kotlin, Python and C#
+// look in the file's own scope first (pickGoType, pickJVMType,
+// pickPythonType, csNameScope).
 //
 // const_refs also become references edges, to the one constant of that name:
 // in the same directory for a bare Go name, in the directory of package
@@ -543,6 +582,14 @@ func (idx *Indexer) resolveTypeEdges(user graph.Node, typesByName, constsByName 
 				continue
 			}
 			types := typesByName[name]
+			if languageFamily(user.Path) == "py" {
+				// The class the file's own imports lead to, so a second class
+				// of that name (a test fake) does not hide the first.
+				types = nil
+				if t, ok := pickPythonType(user, name, typesByName, scope.py); ok {
+					types = []graph.Node{t}
+				}
+			}
 			if len(types) == 0 && external != nil {
 				id, ok, err := external(name)
 				if err != nil {

@@ -1,6 +1,6 @@
 {
  "repo": "iam",
- "repo_commit": "4c37aa6",
+ "repo_commit": "bfbb58c",
  "tasks": [
   {
    "id": "iam-generic-wrapper-callers",
@@ -375,6 +375,38 @@
     ],
     "synapse": [
      "{syn} query services --endpoint 'GET /api/v1/tenants/{tenant}/shipments'"
+    ]
+   }
+  },
+  {
+   "id": "iam-python-same-name-class",
+   "fixed_by": [
+    "SYN-177"
+   ],
+   "question": "Which functions use the ReportStore class declared in reports/reports/store.py, tests included? A test fake has the same class name; its users do not count.",
+   "expected": [
+    [
+     "nightly_export"
+    ],
+    [
+     "backfill_month"
+    ],
+    [
+     "test_nightly_export_saves"
+    ]
+   ],
+   "unexpected": [
+    [
+     "test_render_empty"
+    ]
+   ],
+   "approaches": {
+    "grep": [
+     "grep -rn -w 'ReportStore' --include='*.py' reports",
+     "grep -n -E 'def |Store' reports/reports/jobs.py reports/reports/backfill.py reports/tests/test_jobs.py"
+    ],
+    "synapse": [
+     "{syn} query affected ReportStore --depth 1"
     ]
    }
   }

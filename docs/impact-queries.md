@@ -406,6 +406,9 @@ there is no path, the error says whether the other direction has one.
 - **No general type inference.** Outside Swift's declared types, a call through
   a variable links only when the name is unique or the qualifier names the
   type. Chained receivers (`a.b.c()`) are not typed.
+  Java calls through a field, parameter or local link to the method of its
+  declared type and its implementations; chained receivers, Kotlin callers and
+  types in another workspace member do not.
 - **Callers through a protocol are not folded into an implementation.**
   `affected DiskStore.save` does not list a caller that only reaches
   `StoreProtocol.save`. Query the requirement for those.
@@ -419,4 +422,7 @@ there is no path, the error says whether the other direction has one.
   imports or type aliases). In Java and Kotlin a name links only to a type in
   scope (same file, import, same package, wildcard import); Kotlin import
   aliases, nested types inherited from a supertype, annotations and types in
-  another workspace member are not linked.
+  another workspace member are not linked. In Python a name links to the
+  class the file declares or imports; a class imported from a library is not
+  linked, and a name the imports don't settle links only when the repo has one
+  class of that name.
