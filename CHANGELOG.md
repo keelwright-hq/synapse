@@ -126,6 +126,24 @@
   another workspace member or a NuGet package, a client held by another
   object (`fixture.Client.GetAsync(...)`), a copy (`var c = _http;`), and a
   `BaseAddress` set inside the method that returns the client.
+- **Java calls through a field, parameter or local now link to the method of
+  its declared type** (Java). `repo.all()`, with `repo` declared as an
+  `ItemRepository`, made no `calls` edge, so
+  `synapse query affected ItemRepository.all` listed none of these callers.
+  They now link to the interface method, and as `calls_impl` to the methods
+  that implement or override it. The type is found through the file's imports
+  and package, so an `ItemRepository` in another package is not mixed in, and
+  a local or lambda parameter named `repo` hides the field. Also covered:
+  class types, `this.repo`, `var x = new T()`, pattern variables, and fields
+  of an outer class or a superclass. Overloads are chosen by argument count
+  and type; a call that fits several equally links to each, marked
+  `match=tied_overload`. Existing indexes re-parse once.
+  Limits: no link through a call's result (`a.b().c()`), an array element, a
+  type parameter, a method reference (`repo::all`), a method the type inherits
+  from a library (Spring Data's `findAll`), or a type in another workspace
+  member. A call with more than 16 implementations links to the interface
+  method only, and an implementation in a test file counts only for callers in
+  tests. Kotlin callers are not covered.
 - **A second Python class of the same name no longer hides every use of the
   first** (Python). `affected DbClient` listed nothing once a test fake
   `class DbClient` existed anywhere in the repo. A class name now links to the

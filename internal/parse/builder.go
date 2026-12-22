@@ -25,6 +25,9 @@ type builder struct {
 	// directives to the type they name (last part), so a use of the alias
 	// is recorded as a use of the type.
 	csAliases map[string]string
+	// javaVars holds a Java file's variable declarations by name, with the
+	// bytes each is in scope for (collectJavaVars).
+	javaVars map[string][]javaVar
 }
 
 func newBuilder(path string, src []byte) *builder {
