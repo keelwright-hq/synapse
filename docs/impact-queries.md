@@ -22,13 +22,14 @@ results ([mcp.md](mcp.md)). In a workspace, the walk crosses repos
 |------|--------|
 | A function or method | Itself, plus the functions and closures defined inside it |
 | A type | Itself and its members, including members declared in Swift extensions in other files. C# and Java methods count as members of the type their ID names (`IStore.Find` belongs to `IStore`), in the type's own file and, for a C# `partial` type, in the files of its other parts in the same namespace; a nested type's methods belong to the nested type only |
-| A file (`file:path` or a basename) | Everything the file declares |
+| A file: its repo-relative path (`app/recs/ranker.py`), `file:path` or a basename | Everything the file declares |
 | A route: `/api/orders`, `POST /api/orders/{id}`, or a full URL | The code route that serves it |
 | A string constant, by name (`ORDERS_TOPIC`) or by value (`"orders.created"`) | The constant and the code that uses it |
 
 A seed is matched in this order: a `repo://` URI or node ID, then a name, then
-a member named by its type, then a name qualified by its namespace or package,
-then a route, then a constant's value. A qualified seed
+a repo-relative file path, then a member named by its type, then a name
+qualified by its namespace or package, then a route, then a constant's value. A
+qualified seed
 (`Identity.Tenants.ITenantStore`, `Tenants.ITenantStore.Find`) matches a
 declaration whose file declares that namespace or one ending in it (C#, Java,
 Kotlin, Go, PHP). A member
@@ -39,8 +40,25 @@ candidates. Routes match by path with parameters by
 position (`{id}`, `:id`, `<id>`, `[id]`), a case-insensitive method, and no
 trailing slash; a path without a method matches every method on it.
 
-When a seed matches several nodes, production code wins over test and mock
-code (a controller route over an MSW handler) if that leaves one. Otherwise
+When a name matches several nodes, the first of these that applies is used:
+
+1. A declaration (type, function, method, constant, route) in production code.
+2. An external C# type that the code references: one from a package, or one
+   whose file is commented out. A type the repository declares wins over it,
+   also in test code.
+3. A production module, named after its file (`ranker` for
+   `app/recs/ranker.py`).
+4. Test and mock code.
+
+A module with no code in it (a file that is commented out or did not parse) is
+not used when a declaration or an external type has the name.
+
+A file path is relative to the indexed folder, or to the member's folder in a
+workspace. Absolute paths and paths that start with the member's folder are not
+matched.
+
+If more than one node is left, production code wins over test and mock code (a
+controller route over an MSW handler) if that leaves one. Otherwise
 the query prints up to 10 candidates, best first (definitions before files
 and modules, test and mock code last and flagged), each with the `repo://` ID
 to pass back, and exits 0. With `--json` it prints
