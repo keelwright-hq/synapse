@@ -112,7 +112,7 @@ func pickPythonType(user graph.Node, ref string, typesByName map[string][]graph.
 func pickPythonCall(caller graph.Node, calleeName string, defsByName, funcsByName, typesByName map[string][]graph.Node, s *pyScope) (graph.Node, pyFound) {
 	qualifier, name := splitCalleeQualifier(calleeName)
 	if qualifier == "" {
-		return pickPythonBareCall(caller, name, defsByName[name], funcsByName, typesByName, s)
+		return pickPythonBareCall(caller, name, defsByName[name], funcsByName, s)
 	}
 	segs := strings.Split(qualifier, ".")
 	// "_" stands for a receiver that is not a name, not for `import x as _`.
@@ -135,7 +135,7 @@ func pickPythonCall(caller graph.Node, calleeName string, defsByName, funcsByNam
 // Report.print), and never a function of another file it does not import. So
 // the answer is pyResolved or pyElsewhere, and the name-based tiers, which
 // guess by folder, are not asked.
-func pickPythonBareCall(caller graph.Node, name string, defs []graph.Node, funcsByName, typesByName map[string][]graph.Node, s *pyScope) (graph.Node, pyFound) {
+func pickPythonBareCall(caller graph.Node, name string, defs []graph.Node, funcsByName map[string][]graph.Node, s *pyScope) (graph.Node, pyFound) {
 	if caller.Kind == parse.KindType {
 		// Code in a class body sees the methods declared above it.
 		for _, d := range defs {
