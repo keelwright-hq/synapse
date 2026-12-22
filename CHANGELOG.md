@@ -38,6 +38,15 @@
   The `synapse index` summary left out calls to a route of the caller's own
   member. The summary, the `http bind` log line (new field `linked`) and the
   coverage report now all count client calls linked to a route.
+- **`query services --consumers-of` is fast again on large workspaces** (all
+  languages). Since v0.6.2 it looked up message links for every method,
+  function and type of the member, and each lookup also read up to 100
+  unrelated entries. On bitwarden/server (commit 416c90a, 23 members),
+  `synapse query services --workspace . --consumers-of test` took about 9 s on
+  v0.6.3 and now takes about 0.8 s, with the same output. This fix needs
+  no re-index. `--calls-from` is faster too, but on a member with many files
+  it is still slower than in v0.6.0. Both still take longer the more symbols
+  the member has.
 
 ## v0.6.3
 

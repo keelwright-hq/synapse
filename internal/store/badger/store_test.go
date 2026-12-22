@@ -252,3 +252,38 @@ func TestReplaceAndDeleteFileGraphSplitsOnErrTxnTooBig(t *testing.T) {
 		t.Fatalf("expected node deleted after DeleteFileGraph, got err=%v", err)
 	}
 }
+
+// Edge lookups run once per symbol in service queries (SYN-187), so one that
+// finds nothing must not read ahead into the entries of other nodes.
+func TestEdgeLookupStaysInPrefix(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer s.Close()
+	if err := populateStore(s, 300); err != nil {
+		t.Fatalf("populate: %v", err)
+	}
+	// Sorts before every node-N, so an unbounded iterator reads their edges.
+	if err := s.PutNode(graph.Node{ID: "lone", Kind: "symbol"}); err != nil {
+		t.Fatalf("PutNode: %v", err)
+	}
+	for name, lookup := range map[string]func(graph.NodeID, graph.EdgeType) ([]graph.Edge, error){
+		"InEdges": s.InEdges, "OutEdges": s.OutEdges,
+	} {
+		for _, typ := range []graph.EdgeType{"", "next"} {
+			edges, err := lookup("lone", typ)
+			if err != nil || len(edges) != 0 {
+				t.Fatalf("%s(lone, %q) = %v, %v; want none", name, typ, edges, err)
+			}
+			// node-29 is a prefix of node-290 to node-299.
+			if edges, err = lookup("node-29", typ); err != nil || len(edges) != 1 {
+				t.Fatalf("%s(node-29, %q) = %v, %v; want one", name, typ, edges, err)
+			}
+			allocs := testing.AllocsPerRun(20, func() { _, _ = lookup("lone", typ) })
+			if allocs > 100 {
+				t.Errorf("%s(lone, %q) allocates %.0f times: it reads past its prefix", name, typ, allocs)
+			}
+		}
+	}
+}
