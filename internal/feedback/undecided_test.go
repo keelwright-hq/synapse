@@ -29,3 +29,26 @@ func TestUndecidedCall(t *testing.T) {
 		}
 	}
 }
+
+// A call the index settled as an HttpClient call counts once, as direct: its
+// wrapper record is the same call. Other records on the line keep their kind.
+func TestSettledCall(t *testing.T) {
+	const maybe = "maybe|GetAsync|member:Items._http|GET||/api/items||7"
+	const same = "wrapper|GetAsync|0|GET||/api/items||7"
+	const other = "wrapper|Load|0|GET||/api/other||7"
+	for _, c := range []struct {
+		rec, settled string
+		want         bool
+	}{
+		{maybe, "7", true},
+		{same, "7", true},
+		{other, "7", false},
+		{maybe, "", false},
+		{same, "9", false},
+	} {
+		n := graph.Node{Path: "A.cs", Props: map[string]string{parse.PropHTTPCalls: maybe + "," + same + "," + other, parse.PropHTTPSettled: c.settled}}
+		if got := settledCall(n, parse.DecodeRecords(c.rec)[0]); got != c.want {
+			t.Errorf("settledCall(%s, settled %q) = %v, want %v", c.rec, c.settled, got, c.want)
+		}
+	}
+}

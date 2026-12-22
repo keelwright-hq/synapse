@@ -130,6 +130,19 @@
   field initializer, a static method of a type in another member, and Moq
   `Setup(x => x.Find())`.
   Existing indexes re-parse every file once on the next `synapse index`.
+- **C# requests through an `HttpClient` that another file declares are now
+  client calls** (C#). With `protected readonly HttpClient _http;` in
+  `ApiClientBase`, a derived class's `_http.GetStringAsync("api/items")`
+  is matched to `GET /api/items` like any other client call, and shows in
+  `query services --endpoint` and `--consumers-of`. Before, only fields
+  declared in the calling file counted.
+  It also works for a field in another part of a `partial` class, and for
+  what a method returns: `var client = CreateHttpClient(v)` when the method
+  returns `HttpClient` or `Task<HttpClient>`. A `BaseAddress` that the base
+  class sets on the field is used. Not covered: a base class or method in
+  another workspace member or a NuGet package, a client held by another
+  object (`fixture.Client.GetAsync(...)`), a copy (`var c = _http;`), and a
+  `BaseAddress` set inside the method that returns the client.
 - **Java calls through a field, parameter or local now link to the method of
   its declared type** (Java). `repo.all()`, with `repo` declared as an
   `ItemRepository`, made no `calls` edge, so

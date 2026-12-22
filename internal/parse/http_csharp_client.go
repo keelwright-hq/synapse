@@ -14,7 +14,10 @@ import (
 //     in this file: a field, property, primary-constructor or method
 //     parameter declared HttpClient, a local from `new HttpClient(...)` or
 //     `factory.CreateClient(...)`, or such an expression itself. A receiver
-//     of another type (IOrdersClient.GetAsync(id)) is never an HTTP call;
+//     of another type (IOrdersClient.GetAsync(id)) is never an HTTP call.
+//     When another declaration types the receiver (a member of a base class
+//     or of another part of a partial class, or what a method returns), the
+//     call is recorded as HTTPCallMaybe and the index decides;
 //   - methods: GetAsync, GetStringAsync, GetStreamAsync, GetByteArrayAsync,
 //     GetFromJsonAsync, GetFromJsonAsAsyncEnumerable, PostAsync,
 //     PostAsJsonAsync, PutAsync, PutAsJsonAsync, PatchAsync,
@@ -71,6 +74,11 @@ type csClass struct {
 	name    string
 	clients map[string]bool
 	bases   map[string]*tree_sitter.Node
+	// members are all the fields, properties and primary-constructor
+	// parameters declared here. open says there may be more: the class has a
+	// base list or is partial.
+	members map[string]bool
+	open    bool
 }
 
 // csScope is a method's parameters, locals and local clients.
@@ -276,13 +284,27 @@ func (x *csClients) walk(n *tree_sitter.Node, cls *csClass, scope *csScope) {
 // classInfo collects a class's HttpClient fields, properties and primary
 // constructor parameters, and the BaseAddress set on them in the class.
 func (x *csClients) classInfo(n *tree_sitter.Node) *csClass {
-	c := &csClass{name: x.b.text(field(n, "name")), clients: map[string]bool{}, bases: map[string]*tree_sitter.Node{}}
+	c := &csClass{name: x.b.text(field(n, "name")), clients: map[string]bool{}, bases: map[string]*tree_sitter.Node{},
+		members: map[string]bool{}, open: csharpHasModifier(x.b, n, "partial")}
+	inherited := map[string]bool{} // members derived classes can use
+	defer x.clientMembers(c, inherited)
 	for i := uint(0); i < n.NamedChildCount(); i++ {
-		if pl := n.NamedChild(i); pl != nil && pl.Kind() == "parameter_list" {
-			for j := uint(0); j < pl.NamedChildCount(); j++ {
-				if p := pl.NamedChild(j); p != nil && p.Kind() == "parameter" && x.isCSHttpClientType(field(p, "type")) {
-					c.clients[x.b.text(field(p, "name"))] = true
-				}
+		pl := n.NamedChild(i)
+		if pl != nil && pl.Kind() == "base_list" {
+			c.open = true
+		}
+		if pl == nil || pl.Kind() != "parameter_list" {
+			continue
+		}
+		for j := uint(0); j < pl.NamedChildCount(); j++ {
+			p := pl.NamedChild(j)
+			if p == nil || p.Kind() != "parameter" {
+				continue
+			}
+			name := x.b.text(field(p, "name"))
+			c.members[name] = true
+			if x.isCSHttpClientType(field(p, "type")) {
+				c.clients[name] = true
 			}
 		}
 	}
@@ -295,6 +317,7 @@ func (x *csClients) classInfo(n *tree_sitter.Node) *csClass {
 		if m == nil {
 			continue
 		}
+		visible := csInheritable(x.b, m)
 		switch m.Kind() {
 		case "field_declaration":
 			walkNamed(m, func(d *tree_sitter.Node) {
@@ -309,6 +332,8 @@ func (x *csClients) classInfo(n *tree_sitter.Node) *csClass {
 					}
 					name := x.b.text(field(v, "name"))
 					init := declValue(v)
+					c.members[name] = true
+					inherited[name] = visible
 					if typed || x.clientExpr(init) {
 						c.clients[name] = true
 						if b := x.creationBase(init); b != nil {
@@ -318,13 +343,17 @@ func (x *csClients) classInfo(n *tree_sitter.Node) *csClass {
 				}
 			})
 		case "property_declaration":
+			name := x.b.text(field(m, "name"))
+			c.members[name] = true
+			inherited[name] = visible
 			if x.isCSHttpClientType(field(m, "type")) {
-				c.clients[x.b.text(field(m, "name"))] = true
+				c.clients[name] = true
 			}
 		}
 	}
 	// BaseAddress and CreateClient assignments anywhere in the class body
-	// (constructors, initializers) set the base of a member client.
+	// (constructors, initializers) set the base of a member client. A name
+	// the class does not declare may be a client it inherits.
 	walkNamed(body, func(a *tree_sitter.Node) {
 		if a.Kind() != "assignment_expression" {
 			return
@@ -334,18 +363,56 @@ func (x *csClients) classInfo(n *tree_sitter.Node) *csClass {
 			return
 		}
 		if x.isBaseAddress(left) && left.Kind() == "member_access_expression" {
-			if name := x.memberName(field(left, "expression")); name != "" && c.clients[name] {
+			if name := x.memberName(field(left, "expression")); name != "" && (c.clients[name] || !c.members[name]) {
 				c.bases[name] = right
 			}
 			return
 		}
-		if name := x.memberName(left); name != "" && c.clients[name] {
+		if name := x.memberName(left); name != "" && (c.clients[name] || !c.members[name]) {
 			if b := x.creationBase(right); b != nil {
 				c.bases[name] = b
 			}
 		}
 	})
 	return c
+}
+
+// csInheritable reports a member that derived classes can use: one with a
+// modifier wider than private, the default.
+func csInheritable(b *builder, m *tree_sitter.Node) bool {
+	for _, mod := range []string{"public", "protected", "internal"} {
+		if csharpHasModifier(b, m, mod) {
+			return true
+		}
+	}
+	return false
+}
+
+// clientMembers records c's HttpClient members on its type node, for calls
+// through them in derived classes and other parts of c
+// (PropHTTPClientMembers).
+func (x *csClients) clientMembers(c *csClass, inherited map[string]bool) {
+	if c.name == "" {
+		return
+	}
+	for name := range c.clients {
+		private := "1"
+		if inherited[name] {
+			private = ""
+		}
+		var base, tail string
+		var tokens []string
+		if b := c.bases[name]; b != nil {
+			v := x.eval(b, &csScope{params: map[string]int{}, locals: map[string]*tree_sitter.Node{}, cls: c}, 0)
+			if lit, ok := v.literal(); ok {
+				base = lit
+			} else {
+				tokens, tail, _ = splitURL(v)
+			}
+		}
+		x.b.addListProp(typeID(x.b.path, c.name), PropHTTPClientMembers,
+			EncodeRecord(name, private, base, JoinTokens(cleanTokens(tokens)), tail))
+	}
 }
 
 // memberName is the name in `x` or `this.x`.
@@ -619,6 +686,74 @@ func (x *csClients) clientBase(recv *tree_sitter.Node, cls *csClass, scope *csSc
 	return nil, false
 }
 
+// maybeClient names a receiver whose type is not in this file (see
+// HTTPCallMaybe), or returns "" when the receiver is something else: a
+// parameter, a member of another type, a local that no method call made.
+// base is a BaseAddress this file sets on it. member reports a class member.
+func (x *csClients) maybeClient(recv *tree_sitter.Node, cls *csClass, scope *csScope) (ref string, base *tree_sitter.Node, member bool) {
+	if recv == nil {
+		return "", nil, false
+	}
+	name := ""
+	switch recv.Kind() {
+	case "parenthesized_expression", "await_expression":
+		if recv.NamedChildCount() > 0 {
+			return x.maybeClient(recv.NamedChild(0), cls, scope)
+		}
+		return "", nil, false
+	case "invocation_expression":
+		return x.resultRef(recv), nil, false
+	case "identifier":
+		name = x.b.text(recv)
+		if scope != nil {
+			if _, isParam := scope.params[name]; isParam {
+				return "", nil, false
+			}
+			if init := scope.locals[name]; init != nil {
+				return x.resultRef(init), scope.bases[name], false
+			}
+		}
+	case "member_access_expression":
+		if name = x.memberName(recv); name == "" && x.b.text(field(recv, "expression")) == "base" {
+			name = x.b.text(field(recv, "name"))
+		}
+	}
+	if name == "" || cls == nil || cls.name == "" || !cls.open || cls.members[name] {
+		return "", nil, false
+	}
+	return ReceiverMember + cls.name + "." + name, x.memberBase(name, cls, scope), true
+}
+
+// resultRef is the ReceiverResult reference for a method call, awaited or
+// not: `CreateHttpClient(v)`, `await _clients.OpenAsync()`.
+func (x *csClients) resultRef(n *tree_sitter.Node) string {
+	for n != nil && (n.Kind() == "await_expression" || n.Kind() == "parenthesized_expression") {
+		n = n.NamedChild(0)
+	}
+	if n == nil || n.Kind() != "invocation_expression" {
+		return ""
+	}
+	fn := field(n, "function")
+	if fn == nil {
+		return ""
+	}
+	name := ""
+	switch fn.Kind() {
+	case "identifier":
+		name = x.b.text(fn)
+	case "generic_name":
+		if fn.NamedChildCount() > 0 {
+			name = x.b.text(fn.NamedChild(0))
+		}
+	case "member_access_expression":
+		name = x.csMethodName(fn)
+	}
+	if !isIdentWord(name) {
+		return ""
+	}
+	return ReceiverResult + name
+}
+
 func (x *csClients) memberBase(name string, cls *csClass, scope *csScope) *tree_sitter.Node {
 	if scope != nil && scope.bases[name] != nil {
 		return scope.bases[name]
@@ -641,10 +776,15 @@ func (x *csClients) call(n *tree_sitter.Node, cls *csClass, scope *csScope) {
 		x.wrapperCalls(n, cls, scope)
 		return
 	}
-	base, ok := x.clientBase(field(fn, "expression"), cls, scope)
+	recv := field(fn, "expression")
+	base, ok := x.clientBase(recv, cls, scope)
+	member, ref := x.classClient(recv, cls, scope), ""
 	if !ok {
+		// The receiver may still be a repo type whose method wraps a request.
 		x.wrapperCalls(n, cls, scope)
-		return
+		if ref, base, member = x.maybeClient(recv, cls, scope); ref == "" {
+			return
+		}
 	}
 	args := csArgs(n)
 	if len(args) == 0 {
@@ -659,7 +799,7 @@ func (x *csClients) call(n *tree_sitter.Node, cls *csClass, scope *csScope) {
 	}
 	path := x.eval(urlNode, scope, 0)
 	url := x.join(base, scope, path)
-	if base == nil && x.classClient(field(fn, "expression"), cls, scope) && len(url) > 0 && url[0].dyn && url[0].param < 0 && len(url[0].tokens) == 0 {
+	if base == nil && member && len(url) > 0 && url[0].dyn && url[0].param < 0 && len(url[0].tokens) == 0 {
 		// A typed client whose BaseAddress is set in another file
 		// (AddHttpClient<OrderingService>(...) in Program.cs): the index
 		// replaces this token with that base.
@@ -668,6 +808,10 @@ func (x *csClients) call(n *tree_sitter.Node, cls *csClass, scope *csScope) {
 		if len(path) > 0 && !path[0].dyn && strings.HasPrefix(path[0].lit, "/") {
 			url[0].tokens = append(url[0].tokens, TypedClientRootedToken)
 		}
+	}
+	if ref != "" {
+		x.rec.maybeDirect(name, ref, method, url, lineOf(n), scopeNode(scope))
+		return
 	}
 	x.rec.direct(method, url, nil, lineOf(n), scopeNode(scope))
 }

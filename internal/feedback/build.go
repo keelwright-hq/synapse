@@ -235,9 +235,14 @@ func (b *builder) member(m Member) (MemberReport, error) {
 			if len(rec) < 2 {
 				continue
 			}
-			if rec[0] == "direct" {
+			switch {
+			case rec[0] == "direct":
 				calls["direct"]++
-			} else if !undecidedCall(n, rec) {
+			case rec[0] == parse.HTTPCallMaybe:
+				if settledCall(n, rec) {
+					calls["direct"]++
+				}
+			case !settledCall(n, rec) && !undecidedCall(n, rec):
 				calls["wrapper"]++
 				wrapped = true
 			}
@@ -331,6 +336,28 @@ func ownerName(id graph.NodeID) string {
 		d = d[j+1:]
 	}
 	return d
+}
+
+// settledCall reports a record of a C# call that the index found to be an
+// HttpClient call through a receiver declared in another file: the
+// HTTPCallMaybe record itself, or the wrapper record of the same call.
+func settledCall(n graph.Node, rec []string) bool {
+	if len(rec) < 8 || rec[0] == "direct" || n.Props[parse.PropHTTPSettled] == "" {
+		return false
+	}
+	settled := false
+	for _, l := range strings.Split(n.Props[parse.PropHTTPSettled], ",") {
+		settled = settled || l == rec[7]
+	}
+	if !settled || rec[0] == parse.HTTPCallMaybe {
+		return settled
+	}
+	for _, r := range parse.DecodeRecords(n.Props[parse.PropHTTPCalls]) {
+		if len(r) >= 8 && r[0] == parse.HTTPCallMaybe && r[1] == rec[1] && r[5] == rec[5] && r[6] == rec[6] && r[7] == rec[7] {
+			return true
+		}
+	}
+	return false
 }
 
 // undecidedCall reports a recorded C# call that may or may not send a

@@ -198,6 +198,12 @@ func (b *builder) via(c graph.Node, line int) string {
 		if len(rec) < 8 || atoi(rec[7]) != line {
 			continue
 		}
+		if settledCall(c, rec) {
+			return "direct client call"
+		}
+		if rec[0] == parse.HTTPCallMaybe {
+			continue
+		}
 		if rec[0] == "direct" {
 			if rec[1] != "" {
 				return "direct call to " + libCall(rec[1])
