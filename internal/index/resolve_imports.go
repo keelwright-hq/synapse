@@ -14,7 +14,8 @@ import (
 // module with an imports edge (module -> module), next to the unresolved
 // import:<spec> placeholder the parser records. It covers relative JS/TS
 // specifiers (./x, ../x, ./x.js for x.ts, directory index files) and Python
-// relative and repo-local absolute imports (including a src/ layout).
+// relative and repo-local absolute imports (including a src/ layout). A
+// Python `from pkg import mod` links to pkg/mod.py as well as to pkg.
 // Clojure requires resolve by namespace (app.db-util -> app/db_util.clj
 // under any source root). Package imports (react, fastapi) and path aliases
 // are left unresolved.
@@ -25,6 +26,8 @@ func (idx *Indexer) resolveImports(log *slog.Logger) error {
 	files := map[string]bool{}
 	modules := map[graph.NodeID]bool{}
 	var imports []graph.Node
+	pyBindings := map[string][]pyBinding{} // by file
+	declared := map[[2]string]bool{}       // file and name of each declaration in a package __init__.py
 	err := idx.store.ForEachNode(func(n graph.Node) bool {
 		switch n.Kind {
 		case parse.KindFile:
@@ -33,6 +36,13 @@ func (idx *Indexer) resolveImports(log *slog.Logger) error {
 			}
 		case parse.KindModule:
 			modules[n.ID] = true
+			if b := pyImportBindings(n); len(b) > 0 {
+				pyBindings[n.Path] = b
+			}
+		case parse.KindFunction, parse.KindType, parse.KindConstant:
+			if path.Base(n.Path) == "__init__.py" {
+				declared[[2]string{n.Path, n.Name}] = true
+			}
 		case parse.KindImport:
 			if n.Path != "" && n.Name != "" {
 				imports = append(imports, n)
@@ -62,6 +72,22 @@ func (idx *Indexer) resolveImports(log *slog.Logger) error {
 			desired[from] = map[graph.NodeID]string{}
 		}
 		desired[from][to] = imp.Name
+	}
+	for file, bindings := range pyBindings {
+		from := graph.NodeID("module:" + file)
+		for _, b := range bindings {
+			target, ok := pySubmodule(file, b, files, pyBindings, declared)
+			to := graph.NodeID("module:" + target)
+			if !ok || target == file || !modules[to] {
+				continue
+			}
+			if desired[from] == nil {
+				desired[from] = map[graph.NodeID]string{}
+			}
+			if _, done := desired[from][to]; !done {
+				desired[from][to] = pyJoin(b.mod, b.name)
+			}
+		}
 	}
 
 	ids := make([]graph.NodeID, 0, len(modules))
@@ -176,6 +202,50 @@ func resolvePythonImport(dir, spec string, files map[string]bool) (string, bool)
 		}
 	}
 	return "", false
+}
+
+// pySubmodule returns the file of the module that `from pkg import mod`
+// imports, when the name is a module of pkg. A name that pkg/__init__.py
+// declares, or imports from somewhere else, is that object and not the
+// module, as in Python; a name __init__.py sets by plain assignment is not
+// seen and still counts as the module.
+func pySubmodule(importer string, b pyBinding, files map[string]bool, bindings map[string][]pyBinding, declared map[[2]string]bool) (string, bool) {
+	if b.name == "" || b.name == "*" {
+		return "", false
+	}
+	pkg, ok := resolvePythonImport(path.Dir(importer), b.mod, files)
+	if !ok {
+		// A package without __init__.py.
+		return resolvePythonImport(path.Dir(importer), pyJoin(b.mod, b.name), files)
+	}
+	if path.Base(pkg) != "__init__.py" {
+		return "", false // a name in a plain module
+	}
+	base := path.Join(path.Dir(pkg), b.name)
+	target := base + ".py"
+	if !files[target] {
+		if target = base + "/__init__.py"; !files[target] {
+			return "", false
+		}
+	}
+	if pkg == importer {
+		return target, true // `from . import mod` in the package itself
+	}
+	if declared[[2]string{pkg, b.name}] {
+		return "", false
+	}
+	for _, own := range bindings[pkg] {
+		if own.local != b.name {
+			continue
+		}
+		// `from . import mod` or `import pkg.mod as mod` in __init__.py binds
+		// the module itself.
+		f, ok := resolvePythonImport(path.Dir(pkg), own.mod, files)
+		if !ok || !(f == pkg && own.name == b.name || f == target && own.name == "") {
+			return "", false
+		}
+	}
+	return target, true
 }
 
 func isClojurePath(p string) bool {

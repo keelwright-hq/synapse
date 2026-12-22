@@ -100,6 +100,46 @@ func TestFederatedAmbiguousName(t *testing.T) {
 	}
 }
 
+// A name lookup scoped to one member must read that member's edges: every
+// member has its own node for an external type, under one ID.
+func TestFederatedScopedSeedPrefersStub(t *testing.T) {
+	member := func(repo string) *memory.Store {
+		root := t.TempDir()
+		writeGo(t, filepath.Join(root, "src", "IFoo.cs"), "// public interface IFoo { }\n")
+		writeGo(t, filepath.Join(root, "src", "User.cs"), "namespace App { public class User { private readonly IFoo _foo; } }\n")
+		s := memory.New()
+		if _, err := index.New(s).Run(root, index.Options{Repo: repo, Workers: 1}); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	fed, err := federated.New([]federated.Member{
+		{Name: "api", Store: member("api")},
+		{Name: "worker", Store: member("worker")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fed.Close()
+
+	seed, err := rank.ResolveSeedInRepo(fed, "worker", "IFoo")
+	if err != nil || seed != index.ExternalTypeID("IFoo") {
+		t.Fatalf("scoped seed = %s, %v", seed, err)
+	}
+	if got := fed.PinnedRepo(seed); got != "worker" {
+		t.Fatalf("pinned to %q", got)
+	}
+	seed, err = rank.ResolveSeedInRepo(fed, "worker", "src/User.cs")
+	if err != nil || seed != "module:src/User.cs" || fed.PinnedRepo(seed) != "worker" {
+		t.Fatalf("scoped path seed = %s in %q, %v", seed, fed.PinnedRepo(seed), err)
+	}
+	// Without a scope both members' stubs match: a list, not a guess.
+	var amb *rank.AmbiguousError
+	if _, err := rank.ResolveSeed(fed, "IFoo"); !errors.As(err, &amb) || amb.Total != 2 {
+		t.Fatalf("unscoped: %v", err)
+	}
+}
+
 func TestFederatedForEachMerges(t *testing.T) {
 	api, worker, _ := indexTwinRepos(t)
 	fed, err := federated.New([]federated.Member{

@@ -402,6 +402,14 @@ type repoOnly struct {
 
 func (r repoOnly) GetNode(id graph.NodeID) (graph.Node, error) { return r.ri.GetNodeInRepo(r.repo, id) }
 
+func (r repoOnly) OutEdges(from graph.NodeID, et graph.EdgeType) ([]graph.Edge, error) {
+	return r.ri.OutEdgesInRepo(r.repo, from, et)
+}
+
+func (r repoOnly) InEdges(to graph.NodeID, et graph.EdgeType) ([]graph.Edge, error) {
+	return r.ri.InEdgesInRepo(r.repo, to, et)
+}
+
 func (r repoOnly) ForEachNode(fn func(graph.Node) bool) error {
 	return r.ri.ForEachNodeInRepo(r.repo, fn)
 }
