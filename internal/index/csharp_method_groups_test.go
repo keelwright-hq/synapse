@@ -89,6 +89,8 @@ public class Lazies {
     static readonly Lazy<string> Own = new Lazy<string>(Make);
     static string Make() => "";
 }
+// A property here with the name of a Client method hides nothing.
+public class Result { public string FindAsync { get; set; } }
 `)
 
 	store := memory.New()

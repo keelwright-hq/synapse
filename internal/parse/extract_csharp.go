@@ -1095,8 +1095,8 @@ func csharpReturnName(b *builder, ret *tree_sitter.Node, tparams []string) strin
 // csharpMethodGroupArg returns the name an argument passes when it may be a
 // method group: `Load`, `this.Load`, `_client.Find`, `this._client.Find` or
 // `Parser.Parse`, without type arguments. Longer receiver chains, `ref` and
-// `out` arguments and indexer arguments give "". So does a member declared in
-// this file only as a property or field.
+// `out` arguments and indexer arguments give "". Properties and fields are
+// recorded too: only the index knows the receiver's type.
 func csharpMethodGroupArg(b *builder, a *tree_sitter.Node) string {
 	if p := a.Parent(); p == nil || p.Kind() != "argument_list" {
 		return ""
@@ -1148,9 +1148,6 @@ func csharpMethodGroupArg(b *builder, a *tree_sitter.Node) string {
 		if s == "" || s == "_" {
 			return ""
 		}
-	}
-	if m := segs[len(segs)-1]; b.csMembers[m] && !b.csMethods[m] {
-		return ""
 	}
 	if len(segs) == 2 && !strings.HasPrefix(name, "this.") && !b.csMembers[segs[0]] {
 		return b.csAlias(segs[0]) + "." + segs[1]
