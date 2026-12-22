@@ -34,6 +34,11 @@ const (
 	// receiver: ReceiverMember+"Class.name" for a member that Class does not
 	// declare here, or ReceiverResult+"Method" for what Method returns. The
 	// index keeps it as a direct call when the receiver is an HttpClient.
+	//
+	// C# records may have three more fields: 8 and 9 (base tokens and URL
+	// template, see ConstMarker), empty when unused, and 10, the HTTP verbs
+	// the call passes as arguments (see VerbArgs). For a HTTPCallMaybe record
+	// with a param, field 10 is instead the method_arg of PropHTTPWrapper.
 	PropHTTPCalls = "http_calls"
 	// PropHTTPSettled (function, method or module, written by the index):
 	// the lines of the HTTPCallMaybe records that are HttpClient calls.
@@ -43,8 +48,10 @@ const (
 	// use it. The BaseAddress the class sets on it is base when it is a
 	// literal, else tokens and tail.
 	PropHTTPClientMembers = "http_client_members"
-	// PropHTTPWrapper (function or method): arg|METHOD|tokens. The function
-	// sends an HTTP request to a path taken from its parameter arg.
+	// PropHTTPWrapper (function or method): arg|METHOD|tokens[|method_arg].
+	// The function sends an HTTP request to a path taken from its parameter
+	// arg. method_arg (C#) is the parameter that gives the request's HTTP
+	// method, which is then AnyMethod here.
 	PropHTTPWrapper = "http_wrapper"
 	// PropURLHelper (C# method): required|params|template. The method returns
 	// a string built only from literals, constants, runtime values, its
@@ -226,6 +233,81 @@ func isHTTPVerb(s string) bool {
 		return true
 	}
 	return false
+}
+
+// VerbArgs are the HTTP verbs a call passes as arguments, by argument
+// position: Send(HttpMethod.Post, url) is {0: "POST"}, and Send(m, url),
+// where m is the caller's own parameter 2, is {0: "$2"}.
+type VerbArgs map[int]string
+
+// VerbParam is a VerbArgs value for the enclosing function's parameter i.
+func VerbParam(i int) string { return "$" + strconv.Itoa(i) }
+
+// Param returns the parameter a VerbArgs value names, if it names one.
+func (v VerbArgs) Param(arg int) (int, bool) {
+	s, ok := strings.CutPrefix(v[arg], "$")
+	if !ok {
+		return 0, false
+	}
+	i, err := strconv.Atoi(s)
+	return i, err == nil
+}
+
+// Encode writes the verbs as one record field: 0=POST;1=$2.
+func (v VerbArgs) Encode() string {
+	args := make([]int, 0, len(v))
+	for a := range v {
+		args = append(args, a)
+	}
+	sort.Ints(args)
+	out := make([]string, len(args))
+	for i, a := range args {
+		out[i] = strconv.Itoa(a) + "=" + v[a]
+	}
+	return strings.Join(out, ";")
+}
+
+// DecodeVerbArgs reads what Encode wrote.
+func DecodeVerbArgs(s string) VerbArgs {
+	out := VerbArgs{}
+	for _, f := range SplitTokens(s) {
+		a, verb, ok := strings.Cut(f, "=")
+		if i, err := strconv.Atoi(a); ok && err == nil {
+			out[i] = verb
+		}
+	}
+	return out
+}
+
+// VerbInName is the HTTP verb in a PascalCase or camelCase name, when
+// exactly one of its words is one: HttpPostAsync is POST. SendAsync,
+// PostponeAsync and GetOrPost are AnyMethod.
+func VerbInName(name string) string {
+	upper := func(i int) bool { return i < len(name) && name[i] >= 'A' && name[i] <= 'Z' }
+	lower := func(i int) bool { return i < len(name) && name[i] >= 'a' && name[i] <= 'z' }
+	verb := AnyMethod
+	for start := 0; start < len(name); {
+		end := start + 1
+		switch {
+		case lower(start), upper(start) && lower(end): // post, Post
+			for lower(end) {
+				end++
+			}
+		case upper(start): // HTTP in HTTPPost: up to the next word's capital
+			for upper(end) && !lower(end+1) {
+				end++
+			}
+		}
+		switch w := strings.ToUpper(name[start:end]); w {
+		case "GET", "POST", "PUT", "PATCH", "DELETE":
+			if verb != AnyMethod {
+				return AnyMethod
+			}
+			verb = w
+		}
+		start = end
+	}
+	return verb
 }
 
 // verbHint guesses the method of a wrapper call from its name: apiGet,
@@ -567,11 +649,21 @@ func (r *httpRecorder) envRead(name string, scopeFn *tree_sitter.Node, line int)
 // direct records a call to an HTTP client; a URL taken from the enclosing
 // function's parameter makes that function a wrapper instead.
 func (r *httpRecorder) direct(method string, url strVal, extraTokens []string, line int, scopeFn *tree_sitter.Node) {
+	r.directVerb(method, -1, url, extraTokens, line, scopeFn)
+}
+
+// directVerb is direct for a request whose HTTP method may come from the
+// enclosing function's parameter methodArg (-1 when it does not).
+func (r *httpRecorder) directVerb(method string, methodArg int, url strVal, extraTokens []string, line int, scopeFn *tree_sitter.Node) {
 	tokens, tail, param, origin := splitURLOrigin(url)
 	tokens = cleanTokens(append(tokens, extraTokens...))
 	if param >= 0 {
 		if owner := r.ownerOfSpan(scopeFn); owner != "" {
-			r.b.addListProp(owner, PropHTTPWrapper, EncodeRecord(strconv.Itoa(param), method, JoinTokens(tokens)))
+			fields := []string{strconv.Itoa(param), method, JoinTokens(tokens)}
+			if methodArg >= 0 {
+				fields = append(fields, strconv.Itoa(methodArg))
+			}
+			r.b.addListProp(owner, PropHTTPWrapper, EncodeRecord(fields...))
 		}
 		return
 	}
@@ -589,13 +681,17 @@ func (r *httpRecorder) direct(method string, url strVal, extraTokens []string, l
 // maybeDirect records a call to callee on a receiver that only the index can
 // type (HTTPCallMaybe). A URL taken from the enclosing function's parameter
 // is kept as that parameter: the function is a wrapper if the receiver is an
-// HttpClient.
-func (r *httpRecorder) maybeDirect(callee, receiver, method string, url strVal, line int, scopeFn *tree_sitter.Node) {
+// HttpClient, and methodArg its parameter that gives the method (or -1).
+func (r *httpRecorder) maybeDirect(callee, receiver, method string, methodArg int, url strVal, line int, scopeFn *tree_sitter.Node) {
 	tokens, tail, param, origin := splitURLOrigin(url)
 	tokens = cleanTokens(tokens)
 	if param >= 0 {
 		if owner := r.ownerOfSpan(scopeFn); owner != "" {
-			r.b.addListProp(owner, PropHTTPCalls, EncodeRecord(HTTPCallMaybe, callee, receiver, method, JoinTokens(tokens), "", strconv.Itoa(param), strconv.Itoa(line)))
+			fields := []string{HTTPCallMaybe, callee, receiver, method, JoinTokens(tokens), "", strconv.Itoa(param), strconv.Itoa(line)}
+			if methodArg >= 0 {
+				fields = append(fields, "", "", strconv.Itoa(methodArg))
+			}
+			r.b.addListProp(owner, PropHTTPCalls, EncodeRecord(fields...))
 		}
 		return
 	}
@@ -622,6 +718,11 @@ func (r *httpRecorder) wrapperDef(scopeFn *tree_sitter.Node, param int, method s
 // wrapperCall records a call that passes a path (or the caller's own path
 // parameter) to a function that may be an HTTP wrapper.
 func (r *httpRecorder) wrapperCall(callee string, arg int, method string, url strVal, line int, scopeFn *tree_sitter.Node) {
+	r.wrapperCallVerbs(callee, arg, method, nil, url, line, scopeFn)
+}
+
+// wrapperCallVerbs is wrapperCall for a call that also passes HTTP verbs.
+func (r *httpRecorder) wrapperCallVerbs(callee string, arg int, method string, verbs VerbArgs, url strVal, line int, scopeFn *tree_sitter.Node) {
 	tokens, tail, param, origin := splitURLOrigin(url)
 	p := ""
 	var ctokens []string
@@ -640,6 +741,12 @@ func (r *httpRecorder) wrapperCall(callee string, arg int, method string, url st
 	fields := []string{"wrapper", callee, strconv.Itoa(arg), method, JoinTokens(originTokens(cleanTokens(tokens), origin)), tail, p, strconv.Itoa(line)}
 	if tmpl != "" {
 		fields = append(fields, JoinTokens(cleanTokens(ctokens)), tmpl)
+	}
+	if len(verbs) > 0 {
+		for len(fields) < 10 {
+			fields = append(fields, "")
+		}
+		fields = append(fields, verbs.Encode())
 	}
 	r.b.addListProp(r.recordOwner(scopeFn, line), PropHTTPCalls, EncodeRecord(fields...))
 }
