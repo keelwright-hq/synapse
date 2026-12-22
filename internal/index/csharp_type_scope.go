@@ -18,8 +18,9 @@ type csNameScope struct {
 	// alias target.
 	inner, outer map[string][]string
 	globals      []string
-	// renamed holds, per file ("" for global usings), the entries that come from `using P = Ns.X;`:
-	// they name Ns.X as P only, so they do not make the bare name X visible.
+	// renamed holds, per file ("" for global usings), the entries that come
+	// from `using P = Ns.X;`: they name Ns.X as P only, so they do not make
+	// the bare name X visible.
 	renamed map[string]map[string]bool
 }
 
@@ -80,9 +81,6 @@ const (
 func (s *csNameScope) rank(userPath, name string, typeNS []string) int {
 	name, target := parse.SplitAliasedType(name)
 	if target != "" {
-		if len(typeNS) == 0 && target == name {
-			return 0
-		}
 		for _, ns := range typeNS {
 			if s.isTarget(userPath, target, ns+"."+name) {
 				return 0

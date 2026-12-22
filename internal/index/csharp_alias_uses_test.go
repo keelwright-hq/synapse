@@ -88,6 +88,14 @@ public class Relative
     public bool Run(StaticPlan plan) => plan.HasSeats();
 }
 `,
+		"Undotted.cs": `using Shop.Static;
+namespace Shop.Mail;
+using StaticPlan = Plan;
+public class Undotted
+{
+    public bool Run(StaticPlan plan) => plan.HasSeats();
+}
+`,
 	})
 	const (
 		staticPlan  = graph.NodeID("type:Plans.cs#Plan")
@@ -95,7 +103,8 @@ public class Relative
 	)
 	wantOnly(t, "HasSeats", edgesInto(t, store, "method:Plans.cs#Plan.HasSeats()"),
 		"method:Upgrade.cs#Upgrade.Qualified(Shop.Static.Plan)", "method:Bare.cs#Bare.Run(Plan)",
-		"method:TwoAliases.cs#TwoAliases.Run(Plan)", "method:Relative.cs#Relative.Run(StaticPlan)")
+		"method:TwoAliases.cs#TwoAliases.Run(Plan)", "method:Relative.cs#Relative.Run(StaticPlan)",
+		"method:Undotted.cs#Undotted.Run(StaticPlan)")
 	wantOnly(t, "Price", edgesInto(t, store, "method:Premium.cs#Plan.Price()"),
 		"method:Upgrade.cs#Upgrade.ViaAlias(PremiumPlan)", "method:Bare.cs#Bare.ViaAlias(PremiumPlan)",
 		"method:TwoAliases.cs#TwoAliases.ViaAlias(PremiumPlan)")
@@ -117,7 +126,8 @@ public class Relative
 	// The qualified Shop.Static.Plan in Upgrade links to neither type:
 	// namespaces written in the code are not used to pick.
 	wantOnly(t, "references to Static.Plan", refs(staticPlan), "method:Bare.cs#Bare.Run(Plan)",
-		"method:TwoAliases.cs#TwoAliases.Run(Plan)", "method:Relative.cs#Relative.Run(StaticPlan)", "type:Renamed.cs#Renamed")
+		"method:TwoAliases.cs#TwoAliases.Run(Plan)", "method:Relative.cs#Relative.Run(StaticPlan)", "type:Renamed.cs#Renamed",
+		"method:Undotted.cs#Undotted.Run(StaticPlan)")
 	wantOnly(t, "references to Premium.Plan", refs(premiumPlan), "method:Upgrade.cs#Upgrade.ViaAlias(PremiumPlan)",
 		"method:Bare.cs#Bare.ViaAlias(PremiumPlan)", "method:TwoAliases.cs#TwoAliases.ViaAlias(PremiumPlan)", "type:Renamed.cs#Renamed")
 }
