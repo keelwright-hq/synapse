@@ -69,6 +69,15 @@ const (
 	// imports that are something else inside it: a parameter or a variable of
 	// it or of a function around it (`def view(ranker): ranker.score()`).
 	PropPyLocals = "py_locals"
+	// PropPyInnerImports holds, on a Python function or method, the names of
+	// functions its file declares that it, or a function around it, imports in
+	// its own body (`def main(): from app.cli import main; main()`). There the
+	// import is meant and not the file's function.
+	PropPyInnerImports = "py_inner_imports"
+	// PropPyClassCalls holds, on a Python class or method, the plain names it
+	// calls in class scope (a class attribute, a decorator, a default value)
+	// after the class defined a method of that name.
+	PropPyClassCalls = "py_class_calls"
 	// PropAttrRefs holds the C# attribute names a declaration carries, as
 	// written (`Audited` for [Audited]). The index links `Audited` to a repo
 	// type AuditedAttribute first, then Audited; never to an external stub.

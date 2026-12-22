@@ -137,6 +137,13 @@ func walkPython(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 			sid := symbolID(name)
 			b.put(graph.Node{ID: sid, Kind: KindSymbol, Name: name})
 			b.edge(ownerOr(current, module), sid, EdgeCalls)
+			// walkPython goes top to bottom, so a method that has a node by now
+			// is defined above the call. Its own decorators run before it is.
+			if class := pythonClassScope(b, n); class != "" {
+				if id := methodID(b.path, class, name); id != current && b.nodes[id].ID != "" {
+					b.addListProp(ownerOr(current, module), PropPyClassCalls, name)
+				}
+			}
 		}
 		for i := uint(0); i < n.NamedChildCount(); i++ {
 			walkPython(b, n.NamedChild(i), module, current)
@@ -168,6 +175,35 @@ func pythonDefinitionID(b *builder, def *tree_sitter.Node) graph.NodeID {
 			return methodID(b.path, recv, name)
 		}
 		return funcID(b.path, name)
+	}
+	return ""
+}
+
+// pythonClassScope returns the class whose names code at n sees directly, or
+// "". That is code in the class body, with the decorators and default values
+// of its methods, but not a method's body, a lambda, or a comprehension apart
+// from its first iterable.
+func pythonClassScope(b *builder, n *tree_sitter.Node) string {
+	for p := n.Parent(); p != nil; n, p = p, p.Parent() {
+		switch p.Kind() {
+		case "class_definition":
+			if body := field(p, "body"); body != nil && sameNode(n, body) {
+				return b.text(field(p, "name"))
+			}
+		case "function_definition", "lambda":
+			if body := field(p, "body"); body != nil && sameNode(n, body) {
+				return ""
+			}
+		case "for_in_clause":
+			if right := field(p, "right"); right == nil || !sameNode(n, right) {
+				return ""
+			}
+		case "list_comprehension", "set_comprehension", "dictionary_comprehension", "generator_expression":
+			// The first named child is the element, the second the first clause.
+			if first := p.NamedChild(1); first == nil || !sameNode(n, first) {
+				return ""
+			}
+		}
 	}
 	return ""
 }
@@ -320,7 +356,7 @@ func isPythonModuleStatement(n *tree_sitter.Node) bool {
 	return stmt != nil && stmt.Kind() == "expression_statement" && stmt.Parent() != nil && stmt.Parent().Kind() == "module"
 }
 
-// recordPythonLocals sets PropPyLocals on the file's functions. It runs after
+// recordPythonLocals sets PropPyLocals and PropPyInnerImports on the file's functions. It runs after
 // walkPython, which records the names the file imports.
 func recordPythonLocals(b *builder, root *tree_sitter.Node, module graph.NodeID) {
 	imported := map[string]bool{}
@@ -332,39 +368,46 @@ func recordPythonLocals(b *builder, root *tree_sitter.Node, module graph.NodeID)
 	if len(imported) == 0 {
 		return
 	}
-	var walk func(n *tree_sitter.Node, outer map[string]bool)
-	walk = func(n *tree_sitter.Node, outer map[string]bool) {
+	setNames := func(id graph.NodeID, prop string, set map[string]bool) {
+		names := make([]string, 0, len(set))
+		for name := range set {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			b.addListProp(id, prop, name)
+		}
+	}
+	var walk func(n *tree_sitter.Node, outer, outerInner map[string]bool)
+	walk = func(n *tree_sitter.Node, outer, outerInner map[string]bool) {
 		if n.Kind() == "function_definition" {
 			bound, imports := map[string]bool{}, map[string]bool{}
 			pythonTargets(b, field(n, "parameters"), bound)
 			pythonBoundNames(b, field(n, "body"), bound, imports)
-			locals := map[string]bool{}
+			locals, inner := map[string]bool{}, map[string]bool{}
 			for name := range imported {
 				// A function that imports the name itself means the import,
 				// also with a fallback (`except ImportError: ranker = None`).
 				if (outer[name] || bound[name]) && !imports[name] {
 					locals[name] = true
 				}
+				if b.nodes[funcID(b.path, name)].ID != "" && (imports[name] || outerInner[name] && !bound[name]) {
+					inner[name] = true
+				}
 			}
 			if id := pythonDefinitionID(b, n); id != "" && b.nodes[id].ID != "" {
-				names := make([]string, 0, len(locals))
-				for name := range locals {
-					names = append(names, name)
-				}
-				sort.Strings(names)
-				for _, name := range names {
-					b.addListProp(id, PropPyLocals, name)
-				}
+				setNames(id, PropPyLocals, locals)
+				setNames(id, PropPyInnerImports, inner)
 			}
-			outer = locals
+			outer, outerInner = locals, inner
 		}
 		for i := uint(0); i < n.NamedChildCount(); i++ {
 			if c := n.NamedChild(i); c != nil {
-				walk(c, outer)
+				walk(c, outer, outerInner)
 			}
 		}
 	}
-	walk(root, nil)
+	walk(root, nil, nil)
 }
 
 // pythonBoundNames collects the names a function body binds, and separately

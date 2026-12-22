@@ -116,7 +116,7 @@ func pickPythonCall(caller graph.Node, calleeName string, defsByName, funcsByNam
 	}
 	segs := strings.Split(qualifier, ".")
 	// "_" stands for a receiver that is not a name, not for `import x as _`.
-	if segs[0] == "_" || !s.imports(caller.Path, segs[0]) || isPythonLocal(caller, segs[0]) {
+	if segs[0] == "_" || !s.imports(caller.Path, segs[0]) || hasPythonName(caller, parse.PropPyLocals, segs[0]) {
 		return graph.Node{}, pyUnknown
 	}
 	// A class or function the file declares itself replaces the import.
@@ -136,23 +136,28 @@ func pickPythonCall(caller graph.Node, calleeName string, defsByName, funcsByNam
 // the answer is pyResolved or pyElsewhere, and the name-based tiers, which
 // guess by folder, are not asked.
 func pickPythonBareCall(caller graph.Node, name string, defs []graph.Node, funcsByName map[string][]graph.Node, s *pyScope) (graph.Node, pyFound) {
-	if caller.Kind == parse.KindType {
-		// Code in a class body sees the methods declared above it.
+	if hasPythonName(caller, parse.PropPyClassCalls, name) {
+		// Code in class scope sees the methods defined above it.
+		class := caller.Name
+		if caller.Kind != parse.KindType {
+			class = methodReceiver(caller)
+		}
 		for _, d := range defs {
-			if d.Path == caller.Path && d.Kind == parse.KindMethod && methodReceiver(d) == caller.Name {
+			if d.Path == caller.Path && d.Kind == parse.KindMethod && methodReceiver(d) == class {
 				return d, pyResolved
 			}
 		}
 	}
-	for _, f := range funcsByName[name] {
-		// A function that calls its own name in a file that imports the name
-		// is a wrapper importing it inside (`def main(): from app.cli import
-		// main; main()`).
-		if f.Path == caller.Path && !(f.ID == caller.ID && s.imports(caller.Path, name)) {
-			return f, pyResolved
+	// The file's own function replaces a module-level import of the name, but
+	// not one written inside the caller.
+	if !hasPythonName(caller, parse.PropPyInnerImports, name) {
+		for _, f := range funcsByName[name] {
+			if f.Path == caller.Path {
+				return f, pyResolved
+			}
 		}
 	}
-	if isPythonLocal(caller, name) {
+	if hasPythonName(caller, parse.PropPyLocals, name) {
 		return graph.Node{}, pyElsewhere
 	}
 	f, found := s.lookupImported(caller.Path, name, funcsByName, maxPyReexports)
@@ -162,11 +167,11 @@ func pickPythonBareCall(caller graph.Node, name string, defs []graph.Node, funcs
 	return f, pyResolved
 }
 
-// isPythonLocal reports an imported name that is a parameter or variable
-// inside caller.
-func isPythonLocal(caller graph.Node, name string) bool {
-	for _, local := range strings.Split(caller.Props[parse.PropPyLocals], ",") {
-		if local != "" && local == name {
+// hasPythonName reports a name in one of caller's name lists, such as
+// PropPyLocals: the imported names that are a parameter or variable in it.
+func hasPythonName(caller graph.Node, prop, name string) bool {
+	for _, n := range strings.Split(caller.Props[prop], ",") {
+		if n != "" && n == name {
 			return true
 		}
 	}
