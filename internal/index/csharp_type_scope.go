@@ -18,14 +18,14 @@ type csNameScope struct {
 	// alias target.
 	inner, outer map[string][]string
 	globals      []string
-	// pins holds, per file, the `using Alias = Ns.Type;` targets: uses of
-	// the alias are recorded under the type's last name (Type), and only
-	// Ns.Type may be the type they mean.
-	pins map[string]map[string]string
+	// renamed holds, per file ("" for global usings), the entries that come
+	// from `using P = Ns.X;`: they name Ns.X as P only, so they do not make
+	// the bare name X visible.
+	renamed map[string]map[string]bool
 }
 
 func newCSNameScope() *csNameScope {
-	return &csNameScope{namespaces: map[string][]string{}, inner: map[string][]string{}, outer: map[string][]string{}, pins: map[string]map[string]string{}}
+	return &csNameScope{namespaces: map[string][]string{}, inner: map[string][]string{}, outer: map[string][]string{}, renamed: map[string]map[string]bool{}}
 }
 
 // add records a C# package (namespace) or import (using) node.
@@ -34,21 +34,19 @@ func (s *csNameScope) add(n graph.Node) {
 		return
 	}
 	switch n.Kind {
-	case parse.KindModule:
-		for _, pair := range strings.Split(n.Props[parse.PropCSharpAliases], ",") {
-			_, target, ok := strings.Cut(pair, "=")
-			if !ok || target == "" {
-				continue
-			}
-			leaf := target[strings.LastIndexAny(target, ".:")+1:]
-			if s.pins[n.Path] == nil {
-				s.pins[n.Path] = map[string]string{}
-			}
-			s.pins[n.Path][leaf] = target
-		}
 	case parse.KindPackage:
 		s.namespaces[n.Path] = append(s.namespaces[n.Path], n.Name)
 	case parse.KindImport:
+		if n.Props[parse.PropRenamed] == "1" {
+			file := n.Path
+			if n.Props[parse.PropGlobal] == "1" {
+				file = "" // global usings count for every file
+			}
+			if s.renamed[file] == nil {
+				s.renamed[file] = map[string]bool{}
+			}
+			s.renamed[file][n.Name] = true
+		}
 		switch {
 		case n.Props[parse.PropGlobal] == "1":
 			s.globals = append(s.globals, n.Name)
@@ -78,15 +76,13 @@ const (
 
 // rank says how code in userPath sees a type named name that is declared
 // in the namespaces typeNS (none: the global namespace). Lower is better;
-// csRankHidden means the file cannot name it without qualifying it.
+// csRankHidden means the file cannot name it without qualifying it. A name
+// used through a using alias (parse.AliasedType) sees only the alias target.
 func (s *csNameScope) rank(userPath, name string, typeNS []string) int {
-	if pin, ok := s.pins[userPath][name]; ok {
-		// An alias names one type: only that one is visible by this name.
-		if len(typeNS) == 0 && pin == name {
-			return 0
-		}
+	name, target := parse.SplitAliasedType(name)
+	if target != "" {
 		for _, ns := range typeNS {
-			if ns+"."+name == pin {
+			if s.isTarget(userPath, target, ns+"."+name) {
 				return 0
 			}
 		}
@@ -112,6 +108,9 @@ func (s *csNameScope) rankNS(userPath, name, ns string) int {
 		}
 	}
 	alias := ns + "." + name
+	if s.isRenamed(userPath, alias) {
+		alias = ""
+	}
 	for _, own := range s.namespaces[userPath] {
 		if own == ns {
 			return 0
@@ -141,25 +140,43 @@ func (s *csNameScope) rankNS(userPath, name, ns string) int {
 	return best
 }
 
-// pinned reports whether name in userPath comes from a using alias, so a
-// type of that name is the one meant only when its namespace matches.
-func (s *csNameScope) pinned(userPath, name string) bool {
-	_, ok := s.pins[userPath][name]
-	return ok
+// isRenamed reports whether the using entry name, seen from userPath, comes
+// from an alias with another name.
+func (s *csNameScope) isRenamed(userPath, name string) bool {
+	return s.renamed[userPath][name] || s.renamed[""][name]
 }
 
-// keepPinned drops the methods of a type whose name a using alias in
-// userPath pins to another namespace: with `using IItems = Shop.IItemsClient;`
-// a call through an IItems field goes only to Shop.IItemsClient's methods.
-func (s *csNameScope) keepPinned(userPath string, defs []graph.Node) []graph.Node {
-	pins := s.pins[userPath]
-	if len(pins) == 0 {
+// isTarget reports whether target, written in a using alias in userPath,
+// names the type full: in full, or relative to a namespace of the file
+// (`using P = Premium.Plan;` after `namespace Shop.Pricing;`).
+func (s *csNameScope) isTarget(userPath, target, full string) bool {
+	if target == full {
+		return true
+	}
+	prefix, ok := strings.CutSuffix(full, "."+target)
+	if !ok {
+		return false
+	}
+	for _, own := range s.namespaces[userPath] {
+		if own == prefix || strings.HasPrefix(own, prefix+".") {
+			return true
+		}
+	}
+	return false
+}
+
+// onTarget drops the methods of types that share the name of typ, a type used
+// through a using alias in userPath, but are not the alias target: with
+// `using IItems = Shop.IItemsClient;` a call through an IItems field goes only
+// to Shop.IItemsClient's methods. Other names leave defs as they are.
+func (s *csNameScope) onTarget(userPath, typ string, defs []graph.Node) []graph.Node {
+	leaf, target := parse.SplitAliasedType(typ)
+	if s == nil || target == "" {
 		return defs
 	}
 	var out []graph.Node
 	for _, d := range defs {
-		recv := methodReceiver(d)
-		if _, ok := pins[recv]; ok && languageFamily(d.Path) == "cs" && s.rank(userPath, recv, s.namespaces[d.Path]) == csRankHidden {
+		if languageFamily(d.Path) == "cs" && methodReceiver(d) == leaf && s.rank(userPath, typ, s.namespaces[d.Path]) == csRankHidden {
 			continue
 		}
 		out = append(out, d)

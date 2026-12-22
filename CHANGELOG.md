@@ -311,9 +311,13 @@
   `global::` targets. The module records the aliases as `cs_aliases`
   (`IItems=Shop.Client.IItemsClient`). Limits: a `global using` alias
   declared in another file is not applied; an alias of a generic type
-  (`using L = List<int>;`) is skipped; in a file with an alias of
-  `IItemsClient`, a bare `IItemsClient` written in the same file is also
-  read as the alias target. Existing indexes re-parse every file once on upgrade.
+  (`using L = List<int>;`) is skipped. Only the alias itself means the
+  target: after `using PremiumPlan = Shop.Premium.Plan;`, a `Plan` in the
+  same file is still looked up through the file's own usings, and a second
+  alias, `using StaticPlan = Shop.Static.Plan;`, keeps its own target. A
+  name qualified in the code (`Shop.Static.Plan`) is still looked up by its
+  last part, so it may stay unlinked when two types are called `Plan`.
+  Existing indexes re-parse every file once on upgrade.
 - **C# calls to generic and overloaded methods link** (C#). A call with type
   arguments (`_http.GetAsync<int>(url, token)`) now links to the generic
   overload; before, the callee name kept `<int>` and matched nothing.

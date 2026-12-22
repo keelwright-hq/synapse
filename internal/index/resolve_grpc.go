@@ -55,7 +55,7 @@ func grpcLinks(stores []grpcStore) ([]grpcLink, int, error) {
 			case parse.KindType:
 				if strings.HasSuffix(n.Path, ".cs") {
 					for _, st := range strings.Split(n.Props[parse.PropSupertypes], ",") {
-						st = strings.TrimSpace(st)
+						st = parse.TypeLeaf(strings.TrimSpace(st))
 						if strings.HasSuffix(st, "Base") && len(st) > len("Base") {
 							types = append(types, struct {
 								member int

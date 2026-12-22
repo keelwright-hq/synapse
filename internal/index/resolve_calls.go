@@ -84,6 +84,7 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 	goPkgs := goPackageNames{}
 	jvmPkgs := map[string]string{}
 	csScope := newCSNameScope()
+	csHier.scope = csScope
 	pyNames := newPyScope()
 	goFuncs := map[string][]graph.Node{}
 	var callers, typeUsers []graph.Node
@@ -249,7 +250,7 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 			if isCS {
 				typedDefs = narrowOverloads(caller, typedDefs, args, propTypesByFamily["cs"], csHier)
 				nameDefs = narrowOverloads(caller, nameDefs, args, propTypesByFamily["cs"], csHier)
-				if m, recvType := typedReceiverMatches(caller, calleeName, csScope.keepPinned(caller.Path, typedDefs), propTypesByFamily["cs"], csHier); overloadsTie(caller, m, args, propTypesByFamily["cs"], csHier) {
+				if m, recvType := typedReceiverMatches(caller, calleeName, typedDefs, propTypesByFamily["cs"], csHier); overloadsTie(caller, m, args, propTypesByFamily["cs"], csHier) {
 					tiedTo(m, recvType)
 					return nil
 				}
@@ -261,12 +262,10 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 			typedOK := false
 			if fam := typedReceiverFamily(caller.Path); fam != "" {
 				var hier *typeHierarchy
-				defs := typedDefs
 				if fam == "cs" {
 					hier = csHier
-					defs = csScope.keepPinned(caller.Path, defs)
 				}
-				if id, impls, ok := pickTypedReceiver(caller, calleeName, defs, propTypesByFamily[fam], hier); ok {
+				if id, impls, ok := pickTypedReceiver(caller, calleeName, typedDefs, propTypesByFamily[fam], hier); ok {
 					typedOK = true
 					if id != caller.ID {
 						direct(id, parse.ProvenanceInferred)
@@ -386,7 +385,7 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 		// keeps its plain call edge.
 		if isCS && caller.Props[parse.PropMethodGroups] != "" {
 			for _, name := range strings.Split(caller.Props[parse.PropMethodGroups], ",") {
-				matches, recvType := methodGroupTargets(caller, name, defsByName, csScope, propTypesByFamily["cs"], csHier)
+				matches, recvType := methodGroupTargets(caller, name, defsByName, propTypesByFamily["cs"], csHier)
 				if len(matches) > 1 {
 					// Which overload depends on the parameter's delegate type.
 					tiedTo(matches, recvType)
@@ -581,6 +580,12 @@ func (idx *Indexer) resolveTypeEdges(user graph.Node, typesByName, constsByName 
 				desired[t.ID] = prov
 				continue
 			}
+			// used is the name as recorded: with its target for a C# alias.
+			used, aliased := name, false
+			if languageFamily(user.Path) == "cs" {
+				leaf, target := parse.SplitAliasedType(name)
+				name, aliased = leaf, target != ""
+			}
 			types := typesByName[name]
 			if languageFamily(user.Path) == "py" {
 				// The class the file's own imports lead to, so a second class
@@ -600,13 +605,13 @@ func (idx *Indexer) resolveTypeEdges(user graph.Node, typesByName, constsByName 
 				}
 				continue
 			}
-			if scope.cs != nil && languageFamily(user.Path) == "cs" && (len(types) > 1 || scope.cs.pinned(user.Path, name)) {
+			if scope.cs != nil && languageFamily(user.Path) == "cs" && (len(types) > 1 || aliased) {
 				// Same-named C# types: the one C# name lookup finds from
 				// this file (own namespace, then usings), if exactly one.
 				// A name from a using alias means only the alias target.
-				if t, _, ok := scope.cs.pick(user.Path, name, types, func(t graph.Node) []string { return scope.cs.namespaces[t.Path] }); ok {
+				if t, _, ok := scope.cs.pick(user.Path, used, types, func(t graph.Node) []string { return scope.cs.namespaces[t.Path] }); ok {
 					types = []graph.Node{t}
-				} else if scope.cs.pinned(user.Path, name) {
+				} else if aliased {
 					continue
 				}
 			}
@@ -1018,6 +1023,17 @@ func varTypes(caller graph.Node, name string, viaSelf bool, propTypes map[string
 			}
 		}
 	}
+	// Same-named classes share their fields here: one written with a using
+	// alias and one without still give one name.
+	if len(types) > 1 {
+		leaf := parse.TypeLeaf(types[0])
+		for _, t := range types[1:] {
+			if parse.TypeLeaf(t) != leaf {
+				return types
+			}
+		}
+		return []string{leaf}
+	}
 	return types
 }
 
@@ -1074,6 +1090,11 @@ func typedReceiverMatches(caller graph.Node, calleeName string, candidates []gra
 		return nil, ""
 	}
 	fam := languageFamily(caller.Path)
+	recvType := types[0]
+	if fam == "cs" && hier != nil {
+		candidates = hier.scope.onTarget(caller.Path, recvType, candidates)
+		recvType = parse.TypeLeaf(recvType)
+	}
 	// Go records only types of the caller's own package, so the method is
 	// declared in the caller's directory.
 	callerDir := filepath.ToSlash(filepath.Dir(caller.Path))
@@ -1089,16 +1110,16 @@ func typedReceiverMatches(caller graph.Node, calleeName string, candidates []gra
 		}
 		return match
 	}
-	match := declaredOn(types)
+	match := declaredOn([]string{recvType})
 	if len(match) == 0 && hier != nil {
 		// A method inherited from a base type: the nearest level decides.
-		for _, level := range hier.ancestors(types[0]) {
+		for _, level := range hier.ancestors(recvType) {
 			if match = declaredOn(level); len(match) > 0 {
 				break
 			}
 		}
 	}
-	return match, types[0]
+	return match, recvType
 }
 
 // methodSig returns the parameter list in a method node ID ("(string,int)"),
@@ -1121,6 +1142,8 @@ type typeHierarchy struct {
 	// ifaces holds the names declared as interfaces; types every declared name.
 	ifaces map[string]bool
 	types  map[string]bool
+	// scope tells the target of a using alias from other types of its name.
+	scope *csNameScope
 }
 
 func newTypeHierarchy() *typeHierarchy {
@@ -1130,7 +1153,7 @@ func newTypeHierarchy() *typeHierarchy {
 // add records the comma-separated supertypes of the type named name.
 func (h *typeHierarchy) add(name, raw string) {
 	for _, s := range strings.Split(raw, ",") {
-		s = strings.TrimSpace(s)
+		s = parse.TypeLeaf(strings.TrimSpace(s))
 		if s == "" || s == name || containsString(h.supers[name], s) {
 			continue
 		}

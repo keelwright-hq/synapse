@@ -277,10 +277,11 @@ func csArgType(caller graph.Node, a string, propTypes map[string]map[string][]st
 		name, viaSelf = name[len("this."):], true
 	}
 	if ts := varTypes(caller, name, viaSelf, propTypes, hier); len(ts) == 1 {
-		if a, ok := csAliases[ts[0]]; ok {
+		typ := parse.TypeLeaf(ts[0])
+		if a, ok := csAliases[typ]; ok {
 			return a // `String id` is a string
 		}
-		return ts[0]
+		return typ
 	}
 	return "?"
 }
@@ -360,9 +361,9 @@ func csMethodsOn(recv string, candidates []graph.Node, hier *typeHierarchy) []gr
 // methods only when the receiver's type is known and the name is a method
 // there, so a property, field or unknown receiver gives none. Several results
 // are overloads of one method.
-func methodGroupTargets(caller graph.Node, name string, defsByName map[string][]graph.Node, scope *csNameScope, propTypes map[string]map[string][]string, hier *typeHierarchy) ([]graph.Node, string) {
+func methodGroupTargets(caller graph.Node, name string, defsByName map[string][]graph.Node, propTypes map[string]map[string][]string, hier *typeHierarchy) ([]graph.Node, string) {
 	qualifier, member := splitCalleeQualifier(name)
-	defs := scope.keepPinned(caller.Path, defsByName[member])
+	defs := defsByName[member]
 	if len(defs) == 0 {
 		return nil, ""
 	}
@@ -379,12 +380,12 @@ func methodGroupTargets(caller graph.Node, name string, defsByName map[string][]
 		recv := strings.TrimPrefix(qualifier, "this.")
 		switch types := varTypes(caller, recv, viaSelf, propTypes, hier); {
 		case len(types) == 1:
-			if len(propTypes[types[0]][member]) > 0 {
+			if len(propTypes[parse.TypeLeaf(types[0])][member]) > 0 {
 				return nil, "" // a property that hides a base type's method
 			}
 			matches, recvType = typedReceiverMatches(caller, name, defs, propTypes, hier)
-		case len(types) == 0 && !viaSelf && hier.types[recv]:
-			matches = csMethodsOn(recv, defs, hier) // Parser.Parse
+		case len(types) == 0 && !viaSelf && hier.types[parse.TypeLeaf(recv)]:
+			matches = csMethodsOn(parse.TypeLeaf(recv), hier.scope.onTarget(caller.Path, recv, defs), hier) // Parser.Parse
 		}
 	}
 	if len(matches) < 2 {

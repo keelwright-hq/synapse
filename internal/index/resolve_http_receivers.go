@@ -61,7 +61,7 @@ func (t *csClientTypes) receiver(caller graph.Node, ref string, callees func(str
 			return csClientMember{}, false, err
 		}
 		for _, n := range methods {
-			if strings.TrimPrefix(n.Props[parse.PropReturns], "await:") != "HttpClient" {
+			if parse.TypeLeaf(strings.TrimPrefix(n.Props[parse.PropReturns], "await:")) != "HttpClient" {
 				return csClientMember{}, false, nil
 			}
 		}

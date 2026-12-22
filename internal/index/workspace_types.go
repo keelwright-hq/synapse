@@ -63,6 +63,7 @@ func loadCSWorkspaceMember(m WorkspaceMember) (*csWorkspaceMember, error) {
 		hier:            newTypeHierarchy(),
 		scope:           newCSNameScope(),
 	}
+	cm.hier.scope = cm.scope
 	err := m.Store.ForEachNode(func(n graph.Node) bool {
 		if IsExternalType(n) {
 			cm.externals[n.Name] = true
@@ -97,8 +98,6 @@ func loadCSWorkspaceMember(m WorkspaceMember) (*csWorkspaceMember, error) {
 			if recv := methodReceiver(n); recv != "" {
 				cm.methods[recv] = append(cm.methods[recv], n)
 			}
-		case parse.KindModule:
-			cm.scope.add(n)
 		case parse.KindPackage:
 			cm.namespaces[n.Path] = append(cm.namespaces[n.Path], n.Name)
 			cm.scope.add(n)
@@ -149,17 +148,47 @@ func (cm *csWorkspaceMember) sees(path, ns string) bool {
 
 // seesType reports whether code in file path can name a type called name
 // declared in the namespaces nss (none: the global namespace) without
-// qualifying it. A `using Alias = Ns.Type;` in the file makes uses of the
-// alias name Ns.Type and no other type of that name.
+// qualifying it. A name used through a using alias (parse.AliasedType) is the
+// alias target and no other type of that name.
 func (cm *csWorkspaceMember) seesType(path, name string, nss []string) bool {
-	if cm.scope.pinned(path, name) {
+	if _, target := parse.SplitAliasedType(name); target != "" {
 		return cm.scope.rank(path, name, nss) < csRankHidden
 	}
 	if len(nss) == 0 {
 		return true
 	}
 	for _, ns := range nss {
-		if cm.sees(path, ns) || containsString(cm.usings[path], ns+"."+name) || containsString(cm.globalUsings, ns+"."+name) {
+		full := ns + "." + name
+		if cm.sees(path, ns) || !cm.scope.isRenamed(path, full) && (containsString(cm.usings[path], full) || containsString(cm.globalUsings, full)) {
+			return true
+		}
+	}
+	return false
+}
+
+// owns reports whether cm declares the type that name, used in file path,
+// means. A member's own type of a name wins over another member's, unless a
+// using alias names a type in another namespace.
+func (cm *csWorkspaceMember) owns(path, name string) bool {
+	leaf, target := parse.SplitAliasedType(name)
+	if target == "" {
+		return len(cm.types[leaf]) > 0
+	}
+	for _, t := range cm.types[leaf] {
+		if cm.seesType(path, name, cm.namespaces[t.Path]) {
+			return true
+		}
+	}
+	return false
+}
+
+// aliasedIn reports whether the type names that user lists under prop include
+// a using alias of cm's own type own.
+func (cm *csWorkspaceMember) aliasedIn(user graph.Node, prop string, own graph.Node) bool {
+	for _, used := range strings.Split(user.Props[prop], ",") {
+		used = strings.TrimSpace(used)
+		leaf, target := parse.SplitAliasedType(used)
+		if target != "" && leaf == own.Name && cm.seesType(user.Path, used, cm.namespaces[own.Path]) {
 			return true
 		}
 	}
@@ -205,22 +234,16 @@ func LinkWorkspaceTypes(members []WorkspaceMember, overlay graph.Store) (Workspa
 	}
 
 	resolve := func(cm *csWorkspaceMember, path, name string) (remoteType, bool) {
-		if name == "" {
+		if name == "" || cm.owns(path, name) {
 			return remoteType{}, false
 		}
-		for _, t := range cm.types[name] {
-			// The member's own type of that name wins, unless a using
-			// alias in the file names a type in another namespace.
-			if !cm.scope.pinned(path, name) || cm.seesType(path, name, cm.namespaces[t.Path]) {
-				return remoteType{}, false
-			}
-		}
+		leaf := parse.TypeLeaf(name)
 		var hits []remoteType
 		for _, other := range cms {
 			if other == cm {
 				continue
 			}
-			for _, t := range other.types[name] {
+			for _, t := range other.types[leaf] {
 				if cm.seesType(path, name, other.namespaces[t.Path]) {
 					hits = append(hits, remoteType{member: other, node: t})
 				}
@@ -239,8 +262,8 @@ func LinkWorkspaceTypes(members []WorkspaceMember, overlay graph.Store) (Workspa
 	// using. The member's own index linked its own type without knowing the
 	// other one.
 	outranked := func(cm *csWorkspaceMember, path, name string) (remoteType, bool) {
-		local := csRankHidden
-		for _, t := range cm.types[name] {
+		local, leaf := csRankHidden, parse.TypeLeaf(name)
+		for _, t := range cm.types[leaf] {
 			if r := cm.scope.rank(path, name, cm.namespaces[t.Path]); r < local {
 				local = r
 			}
@@ -254,7 +277,7 @@ func LinkWorkspaceTypes(members []WorkspaceMember, overlay graph.Store) (Workspa
 			if other == cm {
 				continue
 			}
-			for _, t := range other.types[name] {
+			for _, t := range other.types[leaf] {
 				r := cm.scope.rank(path, name, other.namespaces[t.Path])
 				switch {
 				case r < bestRank:
@@ -294,7 +317,7 @@ func LinkWorkspaceTypes(members []WorkspaceMember, overlay graph.Store) (Workspa
 			// never an external stub.
 			for _, cands := range csRepoOnlyRefs(user) {
 				for _, name := range cands {
-					if len(cm.types[name]) > 0 {
+					if len(cm.types[parse.TypeLeaf(name)]) > 0 {
 						break // linked by the member's own index
 					}
 					rt, ok := resolve(cm, user.Path, name)
@@ -322,12 +345,14 @@ func LinkWorkspaceTypes(members []WorkspaceMember, overlay graph.Store) (Workspa
 				{parse.PropSupertypes, parse.EdgeInherits},
 			} {
 				for _, name := range strings.Split(user.Props[spec.prop], ",") {
-					name = strings.TrimSpace(name)
+					// used carries the target of a using alias.
+					used := strings.TrimSpace(name)
+					name, target := parse.SplitAliasedType(used)
 					if name == "" {
 						continue
 					}
 					if len(cm.types[name]) > 0 {
-						rt, ok := outranked(cm, user.Path, name)
+						rt, ok := outranked(cm, user.Path, used)
 						if !ok {
 							continue
 						}
@@ -344,17 +369,22 @@ func LinkWorkspaceTypes(members []WorkspaceMember, overlay graph.Store) (Workspa
 						// Drop the member's own edge only once the overlay
 						// holds the replacement: a node without a repo://
 						// URI gets none and keeps the edge it has.
-						if !w.has(user, rt.node, spec.typ) {
+						// An alias use made no edge to the member's own types:
+						// one that exists comes from another use of the name.
+						if target != "" || !w.has(user, rt.node, spec.typ) {
 							continue
 						}
 						for _, own := range cm.types[name] {
+							if cm.aliasedIn(user, spec.prop, own) {
+								continue
+							}
 							if err := cm.Store.DeleteEdge(user.ID, own.ID, spec.typ); err != nil && err != graph.ErrNotFound {
 								return stats, err
 							}
 						}
 						continue
 					}
-					if rt, ok := resolve(cm, user.Path, name); ok {
+					if rt, ok := resolve(cm, user.Path, used); ok {
 						added, err := w.put(user, rt.node, spec.typ, map[string]string{
 							parse.PropProvenance: parse.ProvenanceInferred,
 							"match":              "cs_type",
@@ -464,7 +494,7 @@ func linkWorkspaceCalls(cm *csWorkspaceMember, resolve func(*csWorkspaceMember, 
 				if len(types) != 1 {
 					continue
 				}
-				typ := csBareTypeName(types[0])
+				typ := csUsedTypeName(types[0])
 				if rt, ok = resolve(cm, caller.Path, typ); !ok {
 					continue
 				}
@@ -593,7 +623,7 @@ func remoteFactoryLocals(cm *csWorkspaceMember, caller graph.Node, argLists map[
 		// fromTypeArg types the local by the call's type argument, which the
 		// caller's own file names.
 		fromTypeArg := func() {
-			if typeArg == "" || len(cm.types[typeArg]) > 0 {
+			if typeArg == "" || len(cm.types[parse.TypeLeaf(typeArg)]) > 0 {
 				return // none, or this member's own index typed the local
 			}
 			if rt, ok := resolve(cm, caller.Path, typeArg); ok {
@@ -623,9 +653,9 @@ func remoteFactoryLocals(cm *csWorkspaceMember, caller graph.Node, argLists map[
 			if len(types) != 1 {
 				continue
 			}
-			typ = csBareTypeName(types[0])
-			if len(cm.types[typ]) > 0 {
-				owner = cm
+			typ = csUsedTypeName(types[0])
+			if cm.owns(caller.Path, typ) {
+				owner, typ = cm, parse.TypeLeaf(typ)
 			} else if rt, ok := resolve(cm, caller.Path, typ); ok {
 				owner, typ = rt.member, rt.node.Name
 			}
@@ -659,8 +689,8 @@ func remoteFactoryLocals(cm *csWorkspaceMember, caller graph.Node, argLists map[
 			fromTypeArg() // `T Get<T>()`
 			continue
 		}
-		ret = csBareTypeName(strings.TrimPrefix(ret, "await:"))
-		if ret == "" || (owner == cm && len(cm.types[ret]) > 0) {
+		ret = csUsedTypeName(strings.TrimPrefix(ret, "await:"))
+		if ret == "" || (owner == cm && len(cm.types[parse.TypeLeaf(ret)]) > 0) {
 			continue // this member's own index typed the local
 		}
 		if rt, ok := owner.declaredType(decl.Path, ret); ok {
@@ -676,9 +706,10 @@ func remoteFactoryLocals(cm *csWorkspaceMember, caller graph.Node, argLists map[
 // code in file path can name: in a namespace the file sees, or in none.
 func (cm *csWorkspaceMember) declaredType(path, name string) (remoteType, bool) {
 	var hits []graph.Node
-	for _, t := range cm.types[name] {
+	leaf, target := parse.SplitAliasedType(name)
+	for _, t := range cm.types[leaf] {
 		visible := cm.seesType(path, name, cm.namespaces[t.Path])
-		if !cm.scope.pinned(path, name) && len(cm.types[name]) == 1 {
+		if target == "" && len(cm.types[leaf]) == 1 {
 			visible = true
 		}
 		if visible {
@@ -689,6 +720,14 @@ func (cm *csWorkspaceMember) declaredType(path, name string) (remoteType, bool) 
 		return remoteType{}, false
 	}
 	return remoteType{member: cm, node: hits[0]}, true
+}
+
+// csUsedTypeName is csBareTypeName that keeps the target of a using alias.
+func csUsedTypeName(t string) string {
+	if _, target := parse.SplitAliasedType(t); target != "" {
+		return t
+	}
+	return csBareTypeName(t)
 }
 
 // csBareTypeName strips nullable, array and generic parts and a namespace
