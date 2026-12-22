@@ -396,6 +396,9 @@ there is no path, the error says whether the other direction has one.
 - **No general type inference.** Outside Swift's declared types, a call through
   a variable links only when the name is unique or the qualifier names the
   type. Chained receivers (`a.b.c()`) are not typed.
+  Java calls through a field, parameter or local link to the method of its
+  declared type and its implementations; chained receivers, Kotlin callers and
+  types in another workspace member do not.
 - **Callers through a protocol are not folded into an implementation.**
   `affected DiskStore.save` does not list a caller that only reaches
   `StoreProtocol.save`. Query the requirement for those.
