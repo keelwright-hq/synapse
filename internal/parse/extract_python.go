@@ -2,6 +2,7 @@ package parse
 
 import (
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/keelwright-hq/synapse/internal/graph"
@@ -19,6 +20,7 @@ func extractPython(path string, src []byte, root *tree_sitter.Node) Result {
 	b.edge(fid, mid, EdgeContains)
 
 	walkPython(b, root, mid, "")
+	recordPythonLocals(b, root, mid)
 	extractHTTPPython(b, root, mid)
 	return b.result("python")
 }
@@ -316,4 +318,103 @@ func pythonBases(b *builder, n *tree_sitter.Node) []string {
 func isPythonModuleStatement(n *tree_sitter.Node) bool {
 	stmt := n.Parent()
 	return stmt != nil && stmt.Kind() == "expression_statement" && stmt.Parent() != nil && stmt.Parent().Kind() == "module"
+}
+
+// recordPythonLocals sets PropPyLocals on the file's functions. It runs after
+// walkPython, which records the names the file imports.
+func recordPythonLocals(b *builder, root *tree_sitter.Node, module graph.NodeID) {
+	imported := map[string]bool{}
+	for _, entry := range strings.Split(b.nodes[module].Props[PropPyImports], ",") {
+		if local, _, ok := strings.Cut(entry, "="); ok && local != "*" {
+			imported[local] = true
+		}
+	}
+	if len(imported) == 0 {
+		return
+	}
+	var walk func(n *tree_sitter.Node, outer map[string]bool)
+	walk = func(n *tree_sitter.Node, outer map[string]bool) {
+		if n.Kind() == "function_definition" {
+			bound, imports := map[string]bool{}, map[string]bool{}
+			pythonTargets(b, field(n, "parameters"), bound)
+			pythonBoundNames(b, field(n, "body"), bound, imports)
+			locals := map[string]bool{}
+			for name := range imported {
+				// A function that imports the name itself means the import,
+				// also with a fallback (`except ImportError: ranker = None`).
+				if (outer[name] || bound[name]) && !imports[name] {
+					locals[name] = true
+				}
+			}
+			if id := pythonDefinitionID(b, n); id != "" && b.nodes[id].ID != "" {
+				names := make([]string, 0, len(locals))
+				for name := range locals {
+					names = append(names, name)
+				}
+				sort.Strings(names)
+				for _, name := range names {
+					b.addListProp(id, PropPyLocals, name)
+				}
+			}
+			outer = locals
+		}
+		for i := uint(0); i < n.NamedChildCount(); i++ {
+			if c := n.NamedChild(i); c != nil {
+				walk(c, outer)
+			}
+		}
+	}
+	walk(root, nil)
+}
+
+// pythonBoundNames collects the names a function body binds, and separately
+// the ones it imports. Variables of a lambda or comprehension count as the
+// function's, because their calls are recorded on it; nested functions and
+// classes only bind their own name.
+func pythonBoundNames(b *builder, n *tree_sitter.Node, bound, imports map[string]bool) {
+	if n == nil {
+		return
+	}
+	switch n.Kind() {
+	case "function_definition", "class_definition":
+		bound[b.text(field(n, "name"))] = true
+		return
+	case "import_statement", "import_from_statement":
+		for _, entry := range pythonImportBindings(b, n) {
+			local, _, _ := strings.Cut(entry, "=")
+			imports[local] = true
+		}
+		return
+	case "assignment", "augmented_assignment", "for_statement", "for_in_clause":
+		pythonTargets(b, field(n, "left"), bound)
+	case "named_expression":
+		pythonTargets(b, field(n, "name"), bound)
+	case "lambda":
+		pythonTargets(b, field(n, "parameters"), bound)
+	case "as_pattern_target": // with ... as x, except E as x
+		pythonTargets(b, n, bound)
+	}
+	for i := uint(0); i < n.NamedChildCount(); i++ {
+		pythonBoundNames(b, n.NamedChild(i), bound, imports)
+	}
+}
+
+// pythonTargets adds the names an assignment target or a parameter list
+// binds. `obj.attr` and `items[i]` bind no name.
+func pythonTargets(b *builder, n *tree_sitter.Node, bound map[string]bool) {
+	if n == nil {
+		return
+	}
+	switch n.Kind() {
+	case "identifier":
+		bound[b.text(n)] = true
+	case "default_parameter", "typed_default_parameter":
+		pythonTargets(b, field(n, "name"), bound)
+	case "parameters", "lambda_parameters", "typed_parameter", "pattern_list", "tuple_pattern", "list_pattern",
+		"list_splat_pattern", "dictionary_splat_pattern", "as_pattern_target", "tuple", "list":
+		// A typed_parameter's type is a "type" node, which binds nothing.
+		for i := uint(0); i < n.NamedChildCount(); i++ {
+			pythonTargets(b, n.NamedChild(i), bound)
+		}
+	}
 }

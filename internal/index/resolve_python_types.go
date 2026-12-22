@@ -104,6 +104,34 @@ func pickPythonType(user graph.Node, ref string, typesByName map[string][]graph.
 	return graph.Node{}, false
 }
 
+// pickPythonCall resolves a qualified Python call (`ranker.score`) to the
+// function of the module its qualifier names in the caller's file, through
+// re-exports and star imports. pyElsewhere means the qualifier comes from
+// outside the repository, so the call must not link by name either.
+func pickPythonCall(caller graph.Node, calleeName string, funcsByName, typesByName map[string][]graph.Node, s *pyScope) (graph.NodeID, pyFound) {
+	qualifier, name := splitCalleeQualifier(calleeName)
+	segs := strings.Split(qualifier, ".")
+	// "_" stands for a receiver that is not a name, not for `import x as _`.
+	if qualifier == "" || segs[0] == "_" || !s.imports(caller.Path, segs[0]) {
+		return "", pyUnknown
+	}
+	for _, local := range strings.Split(caller.Props[parse.PropPyLocals], ",") {
+		if local == segs[0] {
+			return "", pyUnknown
+		}
+	}
+	// A class or function the file declares itself replaces the import.
+	for _, own := range [][]graph.Node{funcsByName[segs[0]], typesByName[segs[0]]} {
+		for _, n := range own {
+			if n.Path == caller.Path {
+				return "", pyUnknown
+			}
+		}
+	}
+	f, found := s.lookupIn(caller.Path, segs, name, funcsByName, maxPyReexports)
+	return f.ID, found
+}
+
 func (s *pyScope) imports(file, name string) bool {
 	for _, b := range s.bindings[file] {
 		if b.local == name {
@@ -167,12 +195,19 @@ func (s *pyScope) lookupIn(file string, qualifier []string, name string, typesBy
 		if b.local != qualifier[0] {
 			continue
 		}
+		mod, found := s.module(file, b.mod)
+		// `from pkg import build` is what pkg/__init__.py calls build, when it
+		// has one, and not the module pkg/build.py.
+		object := false
+		if b.name != "" && found == pyResolved {
+			_, f := s.lookup(mod, b.name, typesByName, depth-1)
+			object = f == pyResolved
+		}
 		spec := pyJoin(b.mod, append([]string{b.name}, qualifier[1:]...)...)
-		if mod, found := s.module(file, spec); found == pyResolved {
-			c.add(s.lookup(mod, name, typesByName, depth-1))
+		if sub, f := s.module(file, spec); f == pyResolved && !object {
+			c.add(s.lookup(sub, name, typesByName, depth-1))
 			continue
 		}
-		mod, found := s.module(file, b.mod)
 		if found != pyResolved || b.name == "" {
 			if found == pyResolved {
 				found = pyUnknown
@@ -190,7 +225,7 @@ func (s *pyScope) lookupIn(file string, qualifier []string, name string, typesBy
 	}
 	if len(qualifier) == 1 {
 		// Outer.Inner: both classes are declared in one file.
-		if outer, found := s.lookup(file, qualifier[0], typesByName, depth-1); found == pyResolved {
+		if outer, found := s.lookup(file, qualifier[0], typesByName, depth-1); found == pyResolved && outer.Kind == parse.KindType {
 			for _, t := range typesByName[name] {
 				if t.Path == outer.Path {
 					return t, pyResolved

@@ -65,6 +65,10 @@ const (
 	// as D` is D=a.b:C, `import a.b as m` is m=a.b:, `import a.b` is a=a:,
 	// `from a import *` is *=a:*.
 	PropPyImports = "py_imports"
+	// PropPyLocals holds, on a Python function or method, the names its file
+	// imports that are something else inside it: a parameter or a variable of
+	// it or of a function around it (`def view(ranker): ranker.score()`).
+	PropPyLocals = "py_locals"
 	// PropAttrRefs holds the C# attribute names a declaration carries, as
 	// written (`Audited` for [Audited]). The index links `Audited` to a repo
 	// type AuditedAttribute first, then Audited; never to an external stub.
