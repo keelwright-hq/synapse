@@ -20,12 +20,27 @@
 - **A call on an imported library no longer links to your code by name**
   (Python). `time.strftime()` after `import time` could link to a method of a
   class called `time` in the repository.
+- **A function imported by name is linked when another file has one of the
+  same name** (Python). After `from app.ranker import score`, the call
+  `score(i)` had no link if a second `score` existed, for example a test fake.
+  It now links to the one the file imports, also as `from app.ranker import
+  score as s`, through a re-export or a star import, and for an import inside a
+  function.
+- **A plain call no longer links to a method or to a function the file does
+  not import** (Python). `print("x")` could link to a method `Report.print` in
+  the same folder, and `score(i)`, where `score` is a parameter, to a function
+  `score` in another file. `affected` lists fewer callers where those links
+  were wrong. One side effect: a test that calls a pytest fixture it takes as
+  a parameter (`def test_a(make_user): make_user()`) no longer links to the
+  function `make_user` in `conftest.py`. Code in a class body still links to
+  a method of that class defined above it (`name = column(1)`).
 
-  Limits: a module function passed as a value (`map(ranker.score, xs)`) is not
-  linked, nor is a name the module sets by assignment (`score = impl.score`),
-  a module chosen at run time (`os.path`), or a module in another workspace
-  member. A variable set by `match`/`case` with the module's name is still
-  taken for the module.
+  Limits: a function passed as a value (`map(ranker.score, xs)`) is not
+  linked, nor is a name set by assignment (`score = impl.score`), a module
+  chosen at run time (`os.path`), or a module in another workspace member. A
+  variable set by `match`/`case` with the imported name is still taken for the
+  import, and a parameter with the name of a function in the same file for that
+  function.
 - **`query services --calls-from` is fast again on large workspaces** (all
   languages). To count `mock_only_calls`, it compared every call that no route
   is linked to with every route in the workspace. It now looks routes up by

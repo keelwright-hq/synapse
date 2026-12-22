@@ -294,8 +294,11 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 			case "clj":
 				targetID, prov, ok = pickClojureTarget(caller, calleeName, typedDefs, fileImports)
 			case "py":
-				id, found := pickPythonCall(caller, calleeName, pyFuncs, typesByFamily["py"], pyNames)
-				targetID, prov, ok = id, parse.ProvenanceInferred, found == pyResolved
+				t, found := pickPythonCall(caller, calleeName, defsByName, pyFuncs, typesByFamily["py"], pyNames)
+				targetID, prov, ok = t.ID, parse.ProvenanceInferred, found == pyResolved
+				if t.Path == caller.Path {
+					prov = parse.ProvenanceExtracted
+				}
 				if found == pyUnknown {
 					targetID, prov, ok = pickCalleeTarget(caller, calleeName, nameDefs, fileImports, goPkgs)
 				}

@@ -448,3 +448,7 @@ there is no path, the error says whether the other direction has one.
   module's function. Functions passed as values, names set by assignment,
   modules chosen at run time (`os.path`) and modules in another workspace
   member are not linked.
+- In Python, a plain call (`score()`) links to the function the file declares
+  or imports under that name, never to a function the file does not import. It
+  links to a method only from the body of its own class. A called pytest
+  fixture is not linked to its definition.

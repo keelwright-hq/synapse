@@ -104,32 +104,78 @@ func pickPythonType(user graph.Node, ref string, typesByName map[string][]graph.
 	return graph.Node{}, false
 }
 
-// pickPythonCall resolves a qualified Python call (`ranker.score`) to the
-// function of the module its qualifier names in the caller's file, through
-// re-exports and star imports. pyElsewhere means the qualifier comes from
-// outside the repository, so the call must not link by name either.
-func pickPythonCall(caller graph.Node, calleeName string, funcsByName, typesByName map[string][]graph.Node, s *pyScope) (graph.NodeID, pyFound) {
+// pickPythonCall resolves a Python call to the function it names in the
+// caller's file: `score` as pickPythonBareCall does, `ranker.score` through the
+// module its qualifier names, with re-exports and star imports followed.
+// pyUnknown leaves a qualified call to the name-based tiers; pyElsewhere means
+// the call must not link by name either.
+func pickPythonCall(caller graph.Node, calleeName string, defsByName, funcsByName, typesByName map[string][]graph.Node, s *pyScope) (graph.Node, pyFound) {
 	qualifier, name := splitCalleeQualifier(calleeName)
+	if qualifier == "" {
+		return pickPythonBareCall(caller, name, defsByName[name], funcsByName, s)
+	}
 	segs := strings.Split(qualifier, ".")
 	// "_" stands for a receiver that is not a name, not for `import x as _`.
-	if qualifier == "" || segs[0] == "_" || !s.imports(caller.Path, segs[0]) {
-		return "", pyUnknown
-	}
-	for _, local := range strings.Split(caller.Props[parse.PropPyLocals], ",") {
-		if local == segs[0] {
-			return "", pyUnknown
-		}
+	if segs[0] == "_" || !s.imports(caller.Path, segs[0]) || hasPythonName(caller, parse.PropPyLocals, segs[0]) {
+		return graph.Node{}, pyUnknown
 	}
 	// A class or function the file declares itself replaces the import.
 	for _, own := range [][]graph.Node{funcsByName[segs[0]], typesByName[segs[0]]} {
 		for _, n := range own {
 			if n.Path == caller.Path {
-				return "", pyUnknown
+				return graph.Node{}, pyUnknown
 			}
 		}
 	}
-	f, found := s.lookupIn(caller.Path, segs, name, funcsByName, maxPyReexports)
-	return f.ID, found
+	return s.lookupIn(caller.Path, segs, name, funcsByName, maxPyReexports)
+}
+
+// pickPythonBareCall resolves `score(i)`. A bare Python name is one the file
+// declares, one it imports, or a builtin: never a method (`print` is not
+// Report.print), and never a function of another file it does not import. So
+// the answer is pyResolved or pyElsewhere, and the name-based tiers, which
+// guess by folder, are not asked.
+func pickPythonBareCall(caller graph.Node, name string, defs []graph.Node, funcsByName map[string][]graph.Node, s *pyScope) (graph.Node, pyFound) {
+	if hasPythonName(caller, parse.PropPyClassCalls, name) {
+		// Code in class scope sees the methods defined above it.
+		class := caller.Name
+		if caller.Kind != parse.KindType {
+			class = methodReceiver(caller)
+		}
+		for _, d := range defs {
+			if d.Path == caller.Path && d.Kind == parse.KindMethod && methodReceiver(d) == class {
+				return d, pyResolved
+			}
+		}
+	}
+	// The file's own function replaces a module-level import of the name, but
+	// not one written inside the caller.
+	if !hasPythonName(caller, parse.PropPyInnerImports, name) {
+		for _, f := range funcsByName[name] {
+			if f.Path == caller.Path {
+				return f, pyResolved
+			}
+		}
+	}
+	if hasPythonName(caller, parse.PropPyLocals, name) {
+		return graph.Node{}, pyElsewhere
+	}
+	f, found := s.lookupImported(caller.Path, name, funcsByName, maxPyReexports)
+	if found != pyResolved {
+		return graph.Node{}, pyElsewhere
+	}
+	return f, pyResolved
+}
+
+// hasPythonName reports a name in one of caller's name lists, such as
+// PropPyLocals: the imported names that are a parameter or variable in it.
+func hasPythonName(caller graph.Node, prop, name string) bool {
+	for _, n := range strings.Split(caller.Props[prop], ",") {
+		if n != "" && n == name {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *pyScope) imports(file, name string) bool {
@@ -148,6 +194,11 @@ func (s *pyScope) lookup(file, name string, typesByName map[string][]graph.Node,
 			return t, pyResolved
 		}
 	}
+	return s.lookupImported(file, name, typesByName, depth)
+}
+
+// lookupImported is lookup without what file declares itself.
+func (s *pyScope) lookupImported(file, name string, typesByName map[string][]graph.Node, depth int) (graph.Node, pyFound) {
 	if depth == 0 {
 		return graph.Node{}, pyUnknown
 	}

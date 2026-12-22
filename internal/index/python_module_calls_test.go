@@ -1,6 +1,7 @@
 package index_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -118,6 +119,144 @@ func TestPythonModuleCallAfterReindex(t *testing.T) {
 		}
 		if got := edgeTargets(t, store, "func:views.py#use", parse.EdgeCalls); got[target] != want {
 			t.Errorf("run %d: calls %v, want link %v", i+1, got, want)
+		}
+	}
+}
+
+// A bare call goes to the function the file's own scope gives the name:
+// declared here or imported, never the one that happens to share the folder.
+func TestPythonBareCalls(t *testing.T) {
+	const score = "def score(i):\n    return i\n"
+	store := indexSources(t, map[string]string{
+		"app/__init__.py":        "from .ranker import score\n",
+		"app/ranker.py":          score,
+		"app/star.py":            "from app.ranker import *\n",
+		"app/model.py":           "class score:\n    pass\n",
+		"app/assigned.py":        "import json\n\nscore = json.dumps\n",
+		"tests/fakes.py":         score,
+		"web/by_name.py":         "from app.ranker import score\n\ndef use(i):\n    return score(i)\n",
+		"web/alias.py":           "from app.ranker import score as s\n\ndef use(i):\n    return s(i)\n",
+		"web/reexport.py":        "from app import score\n\ndef use(i):\n    return score(i)\n",
+		"web/star_import.py":     "from app.star import *\n\ndef use(i):\n    return score(i)\n",
+		"web/inner.py":           "def use(i):\n    from app.ranker import score\n    return score(i)\n",
+		"web/fallback.py":        "try:\n    from app.ranker import score\nexcept ImportError:\n    score = None\n\ndef use(i):\n    return score(i)\n",
+		"app/relative.py":        "from .ranker import score\n\ndef use(i):\n    return score(i)\n",
+		"tests/test_fake.py":     "from tests.fakes import score\n\ndef use(i):\n    return score(i)\n",
+		"web/own.py":             score + "\ndef use(i):\n    return score(i)\n",
+		"web/redeclared.py":      "from app.ranker import score\n\n" + score + "\ndef use(i):\n    return score(i)\n",
+		"web/param.py":           "from app.ranker import score\n\ndef use(score, i):\n    return score(i)\n",
+		"web/library.py":         "from sklearn import score\n\ndef use(i):\n    return score(i)\n",
+		"web/class_of_name.py":   "from app.model import score\n\ndef use(i):\n    return score()\n",
+		"web/assigned_import.py": "from app.assigned import score\n\ndef use(i):\n    return score(i)\n",
+		"app/not_imported.py":    "def use(i, score):\n    return score(i)\n",
+	})
+	real, fake := graph.NodeID("func:app/ranker.py#score"), graph.NodeID("func:tests/fakes.py#score")
+	for file, want := range map[string]graph.NodeID{
+		"web/by_name.py": real, "web/alias.py": real, "web/reexport.py": real, "web/star_import.py": real,
+		"web/inner.py": real, "web/fallback.py": real, "app/relative.py": real, "tests/test_fake.py": fake,
+		"web/own.py": "func:web/own.py#score", "web/redeclared.py": "func:web/redeclared.py#score",
+		"web/param.py": "", "web/library.py": "", "web/class_of_name.py": "", "web/assigned_import.py": "",
+		"app/not_imported.py": "",
+	} {
+		got := edgeTargets(t, store, graph.NodeID("func:"+file+"#use"), parse.EdgeCalls)
+		if want == "" {
+			want = "symbol:score"
+		}
+		if len(got) != 1 || !got[want] {
+			t.Errorf("%s: calls %v, want only %q", file, got, want)
+		}
+	}
+	if got := affectedIDs(t, store, real, 1); !got["func:web/by_name.py#use"] || got["func:tests/test_fake.py#use"] {
+		t.Errorf("affected score = %v, want web/by_name.py and not tests/test_fake.py", got)
+	}
+}
+
+// A bare name is never a method, so a builtin does not link to one.
+func TestPythonBareCallIsNotAMethod(t *testing.T) {
+	store := indexSources(t, map[string]string{
+		"app/report.py":  "class Report:\n    def print(self, x):\n        return x\n\n    def show(self):\n        print(self)\n\n    def again(self):\n        return self.print(1)\n",
+		"app/views.py":   "def view():\n    print(\"x\")\n",
+		"app/table.py":   "class Table:\n    def column(n):\n        return n\n\n    name = column(1)\n",
+		"app/cli.py":     "def main():\n    return 1\n",
+		"app/wrapper.py": "def main():\n    from app.cli import main\n    return main()\n",
+	})
+	method := graph.NodeID("method:app/report.py#Report.print")
+	for caller, want := range map[graph.NodeID]graph.NodeID{
+		"func:app/views.py#view":            "symbol:print",
+		"method:app/report.py#Report.show":  "symbol:print",
+		"method:app/report.py#Report.again": method,
+		// Code in a class body does see the methods above it.
+		"type:app/table.py#Table": "method:app/table.py#Table.column",
+		// A function importing its own name calls the import, not itself.
+		"func:app/wrapper.py#main": "func:app/cli.py#main",
+	} {
+		if got := edgeTargets(t, store, caller, parse.EdgeCalls); len(got) != 1 || !got[want] {
+			t.Errorf("%s: calls %v, want only %q", caller, got, want)
+		}
+	}
+}
+
+// Where the import stands decides between it and the file's own function.
+func TestPythonBareCallOwnNameAndImport(t *testing.T) {
+	const cliMain = "from app.cli import main\n\n"
+	store := indexSources(t, map[string]string{
+		"app/cli.py":       "def main():\n    return 1\n",
+		"app/recursive.py": cliMain + "def main():\n    return main()\n",
+		"app/shadowed.py":  cliMain + "def main():\n    return 2\n\ndef use():\n    return main()\n",
+		"app/wrapper.py":   "def main():\n    from app.cli import main\n    return main()\n",
+		"app/other.py":     "def main():\n    return 2\n\ndef use():\n    from app.cli import main\n    return main()\n\ndef plain():\n    return main()\n",
+		"app/closure.py":   "def main():\n    return 2\n\ndef outer():\n    from app.cli import main\n    def inner():\n        return main()\n    return inner\n",
+	})
+	cli := graph.NodeID("func:app/cli.py#main")
+	for caller, want := range map[graph.NodeID]graph.NodeID{
+		"func:app/recursive.py#main": "", // itself: no edge
+		"func:app/shadowed.py#use":   "func:app/shadowed.py#main",
+		"func:app/wrapper.py#main":   cli,
+		"func:app/other.py#use":      cli,
+		"func:app/other.py#plain":    "func:app/other.py#main",
+		"func:app/closure.py#inner":  cli,
+	} {
+		got := edgeTargets(t, store, caller, parse.EdgeCalls)
+		if want == "" && len(got) != 0 || want != "" && (len(got) != 1 || !got[want]) {
+			t.Errorf("%s: calls %v, want only %q", caller, got, want)
+		}
+	}
+}
+
+// Code in class scope sees a method of the class only below its definition.
+func TestPythonBareCallInClassBody(t *testing.T) {
+	const column = "    def column(n):\n        return n\n\n"
+	const imp = "from app.lib import column\n\n"
+	store := indexSources(t, map[string]string{
+		"app/lib.py":       "def column(n):\n    return n\n",
+		"app/below.py":     "class T:\n" + column + "    name = column(1)\n",
+		"app/above.py":     "class T:\n    name = column(1)\n\n" + column,
+		"app/imported.py":  imp + "class T:\n    name = column(1)\n\n" + column,
+		"app/lambda.py":    imp + "class T:\n" + column + "    name = lambda: column(1)\n",
+		"app/element.py":   imp + "class T:\n" + column + "    name = [column(i) for i in [1]]\n",
+		"app/iterable.py":  imp + "class T:\n" + column + "    name = [i for i in column([1])]\n",
+		"app/default.py":   imp + "class T:\n" + column + "    def use(self, n=column(1)):\n        return n\n",
+		"app/decorator.py": imp + "class T:\n" + column + "    @column(1)\n    def use(self):\n        return 1\n",
+		"app/body.py":      imp + "class T:\n" + column + "    def use(self):\n        return column(1)\n",
+	})
+	lib := graph.NodeID("func:app/lib.py#column")
+	for _, c := range []struct {
+		file, caller string
+		want         graph.NodeID
+	}{
+		{"below", "type:%s#T", "method:app/below.py#T.column"},
+		{"above", "type:%s#T", "symbol:column"},
+		{"imported", "type:%s#T", lib},
+		{"lambda", "type:%s#T", lib},
+		{"element", "type:%s#T", lib},
+		{"iterable", "type:%s#T", "method:app/iterable.py#T.column"},
+		{"default", "method:%s#T.use", "method:app/default.py#T.column"},
+		{"decorator", "method:%s#T.use", "method:app/decorator.py#T.column"},
+		{"body", "method:%s#T.use", lib},
+	} {
+		caller := graph.NodeID(fmt.Sprintf(c.caller, "app/"+c.file+".py"))
+		if got := edgeTargets(t, store, caller, parse.EdgeCalls); len(got) != 1 || !got[c.want] {
+			t.Errorf("%s: calls %v, want only %q", caller, got, c.want)
 		}
 	}
 }
