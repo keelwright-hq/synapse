@@ -2,8 +2,31 @@
 
 ## Unreleased
 
+## v0.6.3
+
+### Breaking
+
+- **Two index log counts that shared the name `client_edges` have their own
+  names**: `route_client_edges` on the `http bind` line and
+  `typed_client_edges` on the `workspace types linked` line. The gRPC line's
+  `client_callers` is now `client_type_callers`, since it counts calls on any
+  C# `*Client` type, and it says `no .proto service indexed in this repo` when
+  that is why nothing linked. Scripts that read these log fields need the new
+  names.
+- **`query services` no longer prints `calls=0` for a member that uses only a
+  client type.** `consumer calls=0 clients=IOrdersClient` is now
+  `consumer client_type_sites=1 clients=IOrdersClient`: one file uses the
+  client, and which route it calls is not known at that level. `--json` is
+  unchanged. A script that reads `calls=` from the text output needs updating.
+
 ### Changed
 
+- **Every file is parsed again once after you upgrade** (all languages). The
+  extractor version changed, so the first `synapse index` on an index made by
+  an older version re-parses every file, changed or not, and takes about as
+  long as a first index. Later runs skip unchanged files again. There is no
+  need to delete `.synapse/`. Until you re-index, queries answer from the old
+  links, without most of the fixes below.
 - **`synapse index` logs one line per step, not one per file** (all
   languages). A 4,800-file run printed about 4,800 `index processed` lines.
   They are now debug lines: pass `--verbose` (`-v`) to see them. The run ends
@@ -13,13 +36,6 @@
   yaml (2 .yaml/.yml files)`. Only SQL, YAML that is not an OpenAPI spec,
   Terraform, HCL, Razor views, shell and PowerShell files are counted there;
   other files that are not read (JSON, HTML, images) are still not mentioned.
-- **Two index log counts that shared the name `client_edges` have their own
-  names**: `route_client_edges` on the `http bind` line and
-  `typed_client_edges` on the `workspace types linked` line. The gRPC line's
-  `client_callers` is now `client_type_callers`, since it counts calls on any
-  C# `*Client` type, and it says `no .proto service indexed in this repo` when
-  that is why nothing linked. Scripts that read these log fields need the new
-  names.
 - **`affected` prints the line of the use** (all languages).
   `ItemsController.List L11 at L12` is declared on line 11 and names the
   symbol on line 12; `at` is left out when both are the same line. `--json`
@@ -42,8 +58,7 @@
   The called name is not reported. Limits: a site counts as
   `wrapper_unresolved` only when that name reads like a request (get, post,
   send, fetch), so a wrapper called `LoadUsers` lands in "other names", and
-  some counted sites may send no request. The next `synapse index` re-reads
-  every file once.
+  some counted sites may send no request.
 - **`--pick N` answers an ambiguous name in one more command**:
   `synapse query affected Get --pick 2` uses the second candidate the query
   listed. Works on `affected`, `dependencies` and `neighborhood`, not `path`.
@@ -71,7 +86,7 @@
   `synapse-feedback.json` to attach (GitHub's upload field does not take
   `.md`) and of `synapse-feedback.md` to read first, then opens the new-issue page of
   keelwright-hq/synapse with the feedback form and a one-line summary
-  filled in, for example `Synapse v0.6.2, darwin/arm64; languages: C#, TS;
+  filled in, for example `Synapse v0.6.3, darwin/arm64; languages: C#, TS;
   3 member(s); 14 of 52 client calls linked to no route`. You attach the
   file yourself, or email it. Synapse uploads nothing, and nothing is sent
   until you submit. It warns when the report was made with `--names` or
@@ -129,7 +144,6 @@
   `??`, through a chain (`a.B.Find`), on `base`, a type's own method in its
   field initializer, a static method of a type in another member, and Moq
   `Setup(x => x.Find())`.
-  Existing indexes re-parse every file once on the next `synapse index`.
 - **C# requests through an `HttpClient` that another file declares are now
   client calls** (C#). With `protected readonly HttpClient _http;` in
   `ApiClientBase`, a derived class's `_http.GetStringAsync("api/items")`
@@ -154,7 +168,7 @@
   class types, `this.repo`, `var x = new T()`, pattern variables, and fields
   of an outer class or a superclass. Overloads are chosen by argument count
   and type; a call that fits several equally links to each, marked
-  `match=tied_overload`. Existing indexes re-parse once.
+  `match=tied_overload`.
   Limits: no link through a call's result (`a.b().c()`), an array element, a
   type parameter, a method reference (`repo::all`), a method the type inherits
   from a library (Spring Data's `findAll`), or a type in another workspace
@@ -175,8 +189,7 @@
   linked to the method, nor is a class named only in a string
   (`mocker.patch("libs.db.client.DbClient")`, quoted type hints); a file that
   imports two repo classes under one name links that name to neither; classes
-  in another workspace member are not linked. Existing indexes re-parse every
-  file once on upgrade.
+  in another workspace member are not linked.
 - **A client library in the repo of the service it calls now links to that
   service's routes** (all languages with HTTP route and client extraction).
   Such calls stayed unlinked with reason `own_member`, so
@@ -201,11 +214,6 @@
   and to its handler: `consumes GET /api/v1/tenants/{}/orders`, then
   `handled_by OrdersController.List`. A route whose handler is not linked (an
   inline function) still ends the walk.
-- **`query services` no longer prints `calls=0` for a member that uses only a
-  client type.** `consumer calls=0 clients=IOrdersClient` is now
-  `consumer client_type_sites=1 clients=IOrdersClient`: one file uses the
-  client, and which route it calls is not known at that level. `--json` is
-  unchanged. A script that reads `calls=` from the text output needs updating.
 - **`path` says which argument was not found, and what to pass instead** (all
   languages). A `repo://` URI that matched nothing printed only
   `graph: not found`. It now starts with `<from>:` or `<to>:` and lists the
@@ -253,8 +261,7 @@
   `affected IItemsClient` missed the files that use the alias. Now the
   alias's uses and calls through it (`_i.Fetch()`) link to the other
   member's type, also when the file's own member declares a type of the
-  same name in another namespace. The next `synapse index` applies it;
-  unchanged files are not re-parsed.
+  same name in another namespace.
 - **C# client URLs built from a constant in another file now link to their
   route** (C#). `_http.GetStringAsync($"{Routes.ItemsBase}/{t}/items")`, with
   `Routes.ItemsBase = "/api/v1/tenants"` declared in another file, links to
@@ -281,8 +288,6 @@
   read), and a static file (`templates/row.html`, `.js`, `.css`, images)
   is not a call. As with any suffix match, a route needs two specific
   segments to be inferred: `api/v1/users` stays unlinked.
-- Re-index after upgrading: the extractor version changed, so every file is
-  parsed again.
 - **`affected <Type>` and `path X <Type>` include the type's methods in C#
   and Java** (C#, Java). The help text said a type covers its members, but
   C# and Java methods were not linked to their type, so a caller of a
@@ -294,9 +299,7 @@
   type in the same namespace (`namespace A { partial class Widget }` and
   `namespace B { partial class Widget }` stay separate). Limits: other
   languages without type-to-method links (Go, Kotlin, PHP, Ruby, C++) are
-  unchanged, and Java calls through a field or parameter of an interface
-  type are still not linked, so `affected` on a Java interface misses those
-  callers. `affected` on a C# or Java type now lists more symbols; a
+  unchanged. `affected` on a C# or Java type now lists more symbols; a
   `path` from a type's own method to the type is 0 hops.
 - **C# `using Alias = Ns.Type;` resolves to the type** (C#). Fields,
   parameters, locals, base types and type arguments written with the alias
@@ -317,7 +320,6 @@
   alias, `using StaticPlan = Shop.Static.Plan;`, keeps its own target. A
   name qualified in the code (`Shop.Static.Plan`) is still looked up by its
   last part, so it may stay unlinked when two types are called `Plan`.
-  Existing indexes re-parse every file once on upgrade.
 - **C# calls to generic and overloaded methods link** (C#). A call with type
   arguments (`_http.GetAsync<int>(url, token)`) now links to the generic
   overload; before, the callee name kept `<int>` and matched nothing.
@@ -327,8 +329,7 @@
   equally (for example an argument of unknown type) now links to each of
   them, shown as `calls_tied_overload` in `affected` and `path`; it linked
   to none before. `this.M()` resolves like `M()`, including a base type in
-  another directory. Existing indexes re-parse C# files on the next
-  `synapse index`.
+  another directory.
 - **C# locals from generic lookups get a type** (C#).
   `var c = sp.GetRequiredService<IItems>(); c.List()` now links to
   `IItems.List` and its implementations, as does a repo method like
