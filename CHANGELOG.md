@@ -32,7 +32,8 @@
   `score` in another file. `affected` lists fewer callers where those links
   were wrong. One side effect: a test that calls a pytest fixture it takes as
   a parameter (`def test_a(make_user): make_user()`) no longer links to the
-  function `make_user` in `conftest.py`.
+  function `make_user` in `conftest.py`. Code in a class body still links to
+  a method of that class defined above it (`name = column(1)`).
 
   Limits: a function passed as a value (`map(ranker.score, xs)`) is not
   linked, nor is a name set by assignment (`score = impl.score`), a module
