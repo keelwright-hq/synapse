@@ -2,7 +2,7 @@
 
 # Synapse
 
-Synapse is a local code graph that gives AI agents the right code in fewer tokens. On 60 questions across 9 repos it answered 53 completely using an estimated 21,848 tokens, where grep and git answered all 60 using 221,856. Public beta (v0.6.3), Apache-2.0.
+Synapse is a local code graph that gives AI agents the right code in fewer tokens. On 60 questions across 9 repos it answered 53 completely using an estimated 21,848 tokens, where grep and git answered all 60 using 221,856. Public beta (v0.6.4), Apache-2.0.
 
 - Video: https://youtu.be/IyLAM20jICw
 - Website, full benchmarks and their limits: https://www.keelwright.ca/synapse
@@ -373,7 +373,7 @@ Details: [docs/federation.md](docs/federation.md).
 
 ## Testing the beta
 
-Synapse is v0.6.3, a public beta. If it misses something or links the wrong service,
+Synapse is v0.6.4, a public beta. If it misses something or links the wrong service,
 please [open an issue](https://github.com/keelwright-hq/synapse/issues). Notes on how you
 ran it (stack, number of repos, what you asked) help most.
 
