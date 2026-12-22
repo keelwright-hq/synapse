@@ -36,19 +36,30 @@ func unlinkedCalls(ri repoIterStore, member string) ([]clientCall, error) {
 		if err != nil {
 			return nil, err
 		}
-		links := bind.NewCallLinks(c, edges)
-		for _, rec := range parse.DecodeRecords(c.Props[parse.PropHTTPClients]) {
-			if len(rec) < 4 {
-				continue
-			}
-			if linked, _ := links.Of(rec); linked {
-				continue
-			}
-			line, _ := strconv.Atoi(rec[3])
-			out = append(out, clientCall{caller: c, method: rec[0], tail: rec[2], line: line})
-		}
+		out = append(out, unlinkedCallsOf(c, edges)...)
 	}
 	return out, nil
+}
+
+// unlinkedCallsOf lists the client calls of one caller that none of its
+// consumes edges stands for.
+func unlinkedCallsOf(c graph.Node, consumes []graph.Edge) []clientCall {
+	if c.Props[parse.PropHTTPClients] == "" {
+		return nil
+	}
+	var out []clientCall
+	links := bind.NewCallLinks(c, consumes)
+	for _, rec := range parse.DecodeRecords(c.Props[parse.PropHTTPClients]) {
+		if len(rec) < 4 {
+			continue
+		}
+		if linked, _ := links.Of(rec); linked {
+			continue
+		}
+		line, _ := strconv.Atoi(rec[3])
+		out = append(out, clientCall{caller: c, method: rec[0], tail: rec[2], line: line})
+	}
+	return out
 }
 
 // codeRoute is a code route's method and path, and whether it is a mock.
@@ -85,30 +96,33 @@ func httpMethodsAgree(a, b string) bool {
 	return isAny(a) || isAny(b) || strings.EqualFold(a, b)
 }
 
-// mockOnlyCalls counts member's unlinked calls whose path a mock route
-// serves and no provider route does.
-func mockOnlyCalls(ri repoIterStore, member string) (int, error) {
-	calls, err := unlinkedCalls(ri, member)
-	if err != nil || len(calls) == 0 {
-		return 0, err
+// mockOnlyCalls counts the unlinked calls whose path a mock route serves and
+// no provider route does.
+func mockOnlyCalls(ri repoIterStore, calls []clientCall) (int, error) {
+	if len(calls) == 0 {
+		return 0, nil
 	}
 	routes, err := workspaceRoutes(ri)
 	if err != nil {
 		return 0, err
 	}
+	// Large workspaces have thousands of each, so the routes are indexed by
+	// path rather than compared with every call.
+	var index bind.RouteIndex
+	for _, r := range routes {
+		index.Add(r.path, r.fold)
+	}
 	n := 0
 	for _, c := range calls {
 		mock, provider := false, false
-		for _, r := range routes {
-			if !callMatches(c, r.method, r.path, r.fold) {
-				continue
+		index.Match(c.tail, func(i int) bool {
+			r := routes[i]
+			if httpMethodsAgree(c.method, r.method) {
+				mock = mock || r.test
+				provider = provider || !r.test
 			}
-			if r.test {
-				mock = true
-			} else {
-				provider = true
-			}
-		}
+			return !provider
+		})
 		if mock && !provider {
 			n++
 		}
