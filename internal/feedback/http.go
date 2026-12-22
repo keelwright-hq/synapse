@@ -45,23 +45,19 @@ func (b *builder) http() error {
 			if err != nil {
 				return err
 			}
-			linked := map[string]bool{}
+			links := bind.NewCallLinks(c, out)
 			for _, e := range out {
-				linked[e.Props["tail"]+"|"+e.Props["line"]] = true
 				if e.Props["match"] == bind.MatchPathSuffix {
 					b.nearMiss(m.Name, c, e)
 				}
-			}
-			unlinked := map[string]bind.Unlinked{}
-			for _, u := range bind.DecodeUnlinked(c.Props[bind.PropHTTPUnlinked]) {
-				unlinked[fmt.Sprintf("%s|%d", u.Tail, u.Line)] = u
 			}
 			for _, rec := range parse.DecodeRecords(c.Props[parse.PropHTTPClients]) {
 				if len(rec) < 4 {
 					continue
 				}
 				cc := clientCall{member: m.Name, caller: c, method: rec[0], tokens: b.expand(m.Name, parse.SplitTokens(rec[1])), tail: rec[2], line: atoi(rec[3])}
-				cc.linked = linked[rec[2]+"|"+rec[3]]
+				var u *bind.Unlinked
+				cc.linked, u = links.Of(rec)
 				all = append(all, cc)
 				hr.ClientCalls++
 				for _, t := range cc.tokens {
@@ -91,15 +87,14 @@ func (b *builder) http() error {
 					hr.Linked++
 					continue
 				}
-				u, ok := unlinked[rec[2]+"|"+rec[3]]
-				if !ok {
+				if u == nil {
 					reasons[reasonUnknown]++
 					hr.IndexedBefore = true
 					continue
 				}
 				reasons[u.Reason]++
 				if len(hr.UnlinkedCards) < b.max {
-					hr.UnlinkedCards = append(hr.UnlinkedCards, b.unlinkedCard(cc, u))
+					hr.UnlinkedCards = append(hr.UnlinkedCards, b.unlinkedCard(cc, *u))
 				}
 			}
 		}

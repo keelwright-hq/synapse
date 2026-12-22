@@ -2,6 +2,7 @@ package bind
 
 import (
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/keelwright-hq/synapse/internal/graph"
@@ -56,7 +57,53 @@ const (
 	// UnlinkedSeveralEnvs: the base URL reads the base_env of more than one
 	// member.
 	UnlinkedSeveralEnvs = "several_envs"
+	// UnlinkedAnyMethodParam: the call's HTTP method is unknown, and the
+	// route found for it takes a parameter where the call has a literal
+	// (POST /users/active read as GET /users/{id}).
+	UnlinkedAnyMethodParam = "any_method_param"
 )
+
+// PropHTTPCallSites (consumes edge) lists the client calls an edge stands for
+// when one caller calls one route more than once: METHOD|tail|line, comma
+// separated. The edge's own tail and line are the first call's.
+const PropHTTPCallSites = "call_sites"
+
+// CallLinks says which of a caller's client calls are linked to a route.
+type CallLinks struct {
+	linked   map[string]bool     // tail|line
+	unlinked map[string]Unlinked // METHOD|tail|line
+}
+
+// NewCallLinks reads the links of caller from its consumes edges and its
+// PropHTTPUnlinked.
+func NewCallLinks(caller graph.Node, consumes []graph.Edge) CallLinks {
+	l := CallLinks{linked: map[string]bool{}, unlinked: map[string]Unlinked{}}
+	for _, e := range consumes {
+		l.linked[e.Props["tail"]+"|"+e.Props["line"]] = true
+		for _, rec := range parse.DecodeRecords(e.Props[PropHTTPCallSites]) {
+			if len(rec) == 3 {
+				l.linked[rec[1]+"|"+rec[2]] = true
+			}
+		}
+	}
+	for _, u := range DecodeUnlinked(caller.Props[PropHTTPUnlinked]) {
+		l.unlinked[u.Method+"|"+u.Tail+"|"+strconv.Itoa(u.Line)] = u
+	}
+	return l
+}
+
+// Of looks up one call, a record of parse.PropHTTPClients. reason is set
+// when the binder recorded why the call has no link; a call with neither a
+// link nor a reason comes from a graph that an older Synapse built.
+func (l CallLinks) Of(rec []string) (linked bool, reason *Unlinked) {
+	if len(rec) < 4 {
+		return false, nil
+	}
+	if u, ok := l.unlinked[rec[0]+"|"+rec[2]+"|"+rec[3]]; ok {
+		return false, &u
+	}
+	return l.linked[rec[2]+"|"+rec[3]], nil
+}
 
 // putUnlinked stores the caller's unlinked calls, or clears an old list.
 func putUnlinked(s graph.Store, c graph.Node, recs []string) error {

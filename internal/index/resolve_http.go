@@ -502,8 +502,53 @@ func rubyCamelize(s string) string {
 type httpWrapper struct {
 	arg    int
 	method string
-	tokens []string
+	// methodArg is the parameter that gives the HTTP method (C#), or -1.
+	methodArg int
+	tokens    []string
 }
+
+// callMethod is the HTTP method of a call to wrapper w, and the caller's own
+// parameter that gives it (or -1). hint is the method the call's name or
+// options suggest. In C# the request itself decides: a verb the call passes,
+// then the verb the wrapper's request uses, and only then the name. In other
+// languages hint comes first, because an explicit method option is in it.
+func (w httpWrapper) callMethod(cs bool, callee, hint string, verbs parse.VerbArgs) (method string, param int) {
+	if !cs {
+		if hint == parse.AnyMethod {
+			hint = w.method
+		}
+		return hint, -1
+	}
+	if w.methodArg >= 0 {
+		// The name of a method that takes the verb says nothing about it.
+		if p, ok := verbs.Param(w.methodArg); ok {
+			return parse.AnyMethod, p
+		}
+		if v := verbs[w.methodArg]; v != "" {
+			return v, -1
+		}
+		return parse.AnyMethod, -1
+	}
+	if w.method != parse.AnyMethod {
+		return w.method, -1
+	}
+	if hint == parse.AnyMethod {
+		hint = parse.VerbInName(callee[strings.LastIndexByte(callee, '.')+1:])
+	}
+	return hint, -1
+}
+
+// merge adds another request that the same C# method sends to the same
+// parameter's path. When the two differ in HTTP method, neither is known to
+// be the one a call sends.
+func (w httpWrapper) merge(o httpWrapper) httpWrapper {
+	if w.arg == o.arg && (w.method != o.method || w.methodArg != o.methodArg) {
+		w.method, w.methodArg = parse.AnyMethod, -1
+	}
+	return w
+}
+
+func isCSharp(path string) bool { return strings.HasSuffix(strings.ToLower(path), ".cs") }
 
 // resolveClients writes each caller's resolved client calls: direct calls as
 // recorded, and calls into wrapper functions with the wrapper's base tokens
@@ -598,12 +643,23 @@ func (idx *Indexer) resolveClients(callers []graph.Node, byName map[string][]gra
 				if err != nil {
 					continue
 				}
-				if _, ok := wrappers[n.ID]; !ok {
+				w := httpWrapper{arg: arg, method: rec[1], methodArg: -1}
+				if len(rec) > 3 {
+					if w.methodArg, err = strconv.Atoi(rec[3]); err != nil {
+						w.methodArg = -1
+					}
+				}
+				if prev, ok := wrappers[n.ID]; ok {
+					if isCSharp(n.Path) {
+						wrappers[n.ID] = prev.merge(w)
+					}
+				} else {
 					tokens, err := expand(n.ID, n.Path, parse.SplitTokens(rec[2]))
 					if err != nil {
 						return 0, err
 					}
-					wrappers[n.ID] = httpWrapper{arg: arg, method: rec[1], tokens: tokens}
+					w.tokens = tokens
+					wrappers[n.ID] = w
 				}
 			}
 		}
@@ -694,6 +750,7 @@ func (idx *Indexer) resolveClients(callers []graph.Node, byName map[string][]gra
 		arg, param, line           int
 		tokens                     []string
 		helperURL                  bool // the URL calls a helper method
+		verbs                      parse.VerbArgs
 	}
 	// A wrapper record of a call that is settled as an HttpClient call says
 	// the same call again.
@@ -735,6 +792,9 @@ func (idx *Indexer) resolveClients(callers []graph.Node, byName map[string][]gra
 				return 0, err
 			}
 			r := callRec{kind: f[0], callee: f[1], method: f[3], tokens: tokens, tail: f[5], param: -1}
+			if len(f) > 10 && f[0] == "wrapper" {
+				r.verbs = parse.DecodeVerbArgs(f[10])
+			}
 			if len(f) >= 10 && f[9] != "" {
 				// A URL built from constants in other files or by helper
 				// methods: fill them in from the constants the caller
@@ -764,9 +824,16 @@ func (idx *Indexer) resolveClients(callers []graph.Node, byName map[string][]gra
 					r.tokens, r.tail = members[i].applyBase(r.tokens, r.tail)
 				} else {
 					r.tokens = members[i].wrapperTokens(r.tokens)
-					if maybeWrapper == nil {
-						maybeWrapper = &httpWrapper{arg: r.param, method: r.method, tokens: r.tokens}
+					w := httpWrapper{arg: r.param, method: r.method, methodArg: -1, tokens: r.tokens}
+					if len(f) > 10 {
+						if w.methodArg, err = strconv.Atoi(f[10]); err != nil {
+							w.methodArg = -1
+						}
 					}
+					if maybeWrapper != nil {
+						w = maybeWrapper.merge(w)
+					}
+					maybeWrapper = &w
 					continue
 				}
 			}
@@ -790,12 +857,49 @@ func (idx *Indexer) resolveClients(callers []graph.Node, byName map[string][]gra
 		}
 	}
 
+	// throughWrapper is the request call r of c sends through the wrappers it
+	// reaches, with c's parameters in arg and methodArg, or nil when it
+	// reaches none that takes a path in that argument. A C# call that may
+	// reach several (overloads) has their common method, if any; in other
+	// languages the first one counts.
+	throughWrapper := func(c graph.Node, r callRec, callees []graph.NodeID) *httpWrapper {
+		cs := isCSharp(c.Path)
+		var found *httpWrapper
+		for _, id := range callees {
+			wr, ok := wrappers[id]
+			if !ok || wr.arg != r.arg || r.param >= 0 && id == c.ID {
+				continue
+			}
+			method, methodArg := wr.callMethod(cs, r.callee, r.method, r.verbs)
+			next := httpWrapper{arg: r.param, method: method, methodArg: methodArg, tokens: unionTokens(wr.tokens, r.tokens)}
+			if found != nil {
+				next = found.merge(next)
+			}
+			found = &next
+			if !cs {
+				break
+			}
+		}
+		return found
+	}
+
+	// own are the wrappers that send a request themselves. The others pass
+	// their path on to a wrapper. In C# each round reads a method's calls
+	// again, so two that send different verbs leave the verb unknown
+	// whatever order their targets are found in.
+	own := make(map[graph.NodeID]bool, len(wrappers))
+	for id := range wrappers {
+		own[id] = true
+	}
 	for round := 0; round < maxWrapperDepth; round++ {
 		changed := false
 		for _, c := range callers {
-			if _, done := wrappers[c.ID]; done {
+			cs := isCSharp(c.Path)
+			prev, done := wrappers[c.ID]
+			if done && (!cs || own[c.ID]) {
 				continue
 			}
+			var found *httpWrapper
 			for _, r := range recsOf[c.ID] {
 				if r.kind != "wrapper" || r.param < 0 {
 					continue
@@ -804,23 +908,23 @@ func (idx *Indexer) resolveClients(callers []graph.Node, byName map[string][]gra
 				if err != nil {
 					return 0, err
 				}
-				for _, w := range ws {
-					wr, ok := wrappers[w]
-					if !ok || wr.arg != r.arg {
-						continue
-					}
-					method := r.method
-					if method == parse.AnyMethod {
-						method = wr.method
-					}
-					wrappers[c.ID] = httpWrapper{arg: r.param, method: method, tokens: unionTokens(wr.tokens, r.tokens)}
-					changed = true
-					break
+				next := throughWrapper(c, r, ws)
+				if next == nil {
+					continue
 				}
-				if _, ok := wrappers[c.ID]; ok {
+				if found != nil {
+					*next = found.merge(*next)
+				}
+				found = next
+				if !cs {
 					break
 				}
 			}
+			if found == nil || done && found.arg == prev.arg && found.method == prev.method && found.methodArg == prev.methodArg {
+				continue
+			}
+			wrappers[c.ID] = *found
+			changed = true
 		}
 		if !changed {
 			break
@@ -870,25 +974,15 @@ func (idx *Indexer) resolveClients(callers []graph.Node, byName map[string][]gra
 				if err != nil {
 					return 0, err
 				}
-				matched := false
-				for _, w := range ws {
-					wr, ok := wrappers[w]
-					if !ok || wr.arg != r.arg {
-						continue
-					}
-					method := r.method
-					if method == parse.AnyMethod {
-						method = wr.method
-					}
-					out = append(out, parse.EncodeRecord(method, parse.JoinTokens(unionTokens(wr.tokens, r.tokens)), r.tail, strconv.Itoa(r.line)))
-					matched = true
-					break
+				via := throughWrapper(c, r, ws)
+				if via != nil {
+					out = append(out, parse.EncodeRecord(via.method, parse.JoinTokens(via.tokens), r.tail, strconv.Itoa(r.line)))
 				}
 				// An unresolved receiver (clients.insights.get('/x')) whose
 				// method is an HTTP verb is still a likely request.
-				if !matched && isVerbCallee(r.callee) {
+				if via == nil && isVerbCallee(r.callee) {
 					out = append(out, parse.EncodeRecord(r.method, parse.JoinTokens(r.tokens), r.tail, strconv.Itoa(r.line)))
-				} else if !matched {
+				} else if via == nil {
 					unresolvedAs(wrapperReason(r.callee, ws, wrappers, byName))
 				}
 			}

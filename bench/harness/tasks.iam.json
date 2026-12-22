@@ -1,6 +1,6 @@
 {
  "repo": "iam",
- "repo_commit": "bfbb58c",
+ "repo_commit": "b3c7e65",
  "tasks": [
   {
    "id": "iam-generic-wrapper-callers",
@@ -407,6 +407,90 @@
     ],
     "synapse": [
      "{syn} query affected ReportStore --depth 1"
+    ]
+   }
+  },
+  {
+   "id": "iam-verb-not-get",
+   "fixed_by": [
+    "SYN-184"
+   ],
+   "question": "Which functions call GET /api/v1/users/invites/{inviteId}? POST calls to /users/invites/resend and /users/invites/sign, made through a helper that takes the verb as an argument or is named after it, do not.",
+   "expected": [
+    [
+     "ReadInvite"
+    ]
+   ],
+   "unexpected": [
+    [
+     "ResendInvites"
+    ],
+    [
+     "SignInvites"
+    ]
+   ],
+   "approaches": {
+    "grep": [
+     "grep -rn -B 3 -F '/users/invites' --include='*.cs' gateway"
+    ],
+    "synapse": [
+     "{syn} query services --endpoint 'GET /api/v1/users/invites/{inviteId}'"
+    ]
+   }
+  },
+  {
+   "id": "iam-verb-unknown",
+   "fixed_by": [
+    "SYN-184"
+   ],
+   "question": "Which functions break if UsersController.FindInvite (GET /api/v1/users/invites/{inviteId}) changes? A POST, and a call whose verb is chosen at run time for another path, are not known to.",
+   "expected": [
+    [
+     "ReadInvite"
+    ]
+   ],
+   "unexpected": [
+    [
+     "ResendInvites"
+    ],
+    [
+     "SignInvites"
+    ],
+    [
+     "ForwardInvites"
+    ]
+   ],
+   "approaches": {
+    "grep": [
+     "grep -rn -B 3 -F '/users/invites' --include='*.cs' gateway"
+    ],
+    "synapse": [
+     "{syn} query affected UsersController.FindInvite"
+    ]
+   }
+  },
+  {
+   "id": "iam-verb-post-callers",
+   "fixed_by": [
+    "SYN-184"
+   ],
+   "question": "Which functions call POST /api/v1/users/sessions/{sessionId}? The helper they call passes HttpMethod.Post on to another helper. The GET on the same path does not count.",
+   "expected": [
+    [
+     "RenewSession"
+    ]
+   ],
+   "unexpected": [
+    [
+     "ReadSession"
+    ]
+   ],
+   "approaches": {
+    "grep": [
+     "grep -rn -B 2 -F '/users/sessions' --include='*.cs' gateway"
+    ],
+    "synapse": [
+     "{syn} query services --endpoint 'POST /api/v1/users/sessions/{sessionId}'"
     ]
    }
   }

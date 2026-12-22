@@ -115,6 +115,7 @@ counts those calls as `unknown_reindex`.
 | `declared_no_route` | The base URL reads a member's `base_env`, but none of its routes match |
 | `host_no_route` | The base URL's host names a member, but none of its routes match |
 | `several_envs` | The base URL reads the `base_env` of more than one member |
+| `any_method_param` | The call's HTTP method is unknown, and the route found takes a parameter where the call has a literal (`/users/active` against `GET /users/{id}`), so it may be another method's route |
 
 ### Precision hints
 

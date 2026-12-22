@@ -348,3 +348,45 @@ func TestSegmentsMatchFoldsCaseForASPNetCore(t *testing.T) {
 		t.Error("CallMatchesRoute fold")
 	}
 }
+
+// A call with an unknown method is not linked through a parameter that
+// stands for one of its literals: it may be another method's route.
+func TestGuessesMethod(t *testing.T) {
+	for _, c := range []struct {
+		name, route, method, tail string
+		want                      bool
+	}{
+		{"unknown method, literal on a parameter", "GET /api/users/{} k", "*", "/users/active", true},
+		{"no method, literal on a parameter", "GET /api/users/{} k", "", "/users/active", true},
+		{"known method", "GET /api/users/{} k", "GET", "/users/active", false},
+		{"same literals", "GET /api/users/active k", "*", "/users/active", false},
+		{"parameter on a parameter", "GET /api/users/{} k", "*", "/users/{}", false},
+		{"parameter before the tail", "GET /{}/users/active k", "*", "/users/active", false},
+		{"route that serves every method", "* /api/users/{} k", "*", "/users/active", false},
+	} {
+		if got := guessesMethod(testRoutes(c.route), c.method, pathSegments(c.tail)); got != c.want {
+			t.Errorf("%s: got %v", c.name, got)
+		}
+	}
+}
+
+func TestCallLinks(t *testing.T) {
+	caller := graph.Node{Props: map[string]string{PropHTTPUnlinked: "POST|/a|3|no_route|"}}
+	l := NewCallLinks(caller, []graph.Edge{{Props: map[string]string{
+		"tail": "/a", "line": "3", PropHTTPCallSites: "GET|/a|3,GET|/a|9"}}})
+	for _, c := range []struct {
+		rec    string
+		linked bool
+		reason bool
+	}{
+		{"GET||/a|3", true, false},
+		{"GET||/a|9", true, false},
+		{"POST||/a|3", false, true}, // the same line and path, another method
+		{"GET||/a|12", false, false},
+	} {
+		linked, reason := l.Of(strings.Split(c.rec, "|"))
+		if linked != c.linked || (reason != nil) != c.reason {
+			t.Errorf("%s: linked %v, reason %v", c.rec, linked, reason)
+		}
+	}
+}
