@@ -23,6 +23,7 @@ var reasonText = map[string]string{
 	"declared_no_route":  "the base URL reads a member's base_env, but no route of that member matches",
 	"host_no_route":      "the base URL's host names a member, but no route of that member matches",
 	"several_envs":       "the base URL reads the base_env of more than one member",
+	"any_method_param":   "the call's HTTP method is unknown, and the route found takes a parameter where the call has a literal, so it may be another method's route",
 	reasonUnknown:        "no reason recorded: the graph was built by an older Synapse; index again",
 }
 

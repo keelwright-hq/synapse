@@ -36,12 +36,12 @@ func unlinkedCalls(ri repoIterStore, member string) ([]clientCall, error) {
 		if err != nil {
 			return nil, err
 		}
-		linked := map[string]bool{}
-		for _, e := range edges {
-			linked[e.Props["tail"]+"|"+e.Props["line"]] = true
-		}
+		links := bind.NewCallLinks(c, edges)
 		for _, rec := range parse.DecodeRecords(c.Props[parse.PropHTTPClients]) {
-			if len(rec) < 4 || linked[rec[2]+"|"+rec[3]] {
+			if len(rec) < 4 {
+				continue
+			}
+			if linked, _ := links.Of(rec); linked {
 				continue
 			}
 			line, _ := strconv.Atoi(rec[3])

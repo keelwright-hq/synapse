@@ -48,6 +48,8 @@ func extractHTTPCSharpClients(b *builder, rec *httpRecorder, root *tree_sitter.N
 		named:  map[string]*tree_sitter.Node{},
 		typed:  map[string]*tree_sitter.Node{},
 		scopes: map[uint]*csScope{},
+
+		assigned: map[uint]map[string]bool{},
 	}
 	x.prepass(root)
 	x.walk(root, nil, x.topScope(root))
@@ -67,6 +69,9 @@ type csClients struct {
 	named  map[string]*tree_sitter.Node
 	typed  map[string]*tree_sitter.Node
 	scopes map[uint]*csScope
+	// assigned are the names each method assigns after declaring them, by
+	// the method's start (see reassigned).
+	assigned map[uint]map[string]bool
 }
 
 // csClass is a class's HttpClient members and the bases set on them.
@@ -790,9 +795,9 @@ func (x *csClients) call(n *tree_sitter.Node, cls *csClass, scope *csScope) {
 	if len(args) == 0 {
 		return
 	}
-	urlNode := args[0]
+	urlNode, methodArg := args[0], -1
 	if method == "" { // SendAsync(request)
-		method, urlNode = x.requestMessage(args[0], scope)
+		method, methodArg, urlNode = x.requestMessage(args[0], scope)
 		if urlNode == nil {
 			return
 		}
@@ -810,10 +815,10 @@ func (x *csClients) call(n *tree_sitter.Node, cls *csClass, scope *csScope) {
 		}
 	}
 	if ref != "" {
-		x.rec.maybeDirect(name, ref, method, url, lineOf(n), scopeNode(scope))
+		x.rec.maybeDirect(name, ref, method, methodArg, url, lineOf(n), scopeNode(scope))
 		return
 	}
-	x.rec.direct(method, url, nil, lineOf(n), scopeNode(scope))
+	x.rec.directVerb(method, methodArg, url, nil, lineOf(n), scopeNode(scope))
 }
 
 // classClient reports a receiver that is the class's own HttpClient field,
@@ -867,20 +872,22 @@ func scopeNode(s *csScope) *tree_sitter.Node {
 }
 
 // requestMessage reads `new HttpRequestMessage(HttpMethod.Post, url)` (or
-// its object initializer), inline or held in a local.
-func (x *csClients) requestMessage(n *tree_sitter.Node, scope *csScope) (string, *tree_sitter.Node) {
+// its object initializer), inline or held in a local. methodArg is the
+// enclosing method's parameter that gives the HTTP method, or -1.
+func (x *csClients) requestMessage(n *tree_sitter.Node, scope *csScope) (method string, methodArg int, url *tree_sitter.Node) {
 	if n != nil && n.Kind() == "identifier" && scope != nil {
 		n = scope.locals[x.b.text(n)]
 	}
 	if n == nil || n.Kind() != "object_creation_expression" && n.Kind() != "implicit_object_creation_expression" {
-		return "", nil
+		return "", -1, nil
 	}
 	if n.Kind() == "object_creation_expression" && !strings.HasSuffix(x.b.text(field(n, "type")), "HttpRequestMessage") {
-		return "", nil
+		return "", -1, nil
 	}
-	method, url := AnyMethod, (*tree_sitter.Node)(nil)
+	method, methodArg = AnyMethod, -1
 	if args := csArgs(n); len(args) >= 2 {
-		method, url = x.httpMethod(args[0]), args[1]
+		method, methodArg = x.httpMethod(args[0], scope)
+		url = args[1]
 	}
 	if init := field(n, "initializer"); init != nil {
 		for i := uint(0); i < init.NamedChildCount(); i++ {
@@ -890,33 +897,101 @@ func (x *csClients) requestMessage(n *tree_sitter.Node, scope *csScope) (string,
 			}
 			switch x.b.text(field(a, "left")) {
 			case "Method":
-				method = x.httpMethod(field(a, "right"))
+				method, methodArg = x.httpMethod(field(a, "right"), scope)
 			case "RequestUri":
 				url = field(a, "right")
 			}
 		}
 	}
-	return method, url
+	return method, methodArg, url
 }
 
-// httpMethod reads HttpMethod.Post or new HttpMethod("PATCH").
-func (x *csClients) httpMethod(n *tree_sitter.Node) string {
-	if n == nil {
-		return AnyMethod
-	}
-	switch n.Kind() {
-	case "member_access_expression":
-		if m := strings.ToUpper(x.b.text(field(n, "name"))); isHTTPVerb(strings.ToLower(m)) {
-			return m
-		}
-	case "object_creation_expression":
-		if args := csArgs(n); len(args) > 0 {
-			if s, ok := x.literal(args[0]); ok && isHTTPVerb(strings.ToLower(s)) {
-				return strings.ToUpper(s)
+// httpMethod reads HttpMethod.Post, "POST" or new HttpMethod("PATCH"), also
+// from a local that is set once. When the value is the enclosing method's
+// parameter, or new HttpMethod of it, param is that parameter's position,
+// else -1.
+func (x *csClients) httpMethod(n *tree_sitter.Node, scope *csScope) (method string, param int) {
+	for depth := 0; n != nil && depth < csMaxEval; depth++ {
+		switch n.Kind() {
+		case "identifier":
+			name := x.b.text(n)
+			if scope == nil || x.reassigned(scope, name) {
+				return AnyMethod, -1
+			}
+			if p, ok := scope.params[name]; ok {
+				return AnyMethod, p
+			}
+			n = scope.locals[name]
+			continue
+		case "member_access_expression":
+			if m := x.b.text(field(n, "name")); isHTTPVerb(strings.ToLower(m)) {
+				return strings.ToUpper(m), -1
+			}
+		case "object_creation_expression":
+			if !strings.HasSuffix(x.b.text(field(n, "type")), "HttpMethod") {
+				return AnyMethod, -1
+			}
+			if args := csArgs(n); len(args) > 0 {
+				n = args[0]
+				continue
+			}
+		case "string_literal":
+			if s, ok := x.literal(n); ok && isHTTPVerb(strings.ToLower(s)) {
+				return strings.ToUpper(s), -1
 			}
 		}
+		break
 	}
-	return AnyMethod
+	return AnyMethod, -1
+}
+
+// reassigned reports a local or parameter that the scope's method, or a
+// lambda in it, assigns after its declaration, so its first value may not be
+// the one a call sees.
+func (x *csClients) reassigned(scope *csScope, name string) bool {
+	if scope.fn == nil {
+		return false
+	}
+	key := scope.fn.StartByte()
+	names, ok := x.assigned[key]
+	if !ok {
+		names = map[string]bool{}
+		var visit func(n *tree_sitter.Node)
+		visit = func(n *tree_sitter.Node) {
+			if n == nil {
+				return
+			}
+			if n.Kind() == "assignment_expression" {
+				if l := field(n, "left"); l != nil && l.Kind() == "identifier" {
+					names[x.b.text(l)] = true
+				}
+			}
+			for i := uint(0); i < n.NamedChildCount(); i++ {
+				visit(n.NamedChild(i))
+			}
+		}
+		visit(field(scope.fn, "body"))
+		x.assigned[key] = names
+	}
+	return names[name]
+}
+
+// verbArgs reads the HTTP verbs among a call's arguments, its URL (argument
+// url) left out: constants, and the enclosing method's own HttpMethod and
+// string parameters, which may hold one.
+func (x *csClients) verbArgs(args []*tree_sitter.Node, url int, scope *csScope) VerbArgs {
+	out := VerbArgs{}
+	for i, a := range args {
+		if i == url {
+			continue
+		}
+		if verb, param := x.httpMethod(a, scope); verb != AnyMethod {
+			out[i] = verb
+		} else if param >= 0 && x.verbParam(scope, param) {
+			out[i] = VerbParam(param)
+		}
+	}
+	return out
 }
 
 // join applies an HttpClient's BaseAddress to a request URL. An absolute
@@ -1006,13 +1081,17 @@ func (x *csClients) wrapperCalls(n *tree_sitter.Node, cls *csClass, scope *csSco
 	if callee == "" || notRequestMethod(callee) || strings.HasPrefix(callee, "Log") || callee == "WriteLine" || callee == "Write" {
 		return
 	}
-	for i, a := range csArgs(n) {
+	args := csArgs(n)
+	record := func(i int, url strVal) {
+		x.rec.wrapperCallVerbs(callee, i, verbHint(callee), x.verbArgs(args, i, scope), url, lineOf(n), scopeNode(scope))
+	}
+	for i, a := range args {
 		if a.Kind() == "identifier" && scope != nil {
 			name := x.b.text(a)
 			if p, ok := scope.params[name]; ok {
 				if x.stringParam(scope, p) {
 					// Get(string url) => Get(url, token): a wrapper's wrapper.
-					x.rec.wrapperCall(callee, i, verbHint(callee), paramVal(p), lineOf(n), scopeNode(scope))
+					record(i, paramVal(p))
 				}
 				continue
 			}
@@ -1038,7 +1117,7 @@ func (x *csClients) wrapperCalls(n *tree_sitter.Node, cls *csClass, scope *csSco
 		if len(v) > 0 && !v[0].dyn && !strings.HasPrefix(v[0].lit, "http") {
 			v = append(strVal{{dyn: true, param: -1}}, csLeadSlash(v)...)
 		}
-		x.rec.wrapperCall(callee, i, verbHint(callee), v, lineOf(n), scopeNode(scope))
+		record(i, v)
 	}
 }
 
@@ -1354,12 +1433,23 @@ func csStringType(t string) bool {
 // stringParam reports that the scope's method's parameter i is a string or
 // a Uri.
 func (x *csClients) stringParam(scope *csScope, i int) bool {
+	return csStringType(x.paramType(scope, i))
+}
+
+// verbParam reports a parameter that may hold an HTTP verb.
+func (x *csClients) verbParam(scope *csScope, i int) bool {
+	t := strings.TrimSuffix(x.paramType(scope, i), "?")
+	return csStringType(t) || t == "HttpMethod" || strings.HasSuffix(t, ".HttpMethod")
+}
+
+// paramType is the declared type of the scope's method's parameter i.
+func (x *csClients) paramType(scope *csScope, i int) string {
 	if scope.fn == nil {
-		return false
+		return ""
 	}
 	ps := field(scope.fn, "parameters")
 	if ps == nil {
-		return false
+		return ""
 	}
 	idx := 0
 	for j := uint(0); j < ps.NamedChildCount(); j++ {
@@ -1368,11 +1458,11 @@ func (x *csClients) stringParam(scope *csScope, i int) bool {
 			continue
 		}
 		if idx == i {
-			return csStringType(x.b.text(field(p, "type")))
+			return x.b.text(field(p, "type"))
 		}
 		idx++
 	}
-	return false
+	return ""
 }
 
 // csConstLike reports a PascalCase name, the way C# names constants and
