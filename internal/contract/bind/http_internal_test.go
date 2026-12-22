@@ -390,3 +390,57 @@ func TestCallLinks(t *testing.T) {
 		}
 	}
 }
+
+// RouteIndex must find exactly the routes that CallMatchesRoute accepts.
+func TestRouteIndexAgreesWithCallMatchesRoute(t *testing.T) {
+	segs := []string{"api", "v1", "orders", "Orders", "items", "{id}", "ſales", "SALES", "K", "k"}
+	var paths []string
+	for _, a := range segs {
+		paths = append(paths, "/"+a)
+		for _, b := range segs {
+			paths = append(paths, "/"+a+"/"+b)
+			for _, c := range segs[:6] {
+				paths = append(paths, "/"+a+"/"+b+"/"+c)
+			}
+		}
+	}
+	paths = append(paths, "/", "", "/orders/{}?x=1")
+	var index RouteIndex
+	for _, p := range paths {
+		index.Add(p, false)
+		index.Add(p, true)
+	}
+	matches := 0
+	for _, call := range paths {
+		got := map[int]bool{}
+		index.Match(call, func(i int) bool {
+			got[i] = true
+			return true
+		})
+		for i, p := range paths {
+			for j, fold := range []bool{false, true} {
+				want := CallMatchesRoute(p, call, fold)
+				if got[2*i+j] != want {
+					t.Fatalf("route %q, call %q, fold %v: index says %v, want %v", p, call, fold, got[2*i+j], want)
+				}
+				if want {
+					matches++
+				}
+			}
+		}
+	}
+	if matches == 0 {
+		t.Fatal("no pair matched: the test checks nothing")
+	}
+}
+
+func TestRouteIndexMatchStops(t *testing.T) {
+	var index RouteIndex
+	index.Add("/api/orders", false)
+	index.Add("/api/orders", false)
+	n := 0
+	index.Match("/api/orders", func(int) bool { n++; return false })
+	if n != 1 {
+		t.Fatalf("fn ran %d times after returning false, want 1", n)
+	}
+}
