@@ -44,6 +44,7 @@ LANGS = {
 # What a task for each card kind should check, for the person writing it.
 KIND_HINTS = {
     "unlinked_call": "a client call that links to no route; the task asks which code serves the call (or which code calls the route) and expects the route handler",
+    "wrapper_unresolved": "a call that passes a path to a function and became no client call; the task asks which code serves the path and expects the route handler. Skip it if the function sends no request",
     "route_not_linked": "a route no call links to; the task asks which code calls the route and expects the client call",
     "abstract_no_callers": "an interface or abstract method with no callers; the task asks who calls or implements it",
     "parse_error": "a file that failed to parse; the task asks for a symbol declared after the failing construct",
@@ -64,6 +65,8 @@ def collect_cards(rep):
     for m in rep.get("members") or []:
         for c in (m.get("corpus") or {}).get("parse_errors") or []:
             out.append(("corpus", c))
+        for c in (m.get("wrapper_calls") or {}).get("wrapper_unresolved_cards") or []:
+            out.append(("wrapper_calls", c))
         for c in (m.get("abstract_methods") or {}).get("cards") or []:
             out.append(("abstract_methods", c))
     http = rep.get("http") or {}

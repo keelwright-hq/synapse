@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/keelwright-hq/synapse/internal/parse"
 )
 
 // reasonText explains each unlinked-call reason in one line.
@@ -22,6 +24,16 @@ var reasonText = map[string]string{
 	"host_no_route":      "the base URL's host names a member, but no route of that member matches",
 	"several_envs":       "the base URL reads the base_env of more than one member",
 	reasonUnknown:        "no reason recorded: the graph was built by an older Synapse; index again",
+}
+
+// wrapperText explains each reason a wrapper call became no client call.
+var wrapperText = map[string]string{
+	parse.WrapperNotDeclared:    "no function in this member has the called name: a library, or another member",
+	parse.WrapperCallUnresolved: "a function of that name exists in this member, but the call did not link to it",
+	parse.WrapperNoRequest:      "the called function was found, but no HTTP request in it; it may send none",
+	parse.WrapperOtherArgument:  "the called function sends a request, but takes its path from another parameter",
+	parse.WrapperURLUnresolved:  "the URL is built from a constant or helper method that could not be read",
+	reasonUnknown:               reasonText[reasonUnknown],
 }
 
 // WriteMarkdown renders the report as synapse-feedback.md.
@@ -61,6 +73,7 @@ func WriteMarkdown(w io.Writer, rep *Report) error {
 		}
 		p.f("**Routes by language:** %s. Routes in test or mock code: %d.\n\n", counts(m.Routes), m.MockRoutes)
 		p.f("**Client call sites:** %s. (Library and framework names are not recorded yet.)\n\n", counts(m.ClientCalls))
+		p.wrapperCalls(m.WrapperCalls)
 		p.f("**Edges by kind:** %s\n\n", counts(m.Edges))
 		a := m.Abstract
 		p.f("**Interface and abstract methods** (checked in %s): %d, of which %d have no callers and %d also sit on a type nothing implements.\n\n",
@@ -79,6 +92,9 @@ func WriteMarkdown(w io.Writer, rep *Report) error {
 	hr := rep.HTTP
 	p.f("## HTTP client calls\n\n")
 	p.f("%d client call(s), %d linked to a route.\n\n", hr.ClientCalls, hr.Linked)
+	if hr.WrapperUnresolved > 0 {
+		p.f("Not counted here: %d call(s) that read like a request through a wrapper and became no client call (`wrapper_unresolved`, listed per member above).\n\n", hr.WrapperUnresolved)
+	}
 	p.f("### Calls that linked to no route\n\n")
 	if len(hr.Unlinked) == 0 {
 		p.f("None.\n\n")
@@ -171,6 +187,24 @@ func (p *mdWriter) f(format string, args ...any) {
 		return
 	}
 	_, p.err = fmt.Fprintf(p.w, format, args...)
+}
+
+func (p *mdWriter) wrapperCalls(w WrapperReport) {
+	if w.Sites == 0 {
+		return
+	}
+	p.f("**Wrapper call sites:** %d, of which %d became a client call, %d pass on the caller's own path parameter, %d declare a route, %d call a name that does not read like a request (any call given a path-like string is recorded) and %d are `wrapper_unresolved`.\n\n",
+		w.Sites, w.Resolved, w.PassedOn, w.Routes, w.OtherNames, w.Unresolved)
+	if w.Unresolved == 0 {
+		return
+	}
+	p.f("`wrapper_unresolved`: the called name reads like a request (get, post, send, fetch), but the call became no client call. Some may still send none.\n\n")
+	p.f("| Reason | Calls | Meaning |\n|---|---|---|\n")
+	for _, c := range w.Reasons {
+		p.f("| `%s` | %d | %s |\n", c.Name, c.Count, wrapperText[c.Name])
+	}
+	p.f("\n")
+	p.cards(w.Cards)
 }
 
 func (p *mdWriter) cards(cs []Card) {
