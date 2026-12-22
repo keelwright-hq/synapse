@@ -2,11 +2,14 @@
 
 ## Unreleased
 
+## v0.6.4
+
 ### Changed
 
 - **Every file is parsed again once after you upgrade** (all languages): the
-  extractor version changed. Until you re-index, queries answer from the old
-  links.
+  extractor version changed, so the first `synapse index` takes about as long
+  as a first index. Later runs skip unchanged files again. There is no need to
+  delete `.synapse/`. Until you re-index, queries answer from the old links.
 
 ### Fixed
 
@@ -55,6 +58,11 @@
   languages). With `app/recs/ranker.py` and a pytest fixture called `ranker`,
   `affected ranker` answers for the module. It used to answer for the fixture.
   Pass `TestRecs.ranker` to get the fixture.
+- **A type from a package wins over a test helper of the same name** (C#).
+  When a test declares a method `StripeError` and the code uses the package's
+  `StripeError` type, `affected StripeError` lists the code that uses the
+  type. Limit: a capitalized property (`Id.Value`) can be read as a package
+  type, so a test helper called `Id` now needs its type: `UserTests.Id`.
 - **`from app.recs import ranker` counts as a use of `app/recs/ranker.py`**
   (Python), so `affected ranker` lists the importing files. A name that
   `app/recs/__init__.py` declares or imports from elsewhere is not linked to
