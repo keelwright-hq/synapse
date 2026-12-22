@@ -115,9 +115,8 @@ const (
 	// "min-max" or "min+" when a method has optional or params parameters.
 	PropModifiers = "modifiers"
 	// PropCSharpAliases on a C# module lists its `using Alias = Ns.Type;`
-	// directives as Alias=Ns.Type pairs. Uses of an alias in the file are
-	// recorded under the type's last name; the index uses the full target
-	// to pick that type over others of the same name.
+	// directives as Alias=Ns.Type pairs. A use of the alias is recorded as
+	// Type@Ns.Type (see AliasedType), apart from other uses of the name Type.
 	PropCSharpAliases = "cs_aliases"
 	PropTypeKind      = "type_kind"
 	PropReturns       = "returns"
@@ -159,6 +158,9 @@ const (
 	// namespace (after `namespace X;` or in its block). C# searches those
 	// before the usings at the top of the file and global usings.
 	PropInNamespace = "in_namespace"
+	// PropRenamed is "1" on a C# import from `using Alias = Ns.Type;` when
+	// Alias is not Type: it does not make the bare name Type visible.
+	PropRenamed = "renamed"
 
 	// DispatchImplementation: the target overrides or implements the method
 	// the call names on the receiver's declared type.

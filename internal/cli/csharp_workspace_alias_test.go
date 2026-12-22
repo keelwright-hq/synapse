@@ -70,3 +70,60 @@ public class U
 	check("repo://app/src/Own.cs#method:IItemsClient.Fetch()", "app W.Run")
 	check("repo://lib/src/IItemsClient.cs#type:IItemsClient", "app U", "app U.Run", "app U.U", "app V", "app V.Run")
 }
+
+// An alias of one library type leaves the file's other uses of that name
+// alone, across members: through a using, and through a namespace alias.
+func TestWorkspaceCSharpUsingAliasLeavesOtherTypes(t *testing.T) {
+	ws := t.TempDir()
+	files := map[string]string{
+		"synapse.yaml": "version: 1\nrepos:\n  - name: core\n    path: core\n  - name: ef\n    path: ef\n  - name: app\n    path: app\n",
+		"core/User.cs": "namespace Core.Entities;\npublic class User { public void SetId() {} }\n",
+		"ef/User.cs":   "namespace Ef.Models;\npublic class User { public void Track() {} }\n",
+		"core/V1.cs":   "namespace Core.Revoke.V1;\npublic interface IRevoke { void One(); }\n",
+		"core/V2.cs":   "namespace Core.Revoke.V2;\npublic interface IRevoke { void Two(); }\n",
+		"app/Seeder.cs": `using Core.Entities;
+using EfUser = Ef.Models.User;
+namespace App;
+public class Seeder
+{
+    public void Plain(User u) { u.SetId(); }
+    public void Aliased(EfUser u) { u.Track(); }
+}
+`,
+		"app/Controller.cs": `using V1Revoke = Core.Revoke.V1.IRevoke;
+using V2 = Core.Revoke.V2;
+namespace App;
+public class Controller
+{
+    public void Old(V1Revoke r) { r.One(); }
+    public void New(V2.IRevoke r) { r.Two(); }
+}
+`,
+	}
+	for rel, src := range files {
+		p := filepath.Join(ws, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	yaml := filepath.Join(ws, "synapse.yaml")
+	data := t.TempDir()
+	runCLI(t, "index", "--workspace", yaml, "--data-dir", data)
+	for sym, want := range map[string]string{
+		"repo://core/User.cs#type:User":           "app Seeder.Plain",
+		"repo://ef/User.cs#type:User":             "app Seeder.Aliased",
+		"repo://core/User.cs#method:User.SetId()": "app Seeder.Plain",
+		"repo://ef/User.cs#method:User.Track()":   "app Seeder.Aliased",
+		"repo://core/V1.cs#type:IRevoke":          "app Controller.Old",
+		"repo://core/V2.cs#type:IRevoke":          "app Controller.New",
+		"repo://core/V1.cs#method:IRevoke.One()":  "app Controller.Old",
+		"repo://core/V2.cs#method:IRevoke.Two()":  "app Controller.New",
+	} {
+		if got := strings.Join(affectedSymbols(t, yaml, data, sym), ", "); got != want {
+			t.Errorf("affected %s: %q, want %q", sym, got, want)
+		}
+	}
+}

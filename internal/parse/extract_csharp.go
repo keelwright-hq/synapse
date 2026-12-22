@@ -304,11 +304,11 @@ func recordCSharpTypeFields(b *builder, n *tree_sitter.Node, owner graph.NodeID)
 	return typed
 }
 
-// csAlias returns the type a `using Alias = Ns.Type;` alias names, or name
-// itself when it is not an alias.
+// csAlias returns the type a `using Alias = Ns.Type;` alias names, as
+// AliasedType records it, or name itself when it is not an alias.
 func (b *builder) csAlias(name string) string {
 	if t, ok := b.csAliases[name]; ok && t != "" {
-		return lastDotted(t)
+		return AliasedType(t)
 	}
 	return name
 }
@@ -348,7 +348,8 @@ func csharpUsingAliases(b *builder, root *tree_sitter.Node) map[string]string {
 	return out
 }
 
-// csharpTypeNames returns the user type names a C# type node names directly:
+// csharpTypeNames returns the user type names a C# type node names directly
+// (an alias gives its target, see AliasedType):
 // `Order`, `Shop.Orders.Order` (last part), `Order?`, `Order[]`,
 // `(Order, Customer)`, and the outer name of `List<Order>` (List). Built-in
 // types (`int`, `string`, `var`) and single-letter generics are skipped.
@@ -595,6 +596,9 @@ func extractCSharpUsing(b *builder, n *tree_sitter.Node, parent graph.NodeID) {
 	b.put(graph.Node{ID: iid, Kind: KindImport, Name: spec, Path: b.path})
 	if strings.HasPrefix(strings.TrimSpace(b.text(n)), "global ") {
 		b.setProp(iid, PropGlobal, "1")
+	}
+	if m := csUsingAliasRe.FindStringSubmatch(b.text(n)); m != nil && m[1] != lastDotted(strings.TrimPrefix(m[2], "global::")) {
+		b.setProp(iid, PropRenamed, "1")
 	}
 	if csUsingInNamespace(n) {
 		b.setProp(iid, PropInNamespace, "1")
@@ -1220,7 +1224,7 @@ func csharpArgKind(b *builder, a *tree_sitter.Node) string {
 		}
 	case "object_creation_expression", "cast_expression":
 		if names := csharpTypeNames(b, field(e, "type")); len(names) == 1 {
-			return names[0]
+			return TypeLeaf(names[0])
 		}
 	}
 	return "?"
