@@ -86,7 +86,7 @@
   `synapse-feedback.json` to attach (GitHub's upload field does not take
   `.md`) and of `synapse-feedback.md` to read first, then opens the new-issue page of
   keelwright-hq/synapse with the feedback form and a one-line summary
-  filled in, for example `Synapse v0.6.2, darwin/arm64; languages: C#, TS;
+  filled in, for example `Synapse v0.6.3, darwin/arm64; languages: C#, TS;
   3 member(s); 14 of 52 client calls linked to no route`. You attach the
   file yourself, or email it. Synapse uploads nothing, and nothing is sent
   until you submit. It warns when the report was made with `--names` or
