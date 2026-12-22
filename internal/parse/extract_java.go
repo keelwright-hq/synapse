@@ -18,6 +18,7 @@ func extractJava(path string, src []byte, root *tree_sitter.Node) Result {
 	b.put(graph.Node{ID: mid, Kind: KindModule, Name: modName, Path: path})
 	b.edge(fid, mid, EdgeContains)
 
+	b.javaVars = collectJavaVars(b, root)
 	walkJava(b, root, mid, "")
 	return b.result("java")
 }
@@ -77,6 +78,7 @@ func walkJava(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 			}
 			b.putSpan(n, graph.Node{ID: id, Kind: kind, Name: name, Path: b.path})
 			b.edge(module, id, EdgeContains)
+			javaMethodModifiers(b, n, id)
 			// Annotations, parameters and body belong to the method.
 			for i := uint(0); i < n.NamedChildCount(); i++ {
 				if c := n.NamedChild(i); c != nil && !sameNode(c, nameNode) {
@@ -92,6 +94,7 @@ func walkJava(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 		// `static final String X = "..."`, or any interface field.
 		if container := containingJavaType(b, n); container != "" {
 			javaFieldConstants(b, n, typeID(b.path, container))
+			javaFieldTypes(b, n, typeID(b.path, container))
 		}
 
 	case "field_access":
@@ -125,6 +128,7 @@ func walkJava(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 				sid := symbolID(name)
 				b.put(graph.Node{ID: sid, Kind: KindSymbol, Name: name})
 				b.edge(current, sid, EdgeCalls)
+				recordJavaTypedCall(b, n, current, name)
 			}
 		}
 		// `Store.helper()`: a static call uses type Store.

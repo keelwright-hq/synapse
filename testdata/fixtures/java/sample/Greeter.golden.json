@@ -32,6 +32,7 @@
       "path": "java/sample/Greeter.java",
       "props": {
         "end_line": "12",
+        "modifiers": "private,static",
         "start_line": "11"
       }
     },

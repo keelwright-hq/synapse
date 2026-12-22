@@ -91,6 +91,12 @@ const (
 	// stored properties a declaration gives a type, so a call through one
 	// (`store.save()`) can be resolved against that type's methods.
 	PropVarTypes = "var_types"
+	// PropTypedCalls holds "callee=Type(a;b)" entries for the calls a Java
+	// method makes through a variable: the callee as in the calls edge
+	// (`repo.all`), the variable's declared type as written, and one type per
+	// argument (? when unknown). "$repo" in place of the type is a name the
+	// file does not declare: possibly a field inherited from a supertype.
+	PropTypedCalls = "typed_calls"
 	// PropRequirement marks a method a protocol declares without a body.
 	PropRequirement = "requirement"
 	// PropDeclaredAs is "var" on a Go function node made from a package-level
@@ -102,7 +108,8 @@ const (
 	PropVia      = "via"
 	// C# members: PropModifiers lists the dispatch-relevant modifiers of a
 	// method (abstract, new, override, sealed, virtual), and "partial" on a
-	// partial type; PropTypeKind is
+	// partial type. A Java method lists final, private and static, which
+	// keep it from being overridden. PropTypeKind is
 	// "interface" on an interface type. PropReturns names the repo type a
 	// method returns ("await:T" for Task<T> and ValueTask<T>). PropArity is
 	// "min-max" or "min+" when a method has optional or params parameters.
@@ -129,7 +136,7 @@ const (
 	PropCallArgs = "call_args"
 	PropVarCalls = "var_calls"
 	// PropMatch on a calls edge says how the target was picked.
-	// MatchTiedOverload: the C# call fits several overloads of one method
+	// MatchTiedOverload: the C# or Java call fits several overloads of one method
 	// equally well, and is linked to each of them.
 	PropMatch         = "match"
 	MatchTiedOverload = "tied_overload"
