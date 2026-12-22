@@ -6,7 +6,8 @@ code are invented; nothing comes from the testers' repos.
 
 - `catalog`: a C# ASP.NET Core API. `ItemsController` serves
   `/api/v1/tenants/{tenant}/items` (list, `{id}`, `count`) and calls
-  `IItemRepository`; `UsersController` serves `/api/v1/users`, and
+  `IItemRepository`; `UsersController` serves `/api/v1/users` with its sessions
+  and invites, and
   `ShipmentsController` serves `/api/v1/tenants/{tenant}/shipments`.
 - `clients`: a C# client library. `DirectClient` builds the items path from a
   same-file constant, from `Routes.ItemsBase` in another file, and from a path
@@ -17,7 +18,9 @@ code are invented; nothing comes from the testers' repos.
   overload and two `PostJsonAsync` overloads that differ after optional
   parameters. `CatalogGateway` calls them with
   `$"{_baseUrl}{Paths.TenantPrefix}{tenant}/items/count"`-style URLs, where
-  `Paths` is in another file. It serves `/api/v1/admin/users`.
+  `Paths` is in another file. `VerbHttp` passes the HTTP verb to a private
+  helper as an argument, or picks it at run time; `SessionGateway` calls it,
+  three times for a path that no route serves. It serves `/api/v1/admin/users`.
 - `admin-ui`: a plain JS UI that calls the gateway's `/api/v1/admin/users`
   with paths that have no leading `/`, and loads a page-relative HTML template.
 - `worker`: C# code that uses `IItemsClient` through

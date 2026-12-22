@@ -437,7 +437,7 @@ func printHTTPSummary(w io.Writer, st bind.HTTPStats) {
 		return
 	}
 	missed := st.Unmatched + st.Ambiguous
-	fmt.Fprintf(w, "http client calls: %d, linked to a route: %d, not linked: %d", st.Clients, st.Declared+st.Inferred+st.SameOrigin, missed)
+	fmt.Fprintf(w, "http client calls: %d, linked to a route: %d, not linked: %d", st.Clients, st.Linked(), missed)
 	if missed > 0 {
 		fmt.Fprint(w, " (synapse feedback coverage lists why)")
 	}
@@ -467,7 +467,7 @@ func logHTTPStats(logger *slog.Logger, st bind.HTTPStats) {
 		return
 	}
 	logger.Info("http bind",
-		"routes", st.Routes, "client_calls", st.Clients,
+		"routes", st.Routes, "client_calls", st.Clients, "linked", st.Linked(),
 		"declared", st.Declared, "inferred", st.Inferred, "same_origin", st.SameOrigin, "own_member", st.OwnMember,
 		"ambiguous", st.Ambiguous, "unmatched", st.Unmatched,
 		"service_edges", st.ServiceEdges, "route_client_edges", st.ClientEdges, "test_routes_skipped", st.TestRoutes)

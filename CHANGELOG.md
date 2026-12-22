@@ -10,6 +10,43 @@
 
 ### Fixed
 
+- **A `POST` through a C# helper no longer links to a `GET` route** (C#). When
+  a helper passes the verb on (`HttpPostAsync(url, …) => SendCore(HttpMethod.Post,
+  url, …)`), the verb was lost, and a call to `/users/lastactive` linked to
+  `GET /users/{userId}`. The verb is now read from the argument
+  (`HttpMethod.Post`, `new HttpMethod("POST")`, `"POST"`, or a local set once),
+  through helpers that call helpers. The verb of the request a helper sends
+  also wins over the verb in the helper's name, and a helper or a set of
+  overloads that sends more than one verb has an unknown one. If the helper
+  picks the verb at run time, a name with exactly one verb word decides
+  (`HttpPostAsync` is `POST`). Limits: the verb and the URL must be passed by
+  position, and a verb held in a field or constant is not read.
+- **A call with an unknown verb no longer links by a parameter** (all
+  languages). `request('/users/active')` with no readable method linked to
+  `GET /users/{id}`, although it may be a `POST` to a route that is not
+  indexed. It is now listed in `synapse feedback coverage` as
+  `any_method_param`. It still links when every segment matches
+  (`/users/active` to `/users/active`, `/users/${id}` to `/users/{id}`), or
+  when the route serves every verb. This drops some correct links:
+  `request('/orders/42')` no longer links to `GET /orders/{id}`.
+- **`synapse feedback coverage` no longer says "index again" after a clean
+  index** (all languages). When one function called one route twice, only the
+  first call counted as linked; the others were reported as `unknown_reindex`,
+  and `query services --endpoint` could list the function as an unlinked
+  caller. Lists of call sites still print one line per function and route.
+- **The number of linked HTTP calls is the same everywhere** (all languages).
+  The `synapse index` summary left out calls to a route of the caller's own
+  member. The summary, the `http bind` log line (new field `linked`) and the
+  coverage report now all count client calls linked to a route.
+- **`query services --consumers-of` is fast again on large workspaces** (all
+  languages). Since v0.6.2 it looked up message links for every method,
+  function and type of the member, and each lookup also read up to 100
+  unrelated entries. On bitwarden/server (commit 416c90a, 23 members),
+  `synapse query services --workspace . --consumers-of test` took about 9 s on
+  v0.6.3 and now takes about 0.8 s, with the same output. This fix needs
+  no re-index. `--calls-from` is faster too, but on a member with many files
+  it is still slower than in v0.6.0. Both still take longer the more symbols
+  the member has.
 - **A name no longer resolves to an empty file** (C#). When the file
   `IStockLookup.cs` is commented out and the type comes from a package,
   `affected IStockLookup` lists the code that uses the type. It used to pick

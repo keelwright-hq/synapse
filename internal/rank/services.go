@@ -14,6 +14,10 @@ import (
 type repoIterStore interface {
 	repoScopedStore
 	ForEachNodeInRepo(repo string, fn func(graph.Node) bool) error
+	// OverlayOutEdgesInRepo and OverlayInEdgesInRepo read only the edges
+	// between members, for a node already read from repo.
+	OverlayOutEdgesInRepo(repo string, n graph.Node, t graph.EdgeType) ([]graph.Edge, error)
+	OverlayInEdgesInRepo(repo string, n graph.Node, t graph.EdgeType) ([]graph.Edge, error)
 	MemberNames() []string
 }
 
@@ -128,14 +132,16 @@ func ServiceCalls(store graph.Store, member string) (ServiceResult, error) {
 		}
 	}
 	for _, c := range senders {
-		edges, err := ri.OutEdgesInRepo(member, c.ID, parse.EdgeTriggers)
+		// Sends within the member are calls, not service links, so only the
+		// overlay is read: this runs for every method, function and type.
+		edges, err := ri.OverlayOutEdgesInRepo(member, c, parse.EdgeTriggers)
 		if err != nil {
 			return res, err
 		}
 		for _, e := range edges {
 			to := otherRepo(e, "out", member)
 			if to == member {
-				continue // within the member: a call, not a service link
+				continue
 			}
 			handler, err := ri.GetNodeInRepo(to, e.To)
 			if err != nil {
@@ -214,7 +220,9 @@ func ServiceConsumers(store graph.Store, member string, depth int) (ServiceResul
 				}
 			}
 			for _, h := range handlers {
-				edges, err := ri.InEdgesInRepo(target, h.ID, parse.EdgeTriggers)
+				// Overlay only, as in ServiceCalls: this runs for every method,
+				// function and type of the member.
+				edges, err := ri.OverlayInEdgesInRepo(target, h, parse.EdgeTriggers)
 				if err != nil {
 					return res, err
 				}

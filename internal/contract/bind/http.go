@@ -59,6 +59,12 @@ type HTTPStats struct {
 	EnvClashes []string
 }
 
+// Linked counts the client calls linked to a route. Every client call is
+// either linked, Unmatched or Ambiguous.
+func (s HTTPStats) Linked() int {
+	return s.Declared + s.Inferred + s.SameOrigin + s.OwnMember
+}
+
 type httpRoute struct {
 	node    graph.Node
 	repo    string
@@ -202,6 +208,7 @@ func bindHTTP(opts Options, routes map[string][]graph.Node, write edgeWriter) (H
 	for _, hm := range members {
 		for _, c := range hm.callers {
 			var unlinked []string
+			var links callerLinks
 			miss := func(method, tail, line, reason string, detail ...string) {
 				unlinked = append(unlinked, parse.EncodeRecord(method, tail, line, reason, strings.Join(detail, ";")))
 			}
@@ -243,16 +250,17 @@ func bindHTTP(opts Options, routes map[string][]graph.Node, write edgeWriter) (H
 						miss(method, tail, line, UnlinkedHostNoRoute, hostMember)
 						continue
 					}
+					if guessesMethod(hits, method, pathSegments(stripGateway(t.m.HTTP, tail))) {
+						st.Unmatched++
+						miss(method, tail, line, UnlinkedAnyMethodParam, hostMember)
+						continue
+					}
 					st.Declared++
 					extra["host"] = strings.ToLower(strings.TrimPrefix(hostMemberToken(hostMember), parse.HostTokenPrefix))
-					for _, r := range hits {
-						if err := write(hm.m.Name, hm.m.Store, c, r.repo, r.node, parse.EdgeConsumes,
-							httpEdgeProps(parse.ProvenanceExtracted, MatchHost, extra)); err != nil {
-							return st, err
-						}
-					}
+					links.add(hits, httpEdgeProps(parse.ProvenanceExtracted, MatchHost, extra), method)
 					continue
 				}
+				matched := pathSegments(tail) // the part of the tail hits serve
 				switch len(targets) {
 				case 0:
 					var ambiguous bool
@@ -278,7 +286,8 @@ func bindHTTP(opts Options, routes map[string][]graph.Node, write edgeWriter) (H
 				case 1:
 					for name, env := range targets {
 						t := byName[name]
-						hits = matchRoutes(t.routes, nil, method, pathSegments(stripGateway(t.m.HTTP, tail)), 1)
+						matched = pathSegments(stripGateway(t.m.HTTP, tail))
+						hits = matchRoutes(t.routes, nil, method, matched, 1)
 						extra["env"] = env
 						if len(hits) == 0 {
 							miss(method, tail, line, UnlinkedDeclaredNoRoute, name)
@@ -295,6 +304,10 @@ func bindHTTP(opts Options, routes map[string][]graph.Node, write edgeWriter) (H
 					miss(method, tail, line, UnlinkedSeveralEnvs, names...)
 					continue
 				}
+				if guessesMethod(hits, method, matched) {
+					miss(method, tail, line, UnlinkedAnyMethodParam, hits[0].repo)
+					hits = nil
+				}
 				if len(hits) == 0 {
 					st.Unmatched++
 					continue
@@ -309,11 +322,14 @@ func bindHTTP(opts Options, routes map[string][]graph.Node, write edgeWriter) (H
 				default:
 					st.Inferred++
 				}
-				for _, r := range hits {
-					if err := write(hm.m.Name, hm.m.Store, c, r.repo, r.node, parse.EdgeConsumes,
-						httpEdgeProps(provenance, match, extra)); err != nil {
-						return st, err
-					}
+				links.add(hits, httpEdgeProps(provenance, match, extra), method)
+			}
+			for _, l := range links {
+				if len(l.calls) > 1 {
+					l.props[PropHTTPCallSites] = strings.Join(l.calls, ",")
+				}
+				if err := write(hm.m.Name, hm.m.Store, c, l.route.repo, l.route.node, parse.EdgeConsumes, l.props); err != nil {
+					return st, err
 				}
 			}
 			if err := putUnlinked(hm.m.Store, c, unlinked); err != nil {
@@ -345,6 +361,62 @@ func bindHTTP(opts Options, routes map[string][]graph.Node, write edgeWriter) (H
 	}
 	st.ClientEdges = n
 	return st, nil
+}
+
+// callerLink is the edge from one caller to one route, and the calls it
+// stands for.
+type callerLink struct {
+	route httpRoute
+	props map[string]string
+	calls []string // METHOD|tail|line
+}
+
+// callerLinks are one caller's edges, one per route. The first call to a
+// route gives its edge's props.
+type callerLinks []*callerLink
+
+// add links one call to hits. props hold the call's tail and line.
+func (l *callerLinks) add(hits []httpRoute, props map[string]string, method string) {
+	call := parse.EncodeRecord(method, props["tail"], props["line"])
+	for _, r := range hits {
+		var link *callerLink
+		for _, x := range *l {
+			if x.route.repo == r.repo && x.route.node.ID == r.node.ID {
+				link = x
+			}
+		}
+		if link == nil {
+			own := make(map[string]string, len(props)+1)
+			for k, v := range props {
+				own[k] = v
+			}
+			link = &callerLink{route: r, props: own}
+			*l = append(*l, link)
+		}
+		link.calls = append(link.calls, call)
+	}
+}
+
+// guessesMethod reports a call whose HTTP method is unknown and whose route
+// would only be a guess: the route serves one method, and it has a parameter
+// where the call has a literal. '* /users/active' may be a POST to a route
+// that isn't indexed as well as GET /users/{id}. A route that serves every
+// method is no guess.
+func guessesMethod(hits []httpRoute, method string, tail []string) bool {
+	if method != "" && method != parse.AnyMethod {
+		return false
+	}
+	for _, r := range hits {
+		if r.method == "" || r.method == parse.AnyMethod || len(tail) > len(r.segs) {
+			continue
+		}
+		for i, s := range r.segs[len(r.segs)-len(tail):] {
+			if s == "{}" && tail[i] != "{}" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func httpEdgeProps(provenance, match string, extra map[string]string) map[string]string {

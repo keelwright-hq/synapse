@@ -230,6 +230,15 @@ func (s *Store) DeleteEdge(from graph.NodeID, to graph.NodeID, edgeType graph.Ed
 	})
 }
 
+// prefixIteratorOptions bounds an iterator to prefix. Without it, Seek reads
+// ahead PrefetchSize entries past the prefix, each value in its own
+// goroutine, even when no key has the prefix.
+func prefixIteratorOptions(prefix []byte) badgerdb.IteratorOptions {
+	opts := badgerdb.DefaultIteratorOptions
+	opts.Prefix = prefix
+	return opts
+}
+
 func (s *Store) OutEdges(from graph.NodeID, edgeType graph.EdgeType) ([]graph.Edge, error) {
 	var edges []graph.Edge
 	prefix := outEdgePrefix(from)
@@ -237,7 +246,7 @@ func (s *Store) OutEdges(from graph.NodeID, edgeType graph.EdgeType) ([]graph.Ed
 		prefix = outEdgeTypePrefix(from, edgeType)
 	}
 	err := s.db.View(func(txn *badgerdb.Txn) error {
-		it := txn.NewIterator(badgerdb.DefaultIteratorOptions)
+		it := txn.NewIterator(prefixIteratorOptions(prefix))
 		defer it.Close()
 		for it.Seek(prefix); it.ValidForPrefix(prefix); it.Next() {
 			item := it.Item()
@@ -266,7 +275,7 @@ func (s *Store) InEdges(to graph.NodeID, edgeType graph.EdgeType) ([]graph.Edge,
 		prefix = inEdgeTypePrefix(to, edgeType)
 	}
 	err := s.db.View(func(txn *badgerdb.Txn) error {
-		it := txn.NewIterator(badgerdb.DefaultIteratorOptions)
+		it := txn.NewIterator(prefixIteratorOptions(prefix))
 		defer it.Close()
 		for it.Seek(prefix); it.ValidForPrefix(prefix); it.Next() {
 			item := it.Item()

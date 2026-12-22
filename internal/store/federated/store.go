@@ -423,6 +423,24 @@ func (s *Store) overlayOutForMember(idx int, from graph.NodeID, edgeType graph.E
 	if err != nil {
 		return nil, err
 	}
+	return s.overlayOutForNode(idx, n, edgeType)
+}
+
+// OverlayOutEdgesInRepo returns only the overlay (cross-member) edges leaving n,
+// a node already read from repo. It skips the member's own edges, so a caller
+// that wants cross-member links alone does one lookup per node, not three.
+func (s *Store) OverlayOutEdgesInRepo(repo string, n graph.Node, edgeType graph.EdgeType) ([]graph.Edge, error) {
+	idx, ok := s.memberIndexByName(repo)
+	if !ok {
+		return nil, fmt.Errorf("%w: repo %q is not a federated member", graph.ErrNotFound, repo)
+	}
+	return s.overlayOutForNode(idx, n, edgeType)
+}
+
+func (s *Store) overlayOutForNode(idx int, n graph.Node, edgeType graph.EdgeType) ([]graph.Edge, error) {
+	if s.overlay == nil {
+		return nil, nil
+	}
 	repoURI := ""
 	if n.Props != nil {
 		repoURI = n.Props[uri.PropKey]
@@ -446,7 +464,7 @@ func (s *Store) overlayOutForMember(idx int, from graph.NodeID, edgeType graph.E
 			continue
 		}
 		out = append(out, stampEdgeRepos(graph.Edge{
-			From:  from,
+			From:  n.ID,
 			To:    toNode.ID,
 			Type:  e.Type,
 			Props: e.Props,
@@ -462,6 +480,24 @@ func (s *Store) overlayInForMember(idx int, to graph.NodeID, edgeType graph.Edge
 	n, err := s.members[idx].Store.GetNode(to)
 	if err != nil {
 		return nil, err
+	}
+	return s.overlayInForNode(idx, n, edgeType)
+}
+
+// OverlayInEdgesInRepo returns only the overlay (cross-member) edges entering n,
+// a node already read from repo. It skips the member's own edges, so a caller
+// that wants cross-member links alone does one lookup per node, not three.
+func (s *Store) OverlayInEdgesInRepo(repo string, n graph.Node, edgeType graph.EdgeType) ([]graph.Edge, error) {
+	idx, ok := s.memberIndexByName(repo)
+	if !ok {
+		return nil, fmt.Errorf("%w: repo %q is not a federated member", graph.ErrNotFound, repo)
+	}
+	return s.overlayInForNode(idx, n, edgeType)
+}
+
+func (s *Store) overlayInForNode(idx int, n graph.Node, edgeType graph.EdgeType) ([]graph.Edge, error) {
+	if s.overlay == nil {
+		return nil, nil
 	}
 	repoURI := ""
 	if n.Props != nil {
@@ -487,7 +523,7 @@ func (s *Store) overlayInForMember(idx int, to graph.NodeID, edgeType graph.Edge
 		}
 		out = append(out, stampEdgeRepos(graph.Edge{
 			From:  fromNode.ID,
-			To:    to,
+			To:    n.ID,
 			Type:  e.Type,
 			Props: e.Props,
 		}, fromRepo, toRepo))

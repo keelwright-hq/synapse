@@ -85,6 +85,12 @@ path, so they don't stop its calls from linking to the real service.
   client (`apiGet(path)`, `request(method, path)`, `BackendClient.get(endpoint)`)
   is a wrapper, and calls to it are client calls. Wrappers of wrappers are
   followed up to five levels.
+  In C#, the HTTP method is the one the request is sent with: a verb passed as
+  an argument (`Send(HttpMethod.Post, url)`), followed through wrappers of
+  wrappers, then the verb of the wrapper's own request, then a wrapper name
+  with exactly one verb word (`HttpPostAsync`). A wrapper that sends different
+  verbs has an unknown method. A verb held in a field or constant, or passed
+  by name (`method: …`), is not read.
 - A method named like an HTTP verb on an unresolved receiver
   (`clients.insights.get('/x')`) still counts.
 
@@ -184,6 +190,10 @@ and a generic helper calling `/api/v1/${type}/${id}` links nowhere. The part of 
 that many of the member's routes share (`/api/v1`): that is the part a base URL
 supplies. So `/athletes` matches `/api/v1/athletes` but not
 `/api/v1/teams/{}/athletes`.
+
+A call whose method is unknown does not link through a parameter that stands
+for one of its literals: `* /users/active` does not match `GET /users/{id}`,
+unless the route serves every method. All languages.
 
 The best match wins: most literal segments in common, then the shortest
 prefix before the tail. A remaining tie is linked only

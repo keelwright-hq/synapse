@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -426,3 +427,57 @@ paths:
 	}
 }
 
+
+// The overlay-only lookups return exactly the cross-member part of
+// InEdgesInRepo and OutEdgesInRepo.
+func TestOverlayEdgesAreCrossMemberPart(t *testing.T) {
+	put := func(s graph.Store, id, repo string) graph.Node {
+		t.Helper()
+		n := graph.Node{ID: graph.NodeID(id), Kind: "function", Name: id}
+		if repo != "" {
+			n.Props = map[string]string{uri.PropKey: "repo://" + repo + "/a.go#func:" + id}
+		}
+		if err := s.PutNode(n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	link := func(s graph.Store, from, to string) {
+		t.Helper()
+		if err := s.PutEdge(graph.Edge{From: graph.NodeID(from), To: graph.NodeID(to), Type: "triggers"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	api, web, overlay := memory.New(), memory.New(), memory.New()
+	handle := put(api, "Handle", "api")
+	put(api, "Local", "api")
+	send := put(web, "Send", "web")
+	link(api, "Local", "Handle")
+	put(overlay, "repo://api/a.go#func:Handle", "")
+	put(overlay, "repo://web/a.go#func:Send", "")
+	link(overlay, "repo://web/a.go#func:Send", "repo://api/a.go#func:Handle")
+
+	fed, err := federated.NewWithOverlay([]federated.Member{{Name: "api", Store: api}, {Name: "web", Store: web}}, overlay)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, err := fed.InEdgesInRepo("api", "Handle", "triggers")
+	if err != nil || len(all) != 2 {
+		t.Fatalf("InEdgesInRepo = %v, %v; want the local and the overlay edge", all, err)
+	}
+	in, err := fed.OverlayInEdgesInRepo("api", handle, "triggers")
+	if err != nil || !reflect.DeepEqual(in, all[1:]) {
+		t.Errorf("OverlayInEdgesInRepo = %v, %v; want %v", in, err, all[1:])
+	}
+	all, err = fed.OutEdgesInRepo("web", "Send", "triggers")
+	if err != nil || len(all) != 1 {
+		t.Fatalf("OutEdgesInRepo = %v, %v; want the overlay edge", all, err)
+	}
+	out, err := fed.OverlayOutEdgesInRepo("web", send, "triggers")
+	if err != nil || !reflect.DeepEqual(out, all) {
+		t.Errorf("OverlayOutEdgesInRepo = %v, %v; want %v", out, err, all)
+	}
+	if _, err := fed.OverlayInEdgesInRepo("nope", handle, "triggers"); !errors.Is(err, graph.ErrNotFound) {
+		t.Errorf("unknown member: %v, want ErrNotFound", err)
+	}
+}
