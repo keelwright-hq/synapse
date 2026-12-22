@@ -178,6 +178,7 @@ func (b *builder) member(m Member) (MemberReport, error) {
 	specs := map[string]*SpecUse{}
 	specFiles := map[string]map[string]bool{}
 	var contractOps []graph.Node
+	var wrapperCallers []graph.Node
 	externals := 0
 	b.typeNames[m.Name] = map[string][]graph.Node{}
 	envs, aliases := map[string]bool{}, map[string][]string{}
@@ -229,6 +230,7 @@ func (b *builder) member(m Member) (MemberReport, error) {
 		if n.Props[parse.PropHTTPClients] != "" {
 			b.callers[m.Name] = append(b.callers[m.Name], n)
 		}
+		wrapped := false
 		for _, rec := range parse.DecodeRecords(n.Props[parse.PropHTTPCalls]) {
 			if len(rec) < 2 {
 				continue
@@ -242,7 +244,11 @@ func (b *builder) member(m Member) (MemberReport, error) {
 				}
 			case !settledCall(n, rec) && !undecidedCall(n, rec):
 				calls["wrapper"]++
+				wrapped = true
 			}
+		}
+		if wrapped {
+			wrapperCallers = append(wrapperCallers, n)
 		}
 		return true
 	})
@@ -286,6 +292,8 @@ func (b *builder) member(m Member) (MemberReport, error) {
 	}
 	mr.Routes = sortedCounts(routeLangs)
 	mr.ClientCalls = sortedCounts(calls)
+	mr.WrapperCalls = b.wrapperCalls(m.Name, wrapperCallers)
+	b.rep.HTTP.WrapperUnresolved += mr.WrapperCalls.Unresolved
 	mr.Edges = sortedCounts(edges)
 	mr.Abstract, err = b.abstract(m.Name, abstract, types)
 	if err != nil {

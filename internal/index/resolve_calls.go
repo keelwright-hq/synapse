@@ -84,6 +84,7 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 	goPkgs := goPackageNames{}
 	jvmPkgs := map[string]string{}
 	csScope := newCSNameScope()
+	pyNames := newPyScope()
 	goFuncs := map[string][]graph.Node{}
 	var callers, typeUsers []graph.Node
 	existingSymbols := make(map[graph.NodeID]bool)
@@ -141,6 +142,7 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 			}
 		case parse.KindModule:
 			csScope.add(n)
+			pyNames.add(n)
 		case parse.KindPackage:
 			csScope.add(n)
 			if strings.EqualFold(filepath.Ext(n.Path), ".go") && n.Name != "" {
@@ -405,7 +407,7 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 		if fam != "cs" {
 			ext = nil
 		}
-		if err := idx.resolveTypeEdges(user, typesByFamily[fam], constsByFamily[fam], constScope{imports: importsByFile[user.Path], goPkgs: goPkgs, goFuncs: goFuncs, jvmPkgs: jvmPkgs, cs: csScope}, ext); err != nil {
+		if err := idx.resolveTypeEdges(user, typesByFamily[fam], constsByFamily[fam], constScope{imports: importsByFile[user.Path], goPkgs: goPkgs, goFuncs: goFuncs, jvmPkgs: jvmPkgs, cs: csScope, py: pyNames}, ext); err != nil {
 			return err
 		}
 	}
@@ -461,7 +463,9 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 // type_refs become references edges and supertypes become inherits edges.
 // Names resolve within the declaration's language family (typesByName), and
 // only when exactly one repo type declares them (String, Codable, Promise
-// produce no edge and no placeholder node).
+// produce no edge and no placeholder node). Go, Java, Kotlin, Python and C#
+// look in the file's own scope first (pickGoType, pickJVMType,
+// pickPythonType, csNameScope).
 //
 // const_refs also become references edges, to the one constant of that name:
 // in the same directory for a bare Go name, in the directory of package
@@ -509,6 +513,14 @@ func (idx *Indexer) resolveTypeEdges(user graph.Node, typesByName, constsByName 
 				continue
 			}
 			types := typesByName[name]
+			if languageFamily(user.Path) == "py" {
+				// The class the file's own imports lead to, so a second class
+				// of that name (a test fake) does not hide the first.
+				types = nil
+				if t, ok := pickPythonType(user, name, typesByName, scope.py); ok {
+					types = []graph.Node{t}
+				}
+			}
 			if len(types) == 0 && external != nil {
 				id, ok, err := external(name)
 				if err != nil {

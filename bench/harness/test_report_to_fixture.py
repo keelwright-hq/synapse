@@ -81,6 +81,18 @@ class ReportToFixture(unittest.TestCase):
             self.assertIn("| [02](cards/02-unlinked-call.cs) | unlinked_call | C# | dynamic_path | 2 |", readme)
             self.assertIn("no call \\| in the set", readme)  # pipes escaped in the table
 
+    def test_wrapper_unresolved_cards(self):
+        with tempfile.TemporaryDirectory() as d:
+            rep = json.loads(json.dumps(REPORT))
+            rep["members"][0]["wrapper_calls"] = {"wrapper_unresolved_cards": [
+                dict(CARD, kind="wrapper_unresolved", reason="not_declared")]}
+            out = os.path.join(d, "fx")
+            _, stdout = run([write_report(d, rep), "--out", out])
+            self.assertIn("5 shape card(s) from 6 item(s)", stdout)
+            cs = open(os.path.join(out, "cards", "02-wrapper-unresolved.cs")).read()
+            self.assertIn("reason: not_declared", cs)
+            self.assertIn("became no client call", cs)
+
     def test_snippets_never_copied(self):
         with tempfile.TemporaryDirectory() as d:
             out = os.path.join(d, "fx")

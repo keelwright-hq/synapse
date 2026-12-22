@@ -20,6 +20,8 @@ type constScope struct {
 	jvmPkgs map[string]string
 	// cs holds C# namespaces and usings, to pick among same-named types.
 	cs *csNameScope
+	// py holds Python imports, to pick among same-named classes.
+	py *pyScope
 }
 
 // pickGoFuncValue resolves a Go const_refs entry that names a function
