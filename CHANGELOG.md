@@ -30,6 +30,20 @@
 
 ### Added
 
+- **`synapse feedback coverage` counts wrapper calls that became no client
+  call** (C#, JS/TS, Python, Ruby). A call such as
+  `_helper.Get<User>("/api/v1/users")` was in no count when the helper could
+  not be followed. Each member now has a "Wrapper call sites" line that adds
+  up (became a client call, passes on a path parameter, declares a route,
+  other names, `wrapper_unresolved`), a count per reason (`not_declared`,
+  `call_unresolved`, `no_request_found`, `other_argument`, `url_unresolved`)
+  and redacted items like
+  `C#: GET /api/v1/{seg}/{param} passed as argument 1 from a method`.
+  The called name is not reported. Limits: a site counts as
+  `wrapper_unresolved` only when that name reads like a request (get, post,
+  send, fetch), so a wrapper called `LoadUsers` lands in "other names", and
+  some counted sites may send no request. The next `synapse index` re-reads
+  every file once.
 - **`--pick N` answers an ambiguous name in one more command**:
   `synapse query affected Get --pick 2` uses the second candidate the query
   listed. Works on `affected`, `dependencies` and `neighborhood`, not `path`.

@@ -39,8 +39,8 @@ var feedbackCoverageCmd = &cobra.Command{
 	Long: `coverage reads an indexed graph and writes synapse-feedback.md and
 synapse-feedback.json: files per language, files with no parser and files
 that failed to parse, routes and client calls found, edge counts, interface
-methods nothing calls, client calls linked to no route with the reason, routes
-no call links to, env vars no member declares, specs and shared types, and
+methods nothing calls, client calls linked to no route with the reason, calls
+that may go through an HTTP wrapper and were not resolved, routes no call links to, env vars no member declares, specs and shared types, and
 precision hints (links that are probably wrong). It makes no network call.
 
   synapse feedback coverage                          one repo, indexed in .
@@ -169,8 +169,8 @@ func runFeedbackCoverage(cmd *cobra.Command, args []string) error {
 	}
 	out := cmd.OutOrStdout()
 	unlinked := rep.HTTP.ClientCalls - rep.HTTP.Linked
-	fmt.Fprintf(out, "coverage: %d member(s), %d client call(s), %d linked to no route, %d precision hint(s)\n",
-		len(members), rep.HTTP.ClientCalls, unlinked, len(rep.Hints))
+	fmt.Fprintf(out, "coverage: %d member(s), %d client call(s), %d linked to no route, %d wrapper call(s) unresolved, %d precision hint(s)\n",
+		len(members), rep.HTTP.ClientCalls, unlinked, rep.HTTP.WrapperUnresolved, len(rep.Hints))
 	if u := rep.Usage; u != nil {
 		calls, errs := 0, 0
 		for _, t := range u.Tools {
