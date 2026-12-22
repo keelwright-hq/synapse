@@ -113,11 +113,13 @@ func ServiceCalls(store graph.Store, member string) (ServiceResult, error) {
 		return res, err
 	}
 	links := map[string]*ServiceLink{}
+	var unlinked []clientCall
 	for _, c := range callers {
 		edges, err := ri.OutEdgesInRepo(member, c.ID, parse.EdgeConsumes)
 		if err != nil {
 			return res, err
 		}
+		unlinked = append(unlinked, unlinkedCallsOf(c, edges)...)
 		for _, e := range edges {
 			to := otherRepo(e, "out", member)
 			target, err := ri.GetNodeInRepo(to, e.To)
@@ -151,7 +153,7 @@ func ServiceCalls(store graph.Store, member string) (ServiceResult, error) {
 		}
 	}
 	res.Services = sortedLinks(links)
-	res.MockOnly, err = mockOnlyCalls(ri, member)
+	res.MockOnly, err = mockOnlyCalls(ri, unlinked)
 	return res, err
 }
 

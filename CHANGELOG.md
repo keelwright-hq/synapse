@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Fixed
+
+- **`query services --calls-from` is fast again on large workspaces** (all
+  languages). To count `mock_only_calls`, it compared every call that no route
+  is linked to with every route in the workspace. It now looks routes up by
+  their path. On a generated 11-member, 42,599-file workspace, the largest
+  member (12,600 files, 7,740 unlinked calls) takes about 2.8 s, down from
+  51-55 s in v0.6.4. The answer is the same, and there is no need to re-index.
+  Limits: the gain grows with unlinked calls and routes, so a member with few
+  of either sees little change.
+
 ## v0.6.4
 
 ### Changed

@@ -3,6 +3,7 @@ package bind
 import (
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/keelwright-hq/synapse/internal/graph"
 	"github.com/keelwright-hq/synapse/internal/parse"
@@ -662,7 +663,14 @@ func segmentsMatch(route, call []string, fold bool) (lit, specific int, ok bool)
 // match an endpoint but were not linked to it. fold is RouteFoldsCase of
 // the route's file.
 func CallMatchesRoute(routePath, callPath string, fold bool) bool {
-	route, call := pathSegments(parse.NormalizeHTTPPath(routePath)), pathSegments(parse.NormalizeHTTPPath(callPath))
+	return callMatchesSegments(normalSegments(routePath), normalSegments(callPath), fold)
+}
+
+func normalSegments(path string) []string {
+	return pathSegments(parse.NormalizeHTTPPath(path))
+}
+
+func callMatchesSegments(route, call []string, fold bool) bool {
 	if len(call) == 0 || len(call) > len(route) {
 		return false
 	}
@@ -675,6 +683,77 @@ func CallMatchesRoute(routePath, callPath string, fold bool) bool {
 		return specific >= 1
 	}
 	return specific >= 2
+}
+
+// RouteIndex finds the routes that CallMatchesRoute accepts for a call path
+// without comparing the call with every route. A match needs at least one
+// specific literal in the same place, counted from the end of the path, so
+// routes are looked up by their literals.
+type RouteIndex struct {
+	routes    []indexedRoute
+	byLiteral map[routeLiteral][]int
+}
+
+type indexedRoute struct {
+	segs []string
+	fold bool
+}
+
+// routeLiteral is a literal segment and its distance from the path's end.
+type routeLiteral struct {
+	fromEnd int
+	key     string // foldKey of the segment
+}
+
+// Add indexes a route. Routes are numbered from 0 in the order added. fold is
+// RouteFoldsCase of the route's file.
+func (x *RouteIndex) Add(routePath string, fold bool) {
+	segs := normalSegments(routePath)
+	i := len(x.routes)
+	x.routes = append(x.routes, indexedRoute{segs: segs, fold: fold})
+	if x.byLiteral == nil {
+		x.byLiteral = map[routeLiteral][]int{}
+	}
+	for p, s := range segs {
+		if s != "{}" {
+			k := routeLiteral{len(segs) - p, foldKey(s)}
+			x.byLiteral[k] = append(x.byLiteral[k], i)
+		}
+	}
+}
+
+// Match calls fn with the number of each route that serves callPath, until fn
+// returns false. A route that shares several literals with the call is
+// reported once for each.
+func (x *RouteIndex) Match(callPath string, fn func(route int) bool) {
+	call := normalSegments(callPath)
+	for p, s := range call {
+		if s == "{}" || genericSegment(s) {
+			continue
+		}
+		for _, i := range x.byLiteral[routeLiteral{len(call) - p, foldKey(s)}] {
+			r := x.routes[i]
+			if callMatchesSegments(r.segs, call, r.fold) && !fn(i) {
+				return
+			}
+		}
+	}
+}
+
+// foldKey is equal for any two strings that strings.EqualFold holds equal:
+// each rune becomes the smallest one it folds to. Lower case is not enough:
+// 'ſ' folds to 's' but is its own lower case.
+func foldKey(s string) string {
+	return strings.Map(func(r rune) rune {
+		if 'a' <= r && r <= 'z' {
+			return r - 'a' + 'A'
+		}
+		least := r
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			least = min(least, f)
+		}
+		return least
+	}, s)
 }
 
 func nonTest(routes []httpRoute) []httpRoute {
