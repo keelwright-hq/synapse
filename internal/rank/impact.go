@@ -91,6 +91,9 @@ func SeedNote(store graph.Store, query string, res ImpactResult) string {
 	if err != nil || (seed.Kind != parse.KindModule && seed.Kind != parse.KindFile) || seed.Path == "" {
 		return ""
 	}
+	if pathQuery(query) == seed.Path {
+		return "" // asked for the file, got the file
+	}
 	declared := false
 	_ = store.ForEachNode(func(n graph.Node) bool {
 		if n.Path == seed.Path && n.Name == query && n.Kind != parse.KindModule && n.Kind != parse.KindFile {

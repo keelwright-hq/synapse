@@ -537,14 +537,15 @@ func ResolveSeed(store graph.Store, query string) (graph.NodeID, error) {
 		return resolveUnsigned(store, query)
 	}
 	var (
-		codeMatches []graph.Node
 		defMatches  []graph.Node
 		symMatches  []graph.Node
+		pathMatches []graph.Node // the module (or file) a path seed names
 		// memberExact and memberSuffix hold declarations named by a
 		// Type.Member query (see memberQuery).
 		memberExact, memberSuffix []graph.Node
 	)
 	member, isMember := memberQuery(query)
+	filePath := pathQuery(query)
 	// Name lookup scans nodes until we know uniqueness (0/1) or ambiguity (≥2).
 	// Real definition nodes take precedence over unresolved symbol/import placeholders,
 	// and callable/type definitions take precedence over package/file containers.
@@ -553,12 +554,12 @@ func ResolveSeed(store graph.Store, query string) (graph.NodeID, error) {
 			switch n.Kind {
 			case parse.KindSymbol, parse.KindImport:
 				symMatches = append(symMatches, n)
-			case parse.KindFunction, parse.KindMethod, parse.KindType, parse.KindOperation, parse.KindSchema, parse.KindConstant:
-				codeMatches = append(codeMatches, n)
-				defMatches = append(defMatches, n)
 			default:
 				defMatches = append(defMatches, n)
 			}
+		}
+		if filePath != "" && n.Path == filePath && (n.Kind == parse.KindModule || n.Kind == parse.KindFile) {
+			pathMatches = append(pathMatches, n)
 		}
 		if isMember {
 			switch n.Kind {
@@ -578,24 +579,13 @@ func ResolveSeed(store graph.Store, query string) (graph.NodeID, error) {
 	}
 	matches := defMatches
 	if len(matches) > 1 {
-		// A C# type declared in the code wins over an external stub of the
-		// same name (a member's stub for a type another member declares).
-		if real := withoutExternalTypes(matches); len(real) > 0 {
-			matches = real
-		}
-		if real := withoutExternalTypes(codeMatches); len(real) > 0 {
-			codeMatches = real
+		if matches, err = preferDeclarations(store, matches); err != nil {
+			return "", err
 		}
 	}
-	if len(matches) > 1 && len(codeMatches) == 1 {
-		matches = codeMatches
-	}
-	if len(matches) > 1 {
-		// A Swift type shares its name with its extensions and with the module
-		// named after its file (Foo.swift). One type declaration wins over those.
-		if decl, ok := uniqueTypeDeclaration(matches); ok {
-			matches = []graph.Node{decl}
-		}
+	if len(matches) == 0 {
+		// "app/recs/ranker.py": the file at that path.
+		matches = modulesOverFiles(pathMatches)
 	}
 	if len(matches) == 0 {
 		// "ITenantStore.Find", "Indexer.resolveTypeEdges", "(*Indexer).index",
@@ -718,18 +708,6 @@ func declFragment(id graph.NodeID) string {
 		s = s[:j]
 	}
 	return s
-}
-
-// withoutExternalTypes drops external type stubs (props external=1).
-func withoutExternalTypes(nodes []graph.Node) []graph.Node {
-	out := make([]graph.Node, 0, len(nodes))
-	for _, n := range nodes {
-		if n.Kind == parse.KindType && n.Props[parse.PropExternal] == "1" {
-			continue
-		}
-		out = append(out, n)
-	}
-	return out
 }
 
 // rootForNode picks the filesystem root for snippet extraction.

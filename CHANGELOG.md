@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+### Fixed
+
+- **A name no longer resolves to an empty file** (C#). When the file
+  `IStockLookup.cs` is commented out and the type comes from a package,
+  `affected IStockLookup` lists the code that uses the type. It used to pick
+  the empty file and print `files=0`.
+- **A production module wins over a test helper of the same name** (all
+  languages). With `app/recs/ranker.py` and a pytest fixture called `ranker`,
+  `affected ranker` answers for the module. It used to answer for the fixture.
+  Pass `TestRecs.ranker` to get the fixture.
+- **`from app.recs import ranker` counts as a use of `app/recs/ranker.py`**
+  (Python), so `affected ranker` lists the importing files. A name that
+  `app/recs/__init__.py` declares or imports from elsewhere is not linked to
+  the file. The link appears the next time `synapse index` finds a changed
+  file. Not linked yet: the call `ranker.score(i)` itself, so `affected score`
+  still misses it.
+
+### Added
+
+- **A file path works as a seed** (all languages): `affected
+  app/recs/ranker.py`, relative to the indexed folder or, in a workspace, to
+  the member's folder. Absolute paths and paths that start with the member's
+  folder do not work.
+
 ## v0.6.3
 
 ### Breaking

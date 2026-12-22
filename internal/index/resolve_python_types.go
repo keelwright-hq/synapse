@@ -46,14 +46,23 @@ func (s *pyScope) add(n graph.Node) {
 	for d := path.Dir(n.Path); d != "." && d != "/" && !s.dirs[d]; d = path.Dir(d) {
 		s.dirs[d] = true
 	}
+	if b := pyImportBindings(n); len(b) > 0 {
+		s.bindings[n.Path] = b
+	}
+}
+
+// pyImportBindings reads the names a Python module node records as imported.
+func pyImportBindings(n graph.Node) []pyBinding {
+	var out []pyBinding
 	for _, entry := range strings.Split(n.Props[parse.PropPyImports], ",") {
 		local, target, ok := strings.Cut(entry, "=")
 		if !ok {
 			continue
 		}
 		mod, name, _ := strings.Cut(target, ":")
-		s.bindings[n.Path] = append(s.bindings[n.Path], pyBinding{local: local, mod: mod, name: name})
+		out = append(out, pyBinding{local: local, mod: mod, name: name})
 	}
+	return out
 }
 
 // pyFound says how a lookup ended.
