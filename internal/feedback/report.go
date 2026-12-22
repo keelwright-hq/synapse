@@ -117,9 +117,36 @@ type MemberReport struct {
 	// that sends a request for its caller). Library and framework names are
 	// not recorded yet.
 	ClientCalls []Count `json:"client_calls"`
-	Edges       []Count `json:"edges"`
+	// WrapperCalls says what became of the "wrapper" call sites.
+	WrapperCalls WrapperReport `json:"wrapper_calls"`
+	Edges        []Count       `json:"edges"`
 	// Abstract covers interface and abstract methods.
 	Abstract AbstractReport `json:"abstract_methods"`
+}
+
+// WrapperReport follows the call sites that pass a URL path to a function
+// that may send a request. Sites is the sum of the
+// other counts.
+type WrapperReport struct {
+	Sites int `json:"sites"`
+	// Resolved became a client call (HTTPReport.ClientCalls).
+	Resolved int `json:"resolved"`
+	// PassedOn hand on the caller's own path parameter: a link between two
+	// wrappers, not a request of their own.
+	PassedOn int `json:"passed_on"`
+	// Routes declare a route (app.MapGet("/items", ...)).
+	Routes int `json:"route_declarations"`
+	// OtherNames became no client call, and the called name does not read
+	// like a request (page.goto): any call given a path-like string is
+	// recorded.
+	OtherNames int `json:"other_names"`
+	// Unresolved became no client call although the called name reads like a
+	// request (get, post, send, fetch, ...; see parse.RequestLikeName).
+	// HTTPReport.ClientCalls does not count them.
+	Unresolved int `json:"wrapper_unresolved"`
+	// Reasons counts the unresolved sites by reason.
+	Reasons []Count `json:"wrapper_unresolved_by_reason,omitempty"`
+	Cards   []Card  `json:"wrapper_unresolved_cards,omitempty"`
 }
 
 // Corpus is what the index saw.
@@ -154,6 +181,9 @@ type AbstractReport struct {
 type HTTPReport struct {
 	ClientCalls int `json:"client_calls"`
 	Linked      int `json:"linked"`
+	// WrapperUnresolved sums WrapperReport.Unresolved over the members. They
+	// are not in ClientCalls.
+	WrapperUnresolved int `json:"wrapper_unresolved"`
 	// Unlinked counts calls that linked to no route, by reason.
 	Unlinked      []Count `json:"unlinked_by_reason"`
 	UnlinkedCards []Card  `json:"unlinked_cards,omitempty"`

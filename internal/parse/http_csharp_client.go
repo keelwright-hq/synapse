@@ -885,7 +885,7 @@ func (x *csClients) wrapperCalls(n *tree_sitter.Node, cls *csClass, scope *csSco
 		if v.hasHelperCall() {
 			// Send(_paths.Items(t)): whether it is a path is known once
 			// the index evaluates the helper.
-			if !requestLikeName(callee) || strings.ContainsAny(v.literals(), " \t\n") {
+			if !RequestLikeName(callee) || strings.ContainsAny(v.literals(), " \t\n") {
 				continue
 			}
 		} else if a.Kind() == "invocation_expression" || !strings.Contains(x.b.text(a), "/") || strings.Contains(x.b.text(a), " ") {

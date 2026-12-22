@@ -41,6 +41,10 @@ const (
 	// PropHTTPClients (function, method or module, written by the index): the
 	// resolved client calls, METHOD|tokens|tail|line.
 	PropHTTPClients = "http_clients"
+	// PropHTTPWrapperUnresolved (function, method or module, written by the
+	// index): the "wrapper" records of PropHTTPCalls that became no client
+	// call, callee|arg|METHOD|tail|line|reason (a Wrapper* reason).
+	PropHTTPWrapperUnresolved = "http_wrapper_unresolved"
 	// PropHTTPImports (module): local|orig|specs. An imported name that may be
 	// a router re-exported to the file that mounts it (a package __init__).
 	PropHTTPImports = "http_imports"
@@ -55,6 +59,29 @@ const (
 	// with a literal BaseAddress (`AddHttpClient<OrderingService>(c =>
 	// c.BaseAddress = new("https+http://ordering-api"))`).
 	PropHTTPTypedBases = "http_typed_bases"
+)
+
+// Reasons a recorded wrapper call became no client call
+// (PropHTTPWrapperUnresolved).
+const (
+	// WrapperRouteDeclaration: the call declares a route in this file
+	// (`app.MapGet("/items", ...)`), so it sends nothing.
+	WrapperRouteDeclaration = "route_declaration"
+	// WrapperNotDeclared: no function or method in the repo has the callee's
+	// name. It comes from a library or from another workspace member.
+	WrapperNotDeclared = "not_declared"
+	// WrapperCallUnresolved: the repo declares a function of that name, but
+	// the call has no calls edge to one.
+	WrapperCallUnresolved = "call_unresolved"
+	// WrapperNoRequest: the call reaches a function that no HTTP request was
+	// found in. It may send none.
+	WrapperNoRequest = "no_request_found"
+	// WrapperOtherArgument: the function sends a request, but takes the path
+	// from another parameter than the one this call passes it in.
+	WrapperOtherArgument = "other_argument"
+	// WrapperURLUnresolved: the URL is built from a constant or helper method
+	// that could not be read.
+	WrapperURLUnresolved = "url_unresolved"
 )
 
 // TypedClientToken is the base token of a C# typed client's call when its
@@ -554,7 +581,7 @@ func (r *httpRecorder) wrapperCall(callee string, arg int, method string, url st
 	var ctokens []string
 	tmpl := ""
 	if param >= 0 {
-		if !requestLikeName(callee) {
+		if !RequestLikeName(callee) {
 			return // passing a parameter on is only a wrapper chain when it looks like a request
 		}
 		if r.ownerOfSpan(scopeFn) == "" {
@@ -571,9 +598,9 @@ func (r *httpRecorder) wrapperCall(callee string, arg int, method string, url st
 	r.b.addListProp(r.recordOwner(scopeFn, line), PropHTTPCalls, EncodeRecord(fields...))
 }
 
-// requestLikeName reports a callee that may send a request: an HTTP verb
+// RequestLikeName reports a callee that may send a request: an HTTP verb
 // (apiGet, _post) or a name like request, fetch, send, call.
-func requestLikeName(callee string) bool {
+func RequestLikeName(callee string) bool {
 	if verbHint(callee) != AnyMethod {
 		return true
 	}
