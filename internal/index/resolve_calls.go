@@ -162,7 +162,7 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 		if IsExternalType(n) {
 			externals[n.ID] = true
 		}
-		if n.Props != nil && n.Props[propCallees] != "" {
+		if n.Props != nil && (n.Props[propCallees] != "" || n.Props[parse.PropMethodGroups] != "") {
 			callers = append(callers, n)
 		}
 		if n.Props != nil && (n.Props[parse.PropTypeRefs] != "" || n.Props[parse.PropSupertypes] != "" || n.Props[parse.PropConstRefs] != "" || hasCSRepoOnlyRefs(n)) {
@@ -192,11 +192,7 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 
 	jvm := newJVMCallResolver(typesByFamily["jvm"], defsByName, importsByFile, jvmPkgs)
 	for _, caller := range callers {
-		raw := caller.Props[propCallees]
-		if raw == "" {
-			continue
-		}
-		calleeNames := strings.Split(raw, ",")
+		calleeNames := strings.Split(caller.Props[propCallees], ",")
 		isCS := languageFamily(caller.Path) == "cs"
 		var argLists map[string][][]string
 		if isCS {
@@ -210,6 +206,9 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 		// tied marks a desired target reached only as one of several
 		// overloads the call fits equally well (MatchTiedOverload).
 		tied := map[graph.NodeID]bool{}
+		// group marks a desired target only passed as an argument, never
+		// called by name (MatchMethodGroup).
+		group := map[graph.NodeID]bool{}
 		direct := func(id graph.NodeID, prov string) {
 			desired[id] = prov
 			delete(via, id)
@@ -383,6 +382,38 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 			}
 		}
 
+		// Method groups come last: a target the caller also calls by name
+		// keeps its plain call edge.
+		if isCS && caller.Props[parse.PropMethodGroups] != "" {
+			for _, name := range strings.Split(caller.Props[parse.PropMethodGroups], ",") {
+				matches, recvType := methodGroupTargets(caller, name, defsByName, csScope, propTypesByFamily["cs"], csHier)
+				if len(matches) > 1 {
+					// Which overload depends on the parameter's delegate type.
+					tiedTo(matches, recvType)
+					continue
+				}
+				for _, m := range matches {
+					if m.ID == caller.ID {
+						continue
+					}
+					if _, seen := desired[m.ID]; !seen {
+						desired[m.ID] = parse.ProvenanceInferred
+						group[m.ID] = true
+					}
+					if recvType == "" {
+						continue
+					}
+					for _, impl := range dispatchTargets(caller, m, recvType, defsByName[m.Name], csHier) {
+						if _, seen := desired[impl]; !seen && impl != caller.ID {
+							desired[impl] = parse.ProvenanceInferred
+							via[impl] = m.ID
+							group[impl] = true
+						}
+					}
+				}
+			}
+		}
+
 		outEdges, err := idx.store.OutEdges(caller.ID, parse.EdgeCalls)
 		if err != nil {
 			return err
@@ -405,6 +436,9 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 			if v, ok := via[to]; ok {
 				props[parse.PropDispatch] = parse.DispatchImplementation
 				props[parse.PropVia] = string(v)
+			}
+			if group[to] {
+				props[parse.PropMatch] = parse.MatchMethodGroup
 			}
 			if tied[to] {
 				props[parse.PropMatch] = parse.MatchTiedOverload

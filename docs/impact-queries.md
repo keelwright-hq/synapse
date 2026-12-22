@@ -183,10 +183,18 @@ the call links to each of them, and `affected` and `path` show those edges as
 call linked to none. `this.M()` resolves like `M()`, including a method
 declared on a base type in another directory.
 
-Not handled yet: method groups passed as arguments (`Execute(_client.Find)`),
-named arguments (read as unknown), extension methods chosen by receiver type,
-and generic type inference from argument types beyond "appears in a
-parameter".
+A method passed as an argument (`Execute(_client.FindAsync, id)`,
+`items.Select(ToDto)`) links to that method when the receiver's type is known
+and declares it, or a base type does. A property or field in the same position
+links nothing. With overloads, each is linked as `calls_tied_overload`. Not
+linked yet: method groups outside an argument list (`Changed += OnChanged`),
+inside `? :` or `??`, through a longer chain (`a.B.Find`), a type's own method
+in its field initializer, on `base`, and static methods of a type in another
+member.
+
+Not handled yet: named arguments (read as unknown), extension methods chosen by
+receiver type, and generic type inference from argument types beyond "appears
+in a parameter".
 
 When several types share a name, the order of C# name lookup picks one:
 the file's own namespace, then the `using` directives written inside that
@@ -380,6 +388,8 @@ seed=func:shop/pricing.py#round_money files=4 symbols=4
 - `calls_tied_overload`: a C# call fits this overload and at least one other
   of the same method equally well; it is linked to each (see "C# overloads
   and generic calls").
+- `calls_method_group`: the C# method is passed as an argument, not called by
+  name; whether it runs depends on the code that receives it.
 - `calls_impl`: a C# call through an interface or base type reaches this
   override or implementation. Not linked when the type has more than 16
   implementations, or from production code to test doubles. Not linked to a

@@ -118,17 +118,24 @@ const (
 	// EdgeCallsTied labels a C# call that fits several overloads of one
 	// method equally (overload not resolved) and is linked to each.
 	EdgeCallsTied = "calls_tied_overload"
+	// EdgeCallsGroup labels a C# method passed as an argument
+	// (`Execute(_client.FindAsync, id)`): the caller hands it over and does
+	// not call it by name.
+	EdgeCallsGroup = "calls_method_group"
 )
 
 // edgeLabel names an edge in query output: its type, calls_impl for a
-// dispatch call, or calls_tied_overload for a call whose overload is not
-// resolved.
+// dispatch call, calls_tied_overload for a call whose overload is not
+// resolved, or calls_method_group for a method passed as an argument.
 func edgeLabel(e graph.Edge) string {
 	if e.Type == parse.EdgeCalls && e.Props[parse.PropMatch] == parse.MatchTiedOverload {
 		return EdgeCallsTied
 	}
 	if e.Type == parse.EdgeCalls && e.Props[parse.PropDispatch] != "" {
 		return EdgeCallsImpl
+	}
+	if e.Type == parse.EdgeCalls && e.Props[parse.PropMatch] == parse.MatchMethodGroup {
+		return EdgeCallsGroup
 	}
 	return string(e.Type)
 }

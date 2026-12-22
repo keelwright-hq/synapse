@@ -322,7 +322,12 @@ func overloadsTie(caller graph.Node, matches []graph.Node, args []string, propTy
 // `this.M()` call inside caller can reach: those declared on the caller's
 // type, else on its nearest base type that declares any.
 func csSelfMethods(caller graph.Node, candidates []graph.Node, hier *typeHierarchy) []graph.Node {
-	recv := methodReceiver(caller)
+	return csMethodsOn(methodReceiver(caller), candidates, hier)
+}
+
+// csMethodsOn returns the candidates declared on the type named recv, else on
+// its nearest base type that declares any.
+func csMethodsOn(recv string, candidates []graph.Node, hier *typeHierarchy) []graph.Node {
 	if recv == "" {
 		return nil
 	}
@@ -347,6 +352,61 @@ func csSelfMethods(caller graph.Node, candidates []graph.Node, hier *typeHierarc
 		}
 	}
 	return nil
+}
+
+// methodGroupTargets returns the methods an argument (`_client.Find`,
+// `this.Load`, `Load`, `Parser.Parse`; see parse.PropMethodGroups) passes, and
+// the receiver's declared type when it is a value, for dispatch. It returns
+// methods only when the receiver's type is known and the name is a method
+// there, so a property, field or unknown receiver gives none. Several results
+// are overloads of one method.
+func methodGroupTargets(caller graph.Node, name string, defsByName map[string][]graph.Node, scope *csNameScope, propTypes map[string]map[string][]string, hier *typeHierarchy) ([]graph.Node, string) {
+	qualifier, member := splitCalleeQualifier(name)
+	defs := scope.keepPinned(caller.Path, defsByName[member])
+	if len(defs) == 0 {
+		return nil, ""
+	}
+	var matches []graph.Node
+	recvType := ""
+	switch {
+	case qualifier == "" || qualifier == "this":
+		if len(varTypes(caller, member, true, propTypes, hier)) > 0 {
+			return nil, "" // a field or property of the caller's type
+		}
+		matches = csSelfMethods(caller, defs, hier)
+	default:
+		viaSelf := strings.HasPrefix(qualifier, "this.")
+		recv := strings.TrimPrefix(qualifier, "this.")
+		switch types := varTypes(caller, recv, viaSelf, propTypes, hier); {
+		case len(types) == 1:
+			if len(propTypes[types[0]][member]) > 0 {
+				return nil, "" // a property that hides a base type's method
+			}
+			matches, recvType = typedReceiverMatches(caller, name, defs, propTypes, hier)
+		case len(types) == 0 && !viaSelf && hier.types[recv]:
+			matches = csMethodsOn(recv, defs, hier) // Parser.Parse
+		}
+	}
+	if len(matches) < 2 {
+		return matches, recvType
+	}
+	// Types that share a name in several files: the caller's own file wins,
+	// otherwise which one is meant is unknown.
+	var own []graph.Node
+	oneFile := true
+	for _, m := range matches {
+		if m.Path == caller.Path {
+			own = append(own, m)
+		}
+		oneFile = oneFile && m.Path == matches[0].Path
+	}
+	if len(own) > 0 {
+		return own, recvType
+	}
+	if !oneFile {
+		return nil, ""
+	}
+	return matches, recvType
 }
 
 // overloadFits reports whether method m accepts argTypes, and how many of

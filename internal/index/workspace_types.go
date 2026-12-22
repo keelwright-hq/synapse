@@ -112,7 +112,7 @@ func loadCSWorkspaceMember(m WorkspaceMember) (*csWorkspaceMember, error) {
 		if n.Props[parse.PropTypeRefs] != "" || n.Props[parse.PropSupertypes] != "" || hasCSRepoOnlyRefs(n) {
 			cm.users = append(cm.users, n)
 		}
-		if n.Props[propCallees] != "" {
+		if n.Props[propCallees] != "" || n.Props[parse.PropMethodGroups] != "" {
 			cm.callers = append(cm.callers, n)
 		}
 		return true
@@ -434,14 +434,20 @@ func LinkWorkspaceTypes(members []WorkspaceMember, overlay graph.Store) (Workspa
 	return stats, nil
 }
 
-// linkWorkspaceCalls links `x.Method()` calls in cm whose receiver x has a
-// type declared in another member.
+// linkWorkspaceCalls links `x.Method()` calls, and `x.Method` passed as an
+// argument, in cm whose receiver x has a type declared in another member.
 func linkWorkspaceCalls(cm *csWorkspaceMember, resolve func(*csWorkspaceMember, string, string) (remoteType, bool), w *overlayWriter) (int, error) {
 	added := 0
 	for _, caller := range cm.callers {
 		argLists := parseCallArgs(caller.Props[parse.PropCallArgs])
 		locals := remoteFactoryLocals(cm, caller, argLists, resolve)
-		for _, callee := range strings.Split(caller.Props[propCallees], ",") {
+		// Method groups come last: a method also called by name keeps its
+		// plain call edge.
+		callees := strings.Split(caller.Props[propCallees], ",")
+		nCalls := len(callees)
+		callees = append(callees, strings.Split(caller.Props[parse.PropMethodGroups], ",")...)
+		for i, callee := range callees {
+			group := i >= nCalls
 			callee = strings.TrimSpace(callee)
 			qualifier, method := splitCalleeQualifier(callee)
 			if qualifier == "" || method == "" {
@@ -470,11 +476,19 @@ func linkWorkspaceCalls(cm *csWorkspaceMember, resolve func(*csWorkspaceMember, 
 					named = append(named, m)
 				}
 			}
-			named = narrowByArgCount(named, argLists[callee])
+			if !group {
+				named = narrowByArgCount(named, argLists[callee])
+			}
 			if len(named) == 0 {
 				continue
 			}
-			props := map[string]string{parse.PropProvenance: parse.ProvenanceInferred, "match": "cs_typed_receiver"}
+			props := map[string]string{parse.PropProvenance: parse.ProvenanceInferred, parse.PropMatch: "cs_typed_receiver"}
+			if group {
+				props[parse.PropMatch] = parse.MatchMethodGroup
+				if len(named) > 1 {
+					props[parse.PropMatch] = parse.MatchTiedOverload
+				}
+			}
 			// linked turns true once the call has an overlay edge; only then
 			// may the local placeholder go, or a failed write would leave
 			// the call with no edge at all.
@@ -523,8 +537,8 @@ func linkWorkspaceCalls(cm *csWorkspaceMember, resolve func(*csWorkspaceMember, 
 					}
 				}
 			}
-			if !linked {
-				continue
+			if !linked || group {
+				continue // a method group has no placeholder
 			}
 			// The local placeholder for the unresolved call is now answered.
 			symID := graph.NodeID("symbol:" + callee)
