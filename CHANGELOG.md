@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Changed
+
+- **Every file is parsed again once after you upgrade** (all languages): the
+  extractor version changed. Until you re-index, queries answer from the old
+  links.
+
 ### Fixed
 
 - **A name no longer resolves to an empty file** (C#). When the file
@@ -15,9 +21,8 @@
 - **`from app.recs import ranker` counts as a use of `app/recs/ranker.py`**
   (Python), so `affected ranker` lists the importing files. A name that
   `app/recs/__init__.py` declares or imports from elsewhere is not linked to
-  the file. The link appears the next time `synapse index` finds a changed
-  file. Not linked yet: the call `ranker.score(i)` itself, so `affected score`
-  still misses it.
+  the file. Not linked yet: the call `ranker.score(i)` itself, so `affected
+  score` still misses it.
 
 ### Added
 

@@ -546,8 +546,10 @@ func ownedNodeIDs(res parse.Result) []graph.NodeID {
 // extractVersion is mixed into every file fingerprint. Bump it when an
 // extractor starts recording props that index-time resolution needs, so an
 // upgraded binary re-parses files whose content did not change instead of
-// resolving against nodes that lack those props.
-const extractVersion = "2026-12-csharp-alias-uses"
+// resolving against nodes that lack those props. Bump it too when a resolver
+// builds new edges from props already stored: a run that skips every file
+// does not resolve, so an up-to-date index would never get them.
+const extractVersion = "2026-12-python-submodule-imports"
 
 func hashFile(path string) (string, error) {
 	f, err := os.Open(path)
