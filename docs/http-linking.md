@@ -66,6 +66,13 @@ path, so they don't stop its calls from linking to the real service.
   the other `*Async` / `*AsJsonAsync` forms) and `SendAsync` with a
   `new HttpRequestMessage(HttpMethod.X, url)`, on a receiver declared
   `HttpClient` or made by `new HttpClient()` / `CreateClient()` in the file.
+  The client may also be declared in another file of the same repo: a
+  non-private member of a base class (the nearest one that declares the
+  name), a member of another part of a `partial` class, or the result of a
+  method that returns `HttpClient` or `Task<HttpClient>`
+  (`var client = CreateHttpClient()`); see [Limits](#limits) for what is not
+  followed. A `BaseAddress` that the base class sets on its member is used
+  unless the calling class sets one.
   A `BaseAddress` set in the same file (assignment, object initializer,
   `AddHttpClient("name" | <T>, c => c.BaseAddress = ...)`) is joined as
   HttpClient joins it; `config["A:B"]` and `GetValue<T>("A:B")` give the token
@@ -306,8 +313,15 @@ ASP.NET Core routes have their own limits:
   gives both an attribute route and conventional routes.
 - Literal segments of routes in `.cs` files match case-insensitively; routes
   of every other framework match exactly.
-- A `BaseAddress` set in another file (a typed client registered in
-  `Program.cs`) is not read; those calls link by path only. A wrapper whose
+- An `HttpClient` declared in another file is not followed when the base
+  class or method is in another workspace member or a NuGet package, when
+  another object holds it (`fixture.Client.GetAsync(...)`), or through a
+  copy (`var c = _http;`).
+- A `BaseAddress` set in another file is read from the base class that
+  declares the client, and from `AddHttpClient<T>` when it is a literal.
+  Set anywhere else, including inside the method that returns the client, it
+  is not read, and those calls link by path only: one with a short path
+  (`/api/items`) is recorded but not linked. A wrapper whose
   URL is its parameter drops a literal `BaseAddress` path:
   `GetJson($"invoices/{id}")` on a client based at
   `https://billing.internal/api/v1/` is recorded as `/invoices/{}`.
