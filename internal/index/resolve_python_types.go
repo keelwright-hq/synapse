@@ -17,7 +17,7 @@ const maxPyReexports = 8
 type pyBinding struct{ local, mod, name string }
 
 type pyModule struct {
-	file  string
+	files []string // best first; empty unless found is pyResolved
 	found pyFound
 }
 
@@ -27,13 +27,25 @@ type pyScope struct {
 	files    map[string]bool
 	dirs     map[string]bool
 	tops     map[string]bool        // names of top-level package directories
-	modules  map[[2]string]pyModule // answers of module, by importer and spec
+	specs    map[[2]string]pyModule // answers of modules, by importer and spec
 	byBase   map[string][]string    // "client.py" -> files with that base name
 	bindings map[string][]pyBinding // by file
+	// assigned holds, by file and name, what the file's top level sets the
+	// name to (PropPyAssigned).
+	assigned map[[2]string]string
+}
+
+// pyDecls is what a lookup may end at. For classes it is their names alone.
+// For calls it is the functions, plus the methods and classes that a name set
+// by assignment (`register = registry.register`) can lead to.
+type pyDecls struct {
+	byName  map[string][]graph.Node
+	defs    map[string][]graph.Node // functions and methods; nil for classes
+	classes map[string][]graph.Node
 }
 
 func newPyScope() *pyScope {
-	return &pyScope{files: map[string]bool{}, dirs: map[string]bool{}, modules: map[[2]string]pyModule{}, byBase: map[string][]string{}, bindings: map[string][]pyBinding{}}
+	return &pyScope{files: map[string]bool{}, dirs: map[string]bool{}, specs: map[[2]string]pyModule{}, byBase: map[string][]string{}, bindings: map[string][]pyBinding{}, assigned: map[[2]string]string{}}
 }
 
 // add records a Python module node.
@@ -48,6 +60,11 @@ func (s *pyScope) add(n graph.Node) {
 	}
 	if b := pyImportBindings(n); len(b) > 0 {
 		s.bindings[n.Path] = b
+	}
+	for _, entry := range strings.Split(n.Props[parse.PropPyAssigned], ",") {
+		if name, value, ok := strings.Cut(entry, "="); ok {
+			s.assigned[[2]string{n.Path, name}] = value
+		}
 	}
 }
 
@@ -91,9 +108,9 @@ func pickPythonType(user graph.Node, ref string, typesByName map[string][]graph.
 	var t graph.Node
 	var found pyFound
 	if qualifier == "" {
-		t, found = s.lookup(user.Path, name, typesByName, maxPyReexports)
+		t, found = s.lookup(user.Path, name, pyDecls{byName: typesByName}, maxPyReexports)
 	} else {
-		t, found = s.lookupIn(user.Path, strings.Split(qualifier, "."), name, typesByName, maxPyReexports)
+		t, found = s.lookupIn(user.Path, strings.Split(qualifier, "."), name, pyDecls{byName: typesByName}, maxPyReexports)
 	}
 	switch {
 	case found == pyResolved:
@@ -110,9 +127,10 @@ func pickPythonType(user graph.Node, ref string, typesByName map[string][]graph.
 // pyUnknown leaves a qualified call to the name-based tiers; pyElsewhere means
 // the call must not link by name either.
 func pickPythonCall(caller graph.Node, calleeName string, defsByName, funcsByName, typesByName map[string][]graph.Node, s *pyScope) (graph.Node, pyFound) {
+	d := pyDecls{byName: funcsByName, defs: defsByName, classes: typesByName}
 	qualifier, name := splitCalleeQualifier(calleeName)
 	if qualifier == "" {
-		return pickPythonBareCall(caller, name, defsByName[name], funcsByName, s)
+		return pickPythonBareCall(caller, name, d, s)
 	}
 	segs := strings.Split(qualifier, ".")
 	// "_" stands for a receiver that is not a name, not for `import x as _`.
@@ -127,22 +145,22 @@ func pickPythonCall(caller graph.Node, calleeName string, defsByName, funcsByNam
 			}
 		}
 	}
-	return s.lookupIn(caller.Path, segs, name, funcsByName, maxPyReexports)
+	return s.lookupIn(caller.Path, segs, name, d, maxPyReexports)
 }
 
 // pickPythonBareCall resolves `score(i)`. A bare Python name is one the file
 // declares, one it imports, or a builtin: never a method (`print` is not
-// Report.print), and never a function of another file it does not import. So
-// the answer is pyResolved or pyElsewhere, and the name-based tiers, which
+// Report.print) unless the file sets the name to one, and never a function of
+// another file it does not import. So the answer is pyResolved or pyElsewhere, and the name-based tiers, which
 // guess by folder, are not asked.
-func pickPythonBareCall(caller graph.Node, name string, defs []graph.Node, funcsByName map[string][]graph.Node, s *pyScope) (graph.Node, pyFound) {
+func pickPythonBareCall(caller graph.Node, name string, decls pyDecls, s *pyScope) (graph.Node, pyFound) {
 	if hasPythonName(caller, parse.PropPyClassCalls, name) {
 		// Code in class scope sees the methods defined above it.
 		class := caller.Name
 		if caller.Kind != parse.KindType {
 			class = methodReceiver(caller)
 		}
-		for _, d := range defs {
+		for _, d := range decls.defs[name] {
 			if d.Path == caller.Path && d.Kind == parse.KindMethod && methodReceiver(d) == class {
 				return d, pyResolved
 			}
@@ -150,8 +168,9 @@ func pickPythonBareCall(caller graph.Node, name string, defs []graph.Node, funcs
 	}
 	// The file's own function replaces a module-level import of the name, but
 	// not one written inside the caller.
-	if !hasPythonName(caller, parse.PropPyInnerImports, name) {
-		for _, f := range funcsByName[name] {
+	inner := hasPythonName(caller, parse.PropPyInnerImports, name)
+	if !inner {
+		for _, f := range decls.byName[name] {
 			if f.Path == caller.Path {
 				return f, pyResolved
 			}
@@ -160,7 +179,13 @@ func pickPythonBareCall(caller graph.Node, name string, defs []graph.Node, funcs
 	if hasPythonName(caller, parse.PropPyLocals, name) {
 		return graph.Node{}, pyElsewhere
 	}
-	f, found := s.lookupImported(caller.Path, name, funcsByName, maxPyReexports)
+	if _, ok := s.assigned[[2]string{caller.Path, name}]; ok && !inner {
+		if f, found := s.lookupAssigned(caller.Path, name, decls, maxPyReexports); found == pyResolved {
+			return f, pyResolved
+		}
+		return graph.Node{}, pyElsewhere
+	}
+	f, found := s.lookupImported(caller.Path, name, decls, maxPyReexports)
 	if found != pyResolved {
 		return graph.Node{}, pyElsewhere
 	}
@@ -187,18 +212,90 @@ func (s *pyScope) imports(file, name string) bool {
 	return false
 }
 
-// lookup finds the class a bare name means in file.
-func (s *pyScope) lookup(file, name string, typesByName map[string][]graph.Node, depth int) (graph.Node, pyFound) {
-	for _, t := range typesByName[name] {
+// lookup finds the class or function a bare name means in file.
+func (s *pyScope) lookup(file, name string, d pyDecls, depth int) (graph.Node, pyFound) {
+	for _, t := range d.byName[name] {
 		if t.Path == file {
 			return t, pyResolved
 		}
 	}
-	return s.lookupImported(file, name, typesByName, depth)
+	if _, ok := s.assigned[[2]string{file, name}]; ok && d.defs != nil {
+		return s.lookupAssigned(file, name, d, depth)
+	}
+	return s.lookupImported(file, name, d, depth)
+}
+
+// lookupAssigned finds the function that a name set at the top level of file
+// means: `score = impl.score`, `register = registry.register`.
+func (s *pyScope) lookupAssigned(file, name string, d pyDecls, depth int) (graph.Node, pyFound) {
+	value := s.assigned[[2]string{file, name}]
+	if depth == 0 || strings.HasSuffix(value, "()") {
+		return graph.Node{}, pyUnknown // an instance is not a function
+	}
+	qualifier, last := splitCalleeQualifier(value)
+	if qualifier == "" {
+		return s.lookup(file, last, d, depth-1)
+	}
+	segs := strings.Split(qualifier, ".")
+	if f, found := s.lookupIn(file, segs, last, d, depth-1); found == pyResolved {
+		return f, found
+	}
+	class, found := s.classOf(file, segs, d, depth-1)
+	if found != pyResolved {
+		return graph.Node{}, found
+	}
+	for _, m := range d.defs[last] {
+		if m.Path == class.Path && m.Kind == parse.KindMethod && methodReceiver(m) == class.Name {
+			return m, pyResolved
+		}
+	}
+	return graph.Node{}, pyUnknown
+}
+
+// classOf finds the class that a dotted name in file is, or is an instance
+// of: `Registry`, `registry` after `registry = Registry()`, or either reached
+// through an import.
+func (s *pyScope) classOf(file string, segs []string, d pyDecls, depth int) (graph.Node, pyFound) {
+	if depth == 0 {
+		return graph.Node{}, pyUnknown
+	}
+	classes := pyDecls{byName: d.classes}
+	last := segs[len(segs)-1]
+	if len(segs) == 1 {
+		if value, ok := s.assigned[[2]string{file, last}]; ok {
+			class, instance := strings.CutSuffix(value, "()")
+			if !instance {
+				return graph.Node{}, pyUnknown
+			}
+			return s.classOf(file, strings.Split(class, "."), d, depth-1)
+		}
+		if t, found := s.lookup(file, last, classes, depth-1); found == pyResolved {
+			return t, found
+		}
+	} else if t, found := s.lookupIn(file, segs[:len(segs)-1], last, classes, depth-1); found == pyResolved {
+		return t, found
+	}
+	var c pyChoice
+	for _, b := range s.bindings[file] {
+		if b.local != segs[0] {
+			continue
+		}
+		mod, name := b.mod, b.name
+		if len(segs) > 1 {
+			mod, name = pyJoin(b.mod, append([]string{b.name}, segs[1:len(segs)-1]...)...), last
+		}
+		if name == "" {
+			continue
+		}
+		c.add(s.lookupEach(file, mod, func(f string) (graph.Node, pyFound) {
+			return s.classOf(f, []string{name}, d, depth-1)
+		}))
+	}
+	return c.result()
 }
 
 // lookupImported is lookup without what file declares itself.
-func (s *pyScope) lookupImported(file, name string, typesByName map[string][]graph.Node, depth int) (graph.Node, pyFound) {
+func (s *pyScope) lookupImported(file, name string, d pyDecls, depth int) (graph.Node, pyFound) {
 	if depth == 0 {
 		return graph.Node{}, pyUnknown
 	}
@@ -211,12 +308,9 @@ func (s *pyScope) lookupImported(file, name string, typesByName map[string][]gra
 			c.add(graph.Node{}, pyUnknown) // a module, not a class
 			continue
 		}
-		mod, found := s.module(file, b.mod)
-		if found != pyResolved {
-			c.add(graph.Node{}, found)
-			continue
-		}
-		c.add(s.lookup(mod, b.name, typesByName, depth-1))
+		c.add(s.lookupEach(file, b.mod, func(mod string) (graph.Node, pyFound) {
+			return s.lookup(mod, b.name, d, depth-1)
+		}))
 	}
 	if c.seen {
 		return c.result()
@@ -225,10 +319,11 @@ func (s *pyScope) lookupImported(file, name string, typesByName map[string][]gra
 		if b.local != "*" {
 			continue
 		}
-		if mod, found := s.module(file, b.mod); found == pyResolved {
-			if t, found := s.lookup(mod, name, typesByName, depth-1); found == pyResolved {
-				c.add(t, found)
-			}
+		t, found := s.lookupEach(file, b.mod, func(mod string) (graph.Node, pyFound) {
+			return s.lookup(mod, name, d, depth-1)
+		})
+		if found == pyResolved {
+			c.add(t, found)
 		}
 	}
 	return c.result()
@@ -237,7 +332,7 @@ func (s *pyScope) lookupImported(file, name string, typesByName map[string][]gra
 // lookupIn finds the class name reached through a dotted qualifier written in
 // file: a module (`client_mod.DbClient`, `libs.db.client.DbClient`) or an
 // enclosing class (`Outer.Inner`).
-func (s *pyScope) lookupIn(file string, qualifier []string, name string, typesByName map[string][]graph.Node, depth int) (graph.Node, pyFound) {
+func (s *pyScope) lookupIn(file string, qualifier []string, name string, d pyDecls, depth int) (graph.Node, pyFound) {
 	if depth == 0 {
 		return graph.Node{}, pyUnknown
 	}
@@ -246,17 +341,21 @@ func (s *pyScope) lookupIn(file string, qualifier []string, name string, typesBy
 		if b.local != qualifier[0] {
 			continue
 		}
-		mod, found := s.module(file, b.mod)
+		_, found := s.modules(file, b.mod)
 		// `from pkg import build` is what pkg/__init__.py calls build, when it
 		// has one, and not the module pkg/build.py.
 		object := false
 		if b.name != "" && found == pyResolved {
-			_, f := s.lookup(mod, b.name, typesByName, depth-1)
+			_, f := s.lookupEach(file, b.mod, func(mod string) (graph.Node, pyFound) {
+				return s.lookup(mod, b.name, d, depth-1)
+			})
 			object = f == pyResolved
 		}
 		spec := pyJoin(b.mod, append([]string{b.name}, qualifier[1:]...)...)
-		if sub, f := s.module(file, spec); f == pyResolved && !object {
-			c.add(s.lookup(sub, name, typesByName, depth-1))
+		if _, f := s.modules(file, spec); f == pyResolved && !object {
+			c.add(s.lookupEach(file, spec, func(sub string) (graph.Node, pyFound) {
+				return s.lookup(sub, name, d, depth-1)
+			}))
 			continue
 		}
 		if found != pyResolved || b.name == "" {
@@ -267,7 +366,9 @@ func (s *pyScope) lookupIn(file string, qualifier []string, name string, typesBy
 			continue
 		}
 		// `from libs import client_mod`, where libs/__init__.py imports it.
-		c.add(s.lookupIn(mod, append([]string{b.name}, qualifier[1:]...), name, typesByName, depth-1))
+		c.add(s.lookupEach(file, b.mod, func(mod string) (graph.Node, pyFound) {
+			return s.lookupIn(mod, append([]string{b.name}, qualifier[1:]...), name, d, depth-1)
+		}))
 	}
 	if c.seen {
 		if t, found := c.result(); found != pyUnknown {
@@ -276,8 +377,8 @@ func (s *pyScope) lookupIn(file string, qualifier []string, name string, typesBy
 	}
 	if len(qualifier) == 1 {
 		// Outer.Inner: both classes are declared in one file.
-		if outer, found := s.lookup(file, qualifier[0], typesByName, depth-1); found == pyResolved && outer.Kind == parse.KindType {
-			for _, t := range typesByName[name] {
+		if outer, found := s.lookup(file, qualifier[0], d, depth-1); found == pyResolved && outer.Kind == parse.KindType {
+			for _, t := range d.byName[name] {
 				if t.Path == outer.Path {
 					return t, pyResolved
 				}
@@ -334,24 +435,50 @@ func pyJoin(mod string, names ...string) string {
 	return mod
 }
 
-// module maps a module spec written in importer to a repository file. A spec
-// that names nothing in the repository is pyElsewhere.
-func (s *pyScope) module(importer, spec string) (string, pyFound) {
+// modules maps a module spec written in importer to the repository files it
+// can mean, best first. A spec that names nothing in the repository is
+// pyElsewhere.
+func (s *pyScope) modules(importer, spec string) ([]string, pyFound) {
 	key := [2]string{importer, spec}
-	m, ok := s.modules[key]
+	m, ok := s.specs[key]
 	if !ok {
-		m.file, m.found = s.findModule(importer, spec)
-		s.modules[key] = m
+		m.files, m.found = s.findModules(importer, spec)
+		s.specs[key] = m
 	}
-	return m.file, m.found
+	return m.files, m.found
 }
 
-func (s *pyScope) findModule(importer, spec string) (string, pyFound) {
-	if f, ok := resolvePythonImport(path.Dir(importer), spec, s.files); ok && f != importer {
-		return f, pyResolved
+// lookupEach looks a name up in each file that spec can mean, until one
+// settles it. Next to app/types.py, `from types import new_kind` still means
+// the top-level types.py when app/types.py has no such name.
+func (s *pyScope) lookupEach(importer, spec string, look func(file string) (graph.Node, pyFound)) (graph.Node, pyFound) {
+	files, found := s.modules(importer, spec)
+	for _, f := range files {
+		if t, found := look(f); found != pyUnknown {
+			return t, found
+		}
+	}
+	if found == pyResolved {
+		found = pyUnknown // the module is known, the name in it is not
+	}
+	return graph.Node{}, found
+}
+
+func (s *pyScope) findModules(importer, spec string) ([]string, pyFound) {
+	var found []string
+	for i, f := range pythonImportCandidates(path.Dir(importer), spec, s.files) {
+		// Python imports from a directory that is not itself a package. The
+		// nearest file is taken as it is, since that directory can be unknown
+		// here; one further out must follow the rule.
+		if f != importer && (i == 0 || !s.insidePackage(f, spec)) {
+			found = append(found, f)
+		}
+	}
+	if len(found) > 0 {
+		return found, pyResolved
 	}
 	if strings.HasPrefix(spec, ".") {
-		return "", pyUnknown
+		return nil, pyUnknown
 	}
 	// A source root resolvePythonImport does not try (backend/tests importing
 	// from backend/src): a file whose path ends in the module's, below a
@@ -373,12 +500,25 @@ func (s *pyScope) findModule(importer, spec string) (string, pyFound) {
 		}
 	}
 	if best != "" && !tie {
-		return best, pyResolved
+		return []string{best}, pyResolved
 	}
 	if tie || s.hasPackageDir(rel) {
-		return "", pyUnknown
+		return nil, pyUnknown
 	}
-	return "", pyElsewhere
+	return nil, pyElsewhere
+}
+
+// insidePackage reports whether the directory an absolute spec would be
+// imported from to reach file is a package itself. The top of the index never
+// counts as one.
+func (s *pyScope) insidePackage(file, spec string) bool {
+	rel := strings.ReplaceAll(spec, ".", "/")
+	for _, tail := range []string{rel + ".py", rel + "/__init__.py"} {
+		if root, ok := strings.CutSuffix(file, "/"+tail); ok {
+			return s.files[root+"/__init__.py"]
+		}
+	}
+	return false
 }
 
 // hasPackageDir reports a repository directory that could be the module's

@@ -20,7 +20,8 @@ func extractPython(path string, src []byte, root *tree_sitter.Node) Result {
 	b.edge(fid, mid, EdgeContains)
 
 	walkPython(b, root, mid, "")
-	recordPythonLocals(b, root, mid)
+	assigned := recordPythonAssigned(b, root, mid)
+	recordPythonLocals(b, root, mid, assigned)
 	extractHTTPPython(b, root, mid)
 	return b.result("python")
 }
@@ -356,10 +357,105 @@ func isPythonModuleStatement(n *tree_sitter.Node) bool {
 	return stmt != nil && stmt.Kind() == "expression_statement" && stmt.Parent() != nil && stmt.Parent().Kind() == "module"
 }
 
-// recordPythonLocals sets PropPyLocals and PropPyInnerImports on the file's functions. It runs after
-// walkPython, which records the names the file imports.
-func recordPythonLocals(b *builder, root *tree_sitter.Node, module graph.NodeID) {
+// recordPythonAssigned sets PropPyAssigned on the module and returns the
+// names in it.
+func recordPythonAssigned(b *builder, root *tree_sitter.Node, module graph.NodeID) map[string]bool {
+	times := map[string]int{} // how many top-level statements bind the name
+	last := map[string]int{}  // the last statement that does
+	type value struct {
+		text string
+		at   int
+	}
+	values := map[string]value{}
+	var order []string
+	for i := uint(0); i < root.NamedChildCount(); i++ {
+		stmt := root.NamedChild(i)
+		if stmt == nil {
+			continue
+		}
+		bound, imports := map[string]bool{}, map[string]bool{}
+		if stmt.Kind() == "decorated_definition" {
+			stmt = field(stmt, "definition")
+		}
+		pythonBoundNames(b, stmt, bound, imports)
+		for _, names := range []map[string]bool{bound, imports} {
+			for name := range names {
+				times[name]++
+				last[name] = int(i)
+			}
+		}
+		if stmt.Kind() != "expression_statement" {
+			continue
+		}
+		a := stmt.NamedChild(0)
+		if a == nil || a.Kind() != "assignment" {
+			continue
+		}
+		left := field(a, "left")
+		if left == nil || left.Kind() != "identifier" {
+			continue
+		}
+		if text := pythonAssignedValue(b, field(a, "right")); text != "" {
+			name := b.text(left)
+			values[name] = value{text, int(i)}
+			order = append(order, name)
+		}
+	}
+	// `global register` in a function: it may be set there too.
+	walkNamed(root, func(n *tree_sitter.Node) {
+		if n.Kind() == "global_statement" {
+			for i := uint(0); i < n.NamedChildCount(); i++ {
+				times[b.text(n.NamedChild(i))]++
+			}
+		}
+	})
+	assigned := map[string]bool{}
+	for _, name := range order {
+		v := values[name]
+		first, _, _ := strings.Cut(strings.TrimSuffix(v.text, "()"), ".")
+		// `old = f` above a new `def f` keeps what f was before.
+		if times[name] == 1 && last[first] <= v.at {
+			b.addListProp(module, PropPyAssigned, name+"="+v.text)
+			assigned[name] = true
+		}
+	}
+	return assigned
+}
+
+// pythonAssignedValue returns a value in the form PropPyAssigned documents,
+// or "" for any other expression.
+func pythonAssignedValue(b *builder, n *tree_sitter.Node) string {
+	if n == nil {
+		return ""
+	}
+	suffix := ""
+	if n.Kind() == "call" {
+		n, suffix = field(n, "function"), "()"
+	}
+	for o := n; o != nil; o = field(o, "object") {
+		switch o.Kind() {
+		case "identifier":
+			value := strings.Join(strings.Fields(b.text(n)), "")
+			if suffix != "" && !looksLikeTypeName(strings.TrimLeft(value[strings.LastIndexByte(value, '.')+1:], "_")) {
+				return "" // a function's result
+			}
+			return value + suffix
+		case "attribute":
+		default:
+			return ""
+		}
+	}
+	return ""
+}
+
+// recordPythonLocals sets PropPyLocals and PropPyInnerImports on the file's
+// functions. It runs after walkPython, which records the names the file
+// imports; assigned holds the names of PropPyAssigned.
+func recordPythonLocals(b *builder, root *tree_sitter.Node, module graph.NodeID, assigned map[string]bool) {
 	imported := map[string]bool{}
+	for name := range assigned {
+		imported[name] = true
+	}
 	for _, entry := range strings.Split(b.nodes[module].Props[PropPyImports], ",") {
 		if local, _, ok := strings.Cut(entry, "="); ok && local != "*" {
 			imported[local] = true
@@ -391,7 +487,7 @@ func recordPythonLocals(b *builder, root *tree_sitter.Node, module graph.NodeID)
 				if (outer[name] || bound[name]) && !imports[name] {
 					locals[name] = true
 				}
-				if b.nodes[funcID(b.path, name)].ID != "" && (imports[name] || outerInner[name] && !bound[name]) {
+				if (assigned[name] || b.nodes[funcID(b.path, name)].ID != "") && (imports[name] || outerInner[name] && !bound[name]) {
 					inner[name] = true
 				}
 			}
