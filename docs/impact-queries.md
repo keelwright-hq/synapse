@@ -445,9 +445,12 @@ there is no path, the error says whether the other direction has one.
   linked, and a name the imports don't settle links only when the repo has one
   class of that name.
 - In Python, a call on an imported module (`ranker.score()`) links to that
-  module's function. Functions passed as values, names set by assignment,
-  modules chosen at run time (`os.path`) and modules in another workspace
-  member are not linked.
+  module's function. Functions passed as values, modules chosen at run time
+  (`os.path`) and modules in another workspace member are not linked.
+- In Python, a name set once at the top of a file
+  (`register = registry.register`) links to the function or method it was set
+  to. Names set inside an `if` or `try`, or to a function's result, are not
+  linked.
 - In Python, a plain call (`score()`) links to the function the file declares
   or imports under that name, never to a function the file does not import. It
   links to a method only from the body of its own class. A called pytest

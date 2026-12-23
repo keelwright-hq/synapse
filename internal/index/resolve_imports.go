@@ -168,6 +168,16 @@ func resolveImportPath(importer, spec string, files map[string]bool) (string, bo
 }
 
 func resolvePythonImport(dir, spec string, files map[string]bool) (string, bool) {
+	if found := pythonImportCandidates(dir, spec, files); len(found) > 0 {
+		return found[0], true
+	}
+	return "", false
+}
+
+// pythonImportCandidates lists every file resolvePythonImport could answer
+// with, best first. An absolute import has more than one when a folder nearer
+// the importer holds a file of the same name.
+func pythonImportCandidates(dir, spec string, files map[string]bool) []string {
 	var bases []string
 	if strings.HasPrefix(spec, ".") {
 		dots := len(spec) - len(strings.TrimLeft(spec, "."))
@@ -194,14 +204,15 @@ func resolvePythonImport(dir, spec string, files map[string]bool) (string, bool)
 			bases = append(bases, path.Join(d, mod))
 		}
 	}
+	var found []string
 	for _, b := range bases {
 		for _, c := range []string{b + ".py", b + "/__init__.py"} {
 			if files[c] {
-				return c, true
+				found = append(found, c)
 			}
 		}
 	}
-	return "", false
+	return found
 }
 
 // pySubmodule returns the file of the module that `from pkg import mod`

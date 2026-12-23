@@ -260,3 +260,92 @@ func TestPythonBareCallInClassBody(t *testing.T) {
 		}
 	}
 }
+
+// A name the top of a file sets once to a function or a method means that
+// function, in the file itself and where the name is imported.
+func TestPythonCallsOnAssignedNames(t *testing.T) {
+	const use = "\ndef use(i):\n    return register(i)\n"
+	const imp = "from app.registry import register\n"
+	store := indexSources(t, map[string]string{
+		"app/__init__.py": "",
+		"app/registry.py": "class Registry:\n    def register(self, f):\n        return f\n\nregistry = Registry()\nregister = registry.register\n" + use,
+		"app/other.py":    "class Other:\n    def register(self, f):\n        return f\n",
+		"app/impl.py":     "def register(f):\n    return f\n",
+		"app/facade.py":   "from app.registry import register\n",
+
+		"web/imported.py":   imp + use,
+		"web/decorator.py":  imp + "\n@register(1)\ndef use(i):\n    return i\n",
+		"web/reexport.py":   "from app.facade import register\n" + use,
+		"web/module.py":     "from app import registry\n\ndef use(i):\n    return registry.register(i)\n",
+		"web/instance.py":   "from app.registry import registry\n\nregister = registry.register\n" + use,
+		"web/dotted.py":     "import app.registry as r\n\nregister = r.registry.register\n" + use,
+		"web/classattr.py":  "from app.registry import Registry\n\nregister = Registry.register\n" + use,
+		"web/of_module.py":  "from app import impl\n\nregister = impl.register\n" + use,
+		"web/private.py":    "class _Reg:\n    def register(self, f):\n        return f\n\n_reg = _Reg()\nregister = _reg.register\n" + use,
+		"web/renamed.py":    "from app.impl import register as r\n\nregister = r\n" + use,
+		"web/inner.py":      "from app import impl\n\nregister = impl.register\n\ndef use(i):\n    from app.registry import register\n    return register(i)\n",
+		"web/param.py":      "from app import impl\n\nregister = impl.register\n\ndef use(i, register):\n    return register(i)\n",
+		"web/twice.py":      "from app import impl\n\nregister = impl.register\nregister = make()\n" + use,
+		"web/branch.py":     "from app import impl\n\nregister = impl.register\nif DEBUG:\n    register = make()\n" + use,
+		"web/global.py":     "from app import impl\n\nregister = impl.register\n\ndef setup(x):\n    global register\n    register = x\n" + use,
+		"web/library.py":    "import atexit\n\nregister = atexit.register\n" + use,
+		"web/result.py":     "from app.registry import make\n\nregister = make().register\n" + use,
+		"web/lib_object.py": "from lib import Registry\n\nregistry = Registry()\nregister = registry.register\n" + use,
+		"web/before.py":     "from app.registry import *\n\nregister2 = helper\n\ndef helper(f):\n    return f\n\ndef use(i):\n    return register2(i)\n",
+		"web/itself.py":     "register = register\n" + use,
+		"web/no_method.py":  "class Registry:\n    pass\n\nregistry = Registry()\nregister = registry.register\n" + use,
+	})
+	method, fn := graph.NodeID("method:app/registry.py#Registry.register"), graph.NodeID("func:app/impl.py#register")
+	if got := edgeTargets(t, store, "func:web/before.py#use", parse.EdgeCalls); len(got) != 1 || !got["symbol:register2"] {
+		t.Errorf("a name set before the function was defined again links to it: %v", got)
+	}
+	for file, want := range map[string]graph.NodeID{
+		"app/registry.py": method, "web/imported.py": method, "web/decorator.py": method, "web/reexport.py": method,
+		"web/module.py": method, "web/instance.py": method, "web/dotted.py": method, "web/classattr.py": method,
+		"web/private.py": "method:web/private.py#_Reg.register", "web/of_module.py": fn, "web/renamed.py": fn, "web/inner.py": method,
+		"web/param.py": "", "web/twice.py": "", "web/branch.py": "", "web/global.py": "", "web/library.py": "",
+		"web/result.py": "", "web/lib_object.py": "", "web/itself.py": "", "web/no_method.py": "",
+	} {
+		if want == "" {
+			want = "symbol:register"
+		}
+		if got := edgeTargets(t, store, graph.NodeID("func:"+file+"#use"), parse.EdgeCalls); len(got) != 1 || !got[want] {
+			t.Errorf("%s: calls %v, want only %q", file, got, want)
+		}
+	}
+}
+
+// A file next to the importer does not hide the module of the same name that
+// has the function.
+func TestPythonImportPastSameNamedNeighbour(t *testing.T) {
+	const make = "def make_kind():\n    return 1\n"
+	store := indexSources(t, map[string]string{
+		"kinds.py":         make,
+		"pkg/__init__.py":  "",
+		"pkg/kinds.py":     "def other():\n    return 2\n\ndef own():\n    return 3\n",
+		"pkg/by_name.py":   "from kinds import make_kind\n\ndef use():\n    return make_kind()\n",
+		"pkg/by_module.py": "import kinds\n\ndef use():\n    return kinds.make_kind()\n",
+		"pkg/relative.py":  "from .kinds import make_kind\n\ndef use():\n    return make_kind()\n",
+		"pkg/near.py":      "from kinds import own\n\ndef use():\n    return own()\n",
+
+		// The importer itself has the module's name.
+		"tools/kinds.py": "from kinds import make_kind\n\ndef use():\n    return make_kind()\n",
+		// A package's own module is not a top-level one: `import kinds` in
+		// pkg/v1/kinds.py is not pkg/kinds.py.
+		"pkg/v1/__init__.py": "",
+		"pkg/v1/kinds.py":    "from kinds import own\n\ndef use():\n    return own()\n",
+		// The neighbour gets the name from a library.
+		"lib/kinds.py": "from other_lib import make_kind\n",
+		"lib/uses.py":  "from kinds import make_kind\n\ndef use():\n    return make_kind()\n",
+	})
+	top := graph.NodeID("func:kinds.py#make_kind")
+	for file, want := range map[string]graph.NodeID{
+		"pkg/by_name.py": top, "pkg/by_module.py": top, "tools/kinds.py": top,
+		"pkg/relative.py": "symbol:make_kind", "pkg/near.py": "func:pkg/kinds.py#own", "lib/uses.py": "symbol:make_kind",
+		"pkg/v1/kinds.py": "symbol:own",
+	} {
+		if got := edgeTargets(t, store, graph.NodeID("func:"+file+"#use"), parse.EdgeCalls); len(got) != 1 || !got[want] {
+			t.Errorf("%s: calls %v, want only %q", file, got, want)
+		}
+	}
+}

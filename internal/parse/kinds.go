@@ -65,12 +65,17 @@ const (
 	// as D` is D=a.b:C, `import a.b as m` is m=a.b:, `import a.b` is a=a:,
 	// `from a import *` is *=a:*.
 	PropPyImports = "py_imports"
+	// PropPyAssigned holds, on a Python module node, the names its top level
+	// sets once and binds in no other way, as comma-separated name=value
+	// entries. The value is a dotted name (`register = registry.register`) or
+	// a call of a class (`registry = Registry()` is registry=Registry()).
+	PropPyAssigned = "py_assigned"
 	// PropPyLocals holds, on a Python function or method, the names its file
-	// imports that are something else inside it: a parameter or a variable of
+	// imports or assigns (PropPyAssigned) that are something else inside it: a parameter or a variable of
 	// it or of a function around it (`def view(ranker): ranker.score()`).
 	PropPyLocals = "py_locals"
 	// PropPyInnerImports holds, on a Python function or method, the names of
-	// functions its file declares that it, or a function around it, imports in
+	// functions its file declares or assigns that it, or a function around it, imports in
 	// its own body (`def main(): from app.cli import main; main()`). There the
 	// import is meant and not the file's function.
 	PropPyInnerImports = "py_inner_imports"
