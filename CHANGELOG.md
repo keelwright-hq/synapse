@@ -2,11 +2,14 @@
 
 ## Unreleased
 
+## v0.6.5
+
 ### Changed
 
 - **Every file is parsed again once after you upgrade** (all languages): the
   extractor version changed, so the first `synapse index` takes about as long
-  as a first index and adds the links below.
+  as a first index. Later runs skip unchanged files again. There is no need to
+  delete `.synapse/`. Until you re-index, queries answer from the old links.
 
 ### Fixed
 
@@ -37,9 +40,9 @@
 
   Limits: a function passed as a value (`map(ranker.score, xs)`) is not
   linked, nor is a module chosen at run time (`os.path`) or a module in another
-  workspace member. A variable set by `match`/`case` with the imported name is still taken for the
-  import, and a parameter with the name of a function in the same file for that
-  function.
+  workspace member. A variable set by `match`/`case` with the imported name is
+  still taken for the import, and a parameter with the name of a function in
+  the same file for that function.
 - **A call to a name set by assignment is linked** (Python). After
   `registry = Registry()` and `register = registry.register` at the top of a
   file, `register(f)` links to `Registry.register`, in that file and in files
@@ -50,8 +53,9 @@
   inherits is not linked.
 - **A file in the same folder no longer hides the module you import**
   (Python). `from kinds import make_kind` in `pkg/use.py` links to the
-  top-level `kinds.py` when `pkg/kinds.py` has no `make_kind`. Limit: when both
-  files have one, the link still goes to the one in the same folder.
+  top-level `kinds.py` when `pkg/kinds.py` has no `make_kind`. The same goes for
+  imported classes. Limit: when both files have one, the link still goes to the
+  one in the same folder.
 - **`query services --calls-from` is fast again on large workspaces** (all
   languages). To count `mock_only_calls`, it compared every call that no route
   is linked to with every route in the workspace. It now looks routes up by
