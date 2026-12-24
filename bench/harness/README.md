@@ -350,9 +350,9 @@ What Synapse answered from the CLI at 5a74ec1, before any agent run
 2026-12-20). "Full" means one or two Synapse queries return every expected
 item and no unexpected one.
 
-The scripted replay on v0.6.4 (6f0e6d0, 2026-12-22): Synapse 3/10 complete (16 of 25
+The scripted replay on v0.6.5 (d5e15aa, 2026-12-23): Synapse 3/10 complete (16 of 25
 items, 4 wrong items, 8,067 tokens, 15,466 with the grep fallback), grep 4/10 (24 of 25,
-11 wrong, 9,011 tokens): `results/bitwarden-v0.6.4-6f0e6d0.json`. The table below is the
+11 wrong, 9,011 tokens): `results/bitwarden-v0.6.5-d5e15aa.json`. The table below is the
 older per-task state at 5a74ec1.
 
 | Task | Synapse | What is missing |
