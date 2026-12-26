@@ -33,6 +33,9 @@ func TestWorkspaceCSharpInheritedMembersAndExtensions(t *testing.T) {
 		orders + "Invoice.Label()":                                                    {"api OrdersController.Bill"},
 		orders + "OrderExtensions.Barcode(Order,int)":                                 {"api OrdersController.Scan"},
 		"repo://api/src/OrdersController.cs#method:ApiExtensions.Shorten(string,int)": {"api OrdersController.Scan"},
+		// Two members declare the same extension: the caller's own.
+		"repo://api/src/Setup.cs#method:Setup.AddServices(IHostApplicationBuilder)":  {"api Startup.Configure"},
+		"repo://data/src/Setup.cs#method:Setup.AddServices(IHostApplicationBuilder)": nil,
 	}
 	// Twice: the second run has no changed files and must give the same graph.
 	for run := 0; run < 2; run++ {

@@ -15,6 +15,7 @@ import (
 type csExtension struct {
 	method     graph.Node
 	namespaces []string
+	member     *csWorkspaceMember // nil inside one repository
 }
 
 // csReceiver is what the index knows about the type of a call's receiver.
@@ -86,9 +87,13 @@ var csCommonMembers = map[string]bool{
 // call links only if one class offers the method and no type in the indexed
 // code has a method of that name of its own (hasMember), nor a string or
 // collection (csCommonMembers).
-func pickExtension(caller graph.Node, cands []csExtension, r csReceiver, argTypes []string, nTypeArgs int, scope *csNameScope, hier *typeHierarchy, declared func(string) bool, hasMember bool) []graph.Node {
+//
+// A method of the caller's own workspace member (own) wins over the ones of
+// other members: services often each declare the same `AddServices`, and
+// which members a project references is not known.
+func pickExtension(own *csWorkspaceMember, caller graph.Node, cands []csExtension, r csReceiver, argTypes []string, nTypeArgs int, scope *csNameScope, hier *typeHierarchy, declared func(string) bool, hasMember bool) []graph.Node {
 	best := recvNo
-	var fit []graph.Node
+	var fit []csExtension
 	for _, c := range cands {
 		if scope.rank(caller.Path, methodReceiver(c.method), c.namespaces) == csRankHidden || c.method.ID == caller.ID {
 			continue
@@ -99,22 +104,33 @@ func pickExtension(caller graph.Node, cands []csExtension, r csReceiver, argType
 		switch f := r.fits(c.method.Props[parse.PropExtends], declared); {
 		case f == recvNo || f < best:
 		case f > best:
-			best, fit = f, []graph.Node{c.method}
+			best, fit = f, []csExtension{c}
 		default:
-			fit = append(fit, c.method)
+			fit = append(fit, c)
 		}
 	}
-	if len(fit) == 0 || (best == recvMaybe || r.typ == "") && (hasMember || csCommonMembers[fit[0].Name]) {
+	if len(fit) == 0 || (best == recvMaybe || r.typ == "") && (hasMember || csCommonMembers[fit[0].method.Name]) {
 		return nil
 	}
-	for _, m := range fit[1:] {
-		if m.Path != fit[0].Path || methodReceiver(m) != methodReceiver(fit[0]) {
+	var mine []csExtension
+	for _, c := range fit {
+		if c.member == own {
+			mine = append(mine, c)
+		}
+	}
+	if len(mine) > 0 {
+		fit = mine
+	}
+	first := fit[0]
+	for _, c := range fit[1:] {
+		if c.member != first.member || c.method.Path != first.method.Path || methodReceiver(c.method) != methodReceiver(first.method) {
 			return nil
 		}
 	}
 	bestExact := -1
 	var out []graph.Node
-	for _, m := range fit {
+	for _, c := range fit {
+		m := c.method
 		switch exact, _ := overloadFits(m, argTypes, hier); {
 		case exact > bestExact:
 			bestExact, out = exact, []graph.Node{m}

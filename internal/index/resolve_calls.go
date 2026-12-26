@@ -362,7 +362,7 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 			if exts := csExts[memberName]; isCS && len(exts) > 0 {
 				if typ, ok := csCallReceiver(caller, called, propTypesByFamily["cs"], csHier); ok {
 					n, argTypes := csExtensionArgs(caller, args, propTypesByFamily["cs"], csHier)
-					picked := pickExtension(caller, exts, csHier.receiver(typ), argTypes, n, csScope, csHier, func(t string) bool { return csHier.types[t] }, csMembers[memberName])
+					picked := pickExtension(nil, caller, exts, csHier.receiver(typ), argTypes, n, csScope, csHier, func(t string) bool { return csHier.types[t] }, csMembers[memberName])
 					for _, m := range picked {
 						if _, seen := desired[m.ID]; !seen {
 							desired[m.ID] = parse.ProvenanceInferred

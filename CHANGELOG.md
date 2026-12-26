@@ -19,7 +19,9 @@
   the receiver must be able to be an `Order`. When the receiver's type is not
   known (`Load().Label()`), the call links only if one class offers the method,
   no type in the indexed code has a method called `Label`, and the name is not a
-  common string, collection or LINQ method. Not linked: C# 14 `extension`
+  common string, collection or LINQ method. When several workspace members
+  declare the same extension method, the caller's own member's is taken, and
+  without one there none is linked. Not linked: C# 14 `extension`
   blocks, and extension methods in a namespace that only the SDK's implicit
   usings import.
 

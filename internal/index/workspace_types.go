@@ -502,7 +502,7 @@ func loadWorkspaceExtensions(cms []*csWorkspaceMember) *workspaceExtensions {
 				case m.Props[parse.PropExtends] == "":
 					x.members[m.Name] = true
 				case u != "":
-					x.byName[m.Name] = append(x.byName[m.Name], csExtension{method: m, namespaces: cm.namespaces[m.Path]})
+					x.byName[m.Name] = append(x.byName[m.Name], csExtension{method: m, namespaces: cm.namespaces[m.Path], member: cm})
 					x.owner[u] = cm
 				}
 			}
@@ -844,7 +844,7 @@ func linkWorkspaceExtension(cm *csWorkspaceMember, caller graph.Node, callee str
 	linked := false
 	for _, args := range argLists {
 		n, argTypes := csExtensionArgs(caller, args, cm.propTypes, cm.hier)
-		picked := pickExtension(caller, exts.byName[method], recv, argTypes, n, cm.scope, cm.hier, func(t string) bool { return exts.types[t] }, exts.members[method])
+		picked := pickExtension(cm, caller, exts.byName[method], recv, argTypes, n, cm.scope, cm.hier, func(t string) bool { return exts.types[t] }, exts.members[method])
 		for _, m := range picked {
 			if exts.owner[m.Props[uri.PropKey]] == cm {
 				own = append(own, m)
