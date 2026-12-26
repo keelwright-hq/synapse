@@ -29,8 +29,8 @@
 
 - **Every file is parsed again once after you upgrade** (all languages): the
   extractor version changed, so the first `synapse index` takes about as long
-  as a first index. There is no need to delete `.synapse/`. Until you re-index,
-  queries answer from the old links.
+  as a first index. Later runs skip unchanged files again. There is no need to
+  delete `.synapse/`. Until you re-index, queries answer from the old links.
 
 ### Fixed
 
@@ -44,6 +44,12 @@
   lines)`, the only one the interface declares itself. It now goes to the
   inherited `CreateAsync(T)`. Such calls between workspace members also linked
   to every overload.
+- **Indexing a large workspace again no longer hangs** (all languages). Links
+  between workspace members were deleted one by one before they were written
+  again, and each deletion got slower. On bitwarden/server (commit 416c90a, 23
+  members), indexing again with no file changed had not finished after 9
+  minutes, and now takes about 23 s. Indexing over a v0.6.5 index takes about 3
+  min 20 s, about as long as a first index.
 - **A lookup that starts with the word `member:` answers for the right symbol**
   (MCP, workspace mode). The tool descriptions show `member:Name`, where
   `member` stands for a workspace member such as `webapp`. Agents typed it as
