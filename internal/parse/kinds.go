@@ -132,6 +132,10 @@ const (
 	// method returns ("await:T" for Task<T> and ValueTask<T>). PropArity is
 	// "min-max" or "min+" when a method has optional or params parameters.
 	PropModifiers = "modifiers"
+	// PropExtends on a C# extension method names the type its `this`
+	// parameter extends, without type arguments: IEnumerable for
+	// `this IEnumerable<Order> orders`.
+	PropExtends = "extends"
 	// PropCSharpAliases on a C# module lists its `using Alias = Ns.Type;`
 	// directives as Alias=Ns.Type pairs. A use of the alias is recorded as
 	// Type@Ns.Type (see AliasedType), apart from other uses of the name Type.
@@ -157,9 +161,16 @@ const (
 	// equally well, and is linked to each of them.
 	// MatchMethodGroup: the C# method is passed as an argument
 	// (`Execute(_client.FindAsync, id)`), not called by name.
+	// MatchExtension: the C# call `x.M()` runs a static extension method.
+	// On an implements edge, MatchInterfaceMember says that a C# method
+	// implements an interface's method, apart from the edges that bind a
+	// handler to an API operation.
 	PropMatch         = "match"
 	MatchTiedOverload = "tied_overload"
 	MatchMethodGroup  = "method_group"
+	MatchExtension    = "cs_extension"
+
+	MatchInterfaceMember = "interface_member"
 	// PropMethodGroups lists the arguments of a C# caller that may name a
 	// method: `_client.FindAsync`, `this.Load`, `Parser.Parse`, `Load`. Most
 	// are properties or fields; the index links only those that name a

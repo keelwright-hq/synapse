@@ -345,6 +345,9 @@ func clearContractEdges(s graph.Store) error {
 				return err
 			}
 			for _, e := range edges {
+				if e.Props[parse.PropMatch] == parse.MatchInterfaceMember {
+					continue // written by the member's own index
+				}
 				if err := s.DeleteEdge(e.From, e.To, e.Type); err != nil && err != graph.ErrNotFound {
 					return err
 				}

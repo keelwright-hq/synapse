@@ -221,7 +221,7 @@ func narrowOverloads(caller graph.Node, candidates []graph.Node, args []string, 
 			continue
 		}
 		var fit []int
-		best, bestN := -1, 0
+		best, bestN, tie := -1, 0, false
 		for _, i := range idx {
 			exact, ok := overloadFits(candidates[i], argTypes, hier)
 			if !ok {
@@ -230,18 +230,16 @@ func narrowOverloads(caller graph.Node, candidates []graph.Node, args []string, 
 			fit = append(fit, i)
 			switch {
 			case best < 0 || exact > bestN:
-				best, bestN = i, exact
+				best, bestN, tie = i, exact, false
 			case exact == bestN:
-				best = -2 // tie
+				tie = true
 			}
 		}
 		if len(fit) == 0 {
 			continue
 		}
 		keep := map[int]bool{}
-		if len(fit) == 1 {
-			keep[fit[0]] = true
-		} else if best >= 0 {
+		if !tie {
 			keep[best] = true
 		} else {
 			for _, i := range fit {
@@ -410,26 +408,51 @@ func methodGroupTargets(caller graph.Node, name string, defsByName map[string][]
 	return matches, recvType
 }
 
+// csArity returns the least and the most arguments m takes, given its
+// parameter count; most is -1 for a params method.
+func csArity(m graph.Node, params int) (least, most int) {
+	ar := m.Props[parse.PropArity]
+	if n, ok := strings.CutSuffix(ar, "+"); ok {
+		if least, err := strconv.Atoi(n); err == nil {
+			return least, -1
+		}
+	} else if a, b, ok := strings.Cut(ar, "-"); ok {
+		x, err1 := strconv.Atoi(a)
+		y, err2 := strconv.Atoi(b)
+		if err1 == nil && err2 == nil {
+			return x, y
+		}
+	}
+	return params, params
+}
+
+// takesArgs returns the C# methods a call with this many arguments and type
+// arguments can reach; nodes of other languages stay, and nil args (no
+// argument information) keep everything.
+func takesArgs(methods []graph.Node, args []string) []graph.Node {
+	if args == nil {
+		return methods
+	}
+	nTypeArgs, args := csTypeArgs(args)
+	var out []graph.Node
+	for _, m := range methods {
+		if languageFamily(m.Path) == "cs" && m.Kind == parse.KindMethod {
+			least, most := csArity(m, len(splitParams(methodSig(m))))
+			if len(args) < least || most >= 0 && len(args) > most || !typeArgsApply(m, nTypeArgs) {
+				continue
+			}
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
 // overloadFits reports whether method m accepts argTypes, and how many of
 // them match a parameter type exactly.
 func overloadFits(m graph.Node, argTypes []string, hier *typeHierarchy) (int, bool) {
 	params := splitParams(methodSig(m))
-	lo, hi := len(params), len(params)
-	variadic := false
-	if ar := m.Props[parse.PropArity]; ar != "" {
-		if strings.HasSuffix(ar, "+") {
-			n, err := strconv.Atoi(strings.TrimSuffix(ar, "+"))
-			if err == nil {
-				lo, hi, variadic = n, -1, true
-			}
-		} else if a, b, ok := strings.Cut(ar, "-"); ok {
-			x, err1 := strconv.Atoi(a)
-			y, err2 := strconv.Atoi(b)
-			if err1 == nil && err2 == nil {
-				lo, hi = x, y
-			}
-		}
-	}
+	lo, hi := csArity(m, len(params))
+	variadic := hi < 0
 	if len(argTypes) < lo || hi >= 0 && len(argTypes) > hi {
 		return 0, false
 	}

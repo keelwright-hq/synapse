@@ -301,6 +301,13 @@ func walkDependencies(store graph.Store, seed graph.NodeID, depth, limit int, di
 	for d := 1; d <= depth && len(frontier) > 0; d++ {
 		var next []repoNode
 		var sources []repoNode
+		// asMember marks sources that are here only as a member of a type.
+		// The type's own edges already say which interfaces and
+		// implementations it has, so its methods do not repeat it.
+		asMember := map[nodeKey]bool{}
+		for _, cur := range frontier {
+			asMember[nodeKey{cur.repo, cur.node.ID}] = d == 1 && cur.node.ID != seedNode.ID
+		}
 		for _, cur := range frontier {
 			// A file or module reached mid-walk (through an import) stands only
 			// for itself: its imports and module-level code. Expanding it to
@@ -317,6 +324,11 @@ func walkDependencies(store graph.Store, seed graph.NodeID, depth, limit int, di
 			}
 			for _, n := range expanded {
 				sources = append(sources, repoNode{cur.repo, n})
+				if k := (nodeKey{cur.repo, n.ID}); n.ID != cur.node.ID {
+					if _, reachedToo := asMember[k]; !reachedToo {
+						asMember[k] = true
+					}
+				}
 				if dir != "out" {
 					continue
 				}
@@ -337,6 +349,9 @@ func walkDependencies(store graph.Store, seed graph.NodeID, depth, limit int, di
 					return ImpactResult{}, err
 				}
 				for _, e := range edges {
+					if e.Props[parse.PropMatch] == parse.MatchInterfaceMember && asMember[nodeKey{cur.repo, cur.node.ID}] {
+						continue
+					}
 					other := e.From
 					if dir == "out" {
 						other = e.To

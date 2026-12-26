@@ -1,0 +1,10 @@
+# C# calls to members inherited from another workspace member, interface
+# implementations across members, and extension methods. Synthetic code.
+version: 1
+repos:
+  - name: shared
+    path: shared
+  - name: data
+    path: data
+  - name: api
+    path: api

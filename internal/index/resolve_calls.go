@@ -71,6 +71,10 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 	implsByName := make(map[string][]graph.Node)
 	// propTypesByFamily holds, per language family with typed receivers,
 	// the stored property and field types of each type, by type name.
+	// csExts holds the C# extension methods by name; csMembers the names
+	// that some C# type declares as an ordinary method.
+	csExts := map[string][]csExtension{}
+	csMembers := map[string]bool{}
 	propTypesByFamily := map[string]map[string]map[string][]string{}
 	// csHier holds the C# base lists by type name, for receivers and
 	// methods declared on a base type and for dispatch to overrides.
@@ -179,6 +183,18 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 		return err
 	}
 
+	for name, defs := range defsByName {
+		for _, d := range defs {
+			switch {
+			case languageFamily(d.Path) != "cs":
+			case d.Props[parse.PropExtends] != "":
+				csExts[name] = append(csExts[name], csExtension{method: d, namespaces: csScope.namespaces[d.Path]})
+			default:
+				csMembers[name] = true
+			}
+		}
+	}
+
 	swiftTypesByName := typesByFamily["swift"]
 	byNames := []map[string][]graph.Node{defsByName, implsByName}
 	for _, m := range typesByFamily {
@@ -211,6 +227,9 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 		// tied marks a desired target reached only as one of several
 		// overloads the call fits equally well (MatchTiedOverload).
 		tied := map[graph.NodeID]bool{}
+		// extension marks a desired target reached only as an extension
+		// method (MatchExtension).
+		extension := map[graph.NodeID]bool{}
 		// group marks a desired target only passed as an argument, never
 		// called by name (MatchMethodGroup).
 		group := map[graph.NodeID]bool{}
@@ -218,6 +237,7 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 			desired[id] = prov
 			delete(via, id)
 			delete(tied, id)
+			delete(extension, id)
 		}
 		fileImports := importsByFile[caller.Path]
 
@@ -245,6 +265,7 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 		}
 		typedCalls := parseTypedCalls(caller.Props[parse.PropTypedCalls])
 		resolveOne := func(calleeName string, args []string) error {
+			called := calleeName
 			if isCS && strings.HasPrefix(calleeName, "this.") && !strings.Contains(calleeName[len("this."):], ".") {
 				// `this.M()` is `M()`: the caller's type or a base type.
 				calleeName = calleeName[len("this."):]
@@ -252,6 +273,7 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 			_, memberName := splitCalleeQualifier(calleeName)
 			typedDefs, nameDefs := defsByName[memberName], implsByName[memberName]
 			if isCS {
+				typedDefs, nameDefs = takesArgs(typedDefs, args), takesArgs(nameDefs, args)
 				typedDefs = narrowOverloads(caller, typedDefs, args, propTypesByFamily["cs"], csHier)
 				nameDefs = narrowOverloads(caller, nameDefs, args, propTypesByFamily["cs"], csHier)
 				if m, recvType := typedReceiverMatches(caller, calleeName, typedDefs, propTypesByFamily["cs"], csHier); overloadsTie(caller, m, args, propTypesByFamily["cs"], csHier) {
@@ -328,6 +350,29 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 				if overloadsTie(caller, own, args, propTypesByFamily["cs"], csHier) {
 					tiedTo(own, "")
 					return nil
+				}
+			}
+			if q, _ := splitCalleeQualifier(calleeName); isCS && csHier.types[q] {
+				// A static call that several overloads fit: `Mapper.From(x)`.
+				if own := csMethodsOn(q, nameDefs, csHier); overloadsTie(caller, own, args, propTypesByFamily["cs"], csHier) {
+					tiedTo(own, "")
+					return nil
+				}
+			}
+			if exts := csExts[memberName]; isCS && len(exts) > 0 {
+				if typ, ok := csCallReceiver(caller, called, propTypesByFamily["cs"], csHier); ok {
+					n, argTypes := csExtensionArgs(caller, args, propTypesByFamily["cs"], csHier)
+					picked := pickExtension(caller, exts, csHier.receiver(typ), argTypes, n, csScope, csHier, func(t string) bool { return csHier.types[t] }, csMembers[memberName])
+					for _, m := range picked {
+						if _, seen := desired[m.ID]; !seen {
+							desired[m.ID] = parse.ProvenanceInferred
+							extension[m.ID] = true
+							tied[m.ID] = len(picked) > 1
+						}
+					}
+					if len(picked) > 0 {
+						return nil
+					}
 				}
 			}
 			symID := graph.NodeID("symbol:" + calleeName)
@@ -452,6 +497,9 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 			}
 			if group[to] {
 				props[parse.PropMatch] = parse.MatchMethodGroup
+			}
+			if extension[to] {
+				props[parse.PropMatch] = parse.MatchExtension
 			}
 			if tied[to] {
 				props[parse.PropMatch] = parse.MatchTiedOverload
