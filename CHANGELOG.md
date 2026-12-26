@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.6.6
+
 ### Added
 
 - **A method links to the interface method it implements** (C#). `affected
@@ -29,8 +31,8 @@
 
 - **Every file is parsed again once after you upgrade** (all languages): the
   extractor version changed, so the first `synapse index` takes about as long
-  as a first index. There is no need to delete `.synapse/`. Until you re-index,
-  queries answer from the old links.
+  as a first index. Later runs skip unchanged files again. There is no need to
+  delete `.synapse/`. Until you re-index, queries answer from the old links.
 
 ### Fixed
 
