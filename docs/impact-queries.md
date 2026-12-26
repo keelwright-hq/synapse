@@ -180,6 +180,12 @@ A local from a generic lookup takes the type argument:
 `GetRequiredService<T>`, `GetService<T>`, the keyed variants and `Resolve<T>`
 from a library.
 
+A method the type inherits counts too. With `IOrderRepository :
+IRepository<Order, Guid>` and `IRepository` declared in another member,
+`_orders.GetByIdAsync(id)` links to `IRepository.GetByIdAsync`. The nearest
+type with a method that takes the call's number of arguments is used. A bare
+call to a method of a base class in another member links the same way.
+
 ## C# overloads and generic calls
 
 A C# call picks among overloads of one method on one type in this order:
@@ -210,9 +216,8 @@ inside `? :` or `??`, through a longer chain (`a.B.Find`), a type's own method
 in its field initializer, on `base`, and static methods of a type in another
 member.
 
-Not handled yet: named arguments (read as unknown), extension methods chosen by
-receiver type, and generic type inference from argument types beyond "appears
-in a parameter".
+Not handled yet: named arguments (read as unknown), and generic type inference
+from argument types beyond "appears in a parameter".
 
 When several types share a name, the order of C# name lookup picks one:
 the file's own namespace, then the `using` directives written inside that
@@ -266,6 +271,28 @@ When a name only matches a file's module (`ITenantStore` matching
 `ITenantStore.cs`) and nothing is affected because no declaration of that name
 was parsed in the file, the answer adds a `note:` line (`note` in JSON). The
 usual cause is an `index parse failed` line for that file.
+
+## C# interface methods and extension methods
+
+A method links to the interface method it implements (`implements`), in one
+repository and across workspace members. `affected IOrderStore.Save` lists
+`OrderStore.Save`; `dependencies OrderStore.Save` names the interface method.
+The parameter types tell overloads apart, and a type parameter (`T`) matches
+any type. An interface method implemented by a base class links to the base
+class's method, and an override of it links too. A query for a type lists the
+types that implement it, not each of their methods again. Properties and events
+are not linked.
+
+`order.Label()` links to the extension method `Label(this Order order)` when
+the file can see its namespace, the arguments fit and the receiver can be an
+`Order`. When the receiver's type is not known (`Load().Label()`), it links
+only if one class offers the method, no type in the indexed code has a method
+of that name, and the name is not a common string, collection or LINQ method.
+When several workspace members declare the same extension method, the caller's
+own member's is taken; without one there, none is linked.
+
+Not linked: C# 14 `extension` blocks, and extension methods in a namespace that
+only the SDK's implicit usings import.
 
 ## Events (Inngest)
 
