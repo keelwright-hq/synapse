@@ -1,0 +1,668 @@
+{
+ "repo": "bitwarden",
+ "repo_commit": "416c90ae0a40",
+ "token_estimate": "ceil(characters / 4); command text + full stdout/stderr",
+ "tasks": [
+  {
+   "id": "bw-push-selfhosted-endpoint",
+   "question": "On a self-hosted Bitwarden server, NotificationsApiPushEngine.PushAsync hands a push notification to the Notifications service over HTTP. Which endpoint in the Notifications service receives it, and in which file is that endpoint mapped?",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -n 'SendAsync' src/Core/Platform/Push/Engines/NotificationsApiPushEngine.cs",
+       "exit": 0,
+       "output_bytes": 83,
+       "output_lines": 1
+      },
+      {
+       "command": "grep -rn 'MapPost(\"/send\"\\|HttpPost(\"send\")' --include='*.cs' src",
+       "exit": 0,
+       "output_bytes": 165,
+       "output_lines": 2
+      }
+     ],
+     "tool_calls": 2,
+     "chars_read": 395,
+     "est_tokens": 99,
+     "found": 2,
+     "expected": 2,
+     "missing": [],
+     "complete": false,
+     "wrong": 1,
+     "wrong_items": [
+      "Platform/Push/Controllers/PushController.cs"
+     ],
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 99,
+     "tool_calls_to_answer": 2
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query services --endpoint 'POST /send'",
+       "exit": 0,
+       "output_bytes": 470,
+       "output_lines": 7
+      },
+      {
+       "command": "{syn} query dependencies NotificationsApiPushEngine.PushAsync --repo core",
+       "exit": 0,
+       "output_bytes": 686,
+       "output_lines": 8
+      }
+     ],
+     "tool_calls": 2,
+     "chars_read": 1275,
+     "est_tokens": 319,
+     "found": 1,
+     "expected": 2,
+     "missing": [
+      "Notifications/SendEndpoint.cs"
+     ],
+     "complete": false,
+     "wrong": 0,
+     "wrong_items": [],
+     "fallback_to_grep": true,
+     "est_tokens_to_answer": 418,
+     "tool_calls_to_answer": 4
+    }
+   }
+  },
+  {
+   "id": "bw-push-relay-endpoint",
+   "question": "RelayPushEngine on a self-hosted server relays push notifications to the Bitwarden cloud. Which API controller action receives that request, and which class does that action hand the notification to?",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -n 'SendAsync' src/Core/Platform/Push/Engines/RelayPushEngine.cs",
+       "exit": 0,
+       "output_bytes": 67,
+       "output_lines": 1
+      },
+      {
+       "command": "grep -n 'Route\\|HttpPost\\|_pushRelayer' src/Api/Platform/Push/Controllers/PushController.cs",
+       "exit": 0,
+       "output_bytes": 363,
+       "output_lines": 8
+      },
+      {
+       "command": "grep -rn ': .*IPushRelayer\\|IPushRelayer, ' --include='*.cs' src",
+       "exit": 0,
+       "output_bytes": 280,
+       "output_lines": 2
+      }
+     ],
+     "tool_calls": 3,
+     "chars_read": 937,
+     "est_tokens": 235,
+     "found": 2,
+     "expected": 2,
+     "missing": [],
+     "complete": true,
+     "wrong": 0,
+     "wrong_items": [],
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 235,
+     "tool_calls_to_answer": 3
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query services --endpoint 'POST /push/send'",
+       "exit": 0,
+       "output_bytes": 255,
+       "output_lines": 4
+      },
+      {
+       "command": "{syn} query dependencies PushController.SendAsync --repo api",
+       "exit": 0,
+       "output_bytes": 805,
+       "output_lines": 10
+      }
+     ],
+     "tool_calls": 2,
+     "chars_read": 1171,
+     "est_tokens": 293,
+     "found": 2,
+     "expected": 2,
+     "missing": [],
+     "complete": true,
+     "wrong": 0,
+     "wrong_items": [],
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 293,
+     "tool_calls_to_answer": 2
+    }
+   }
+  },
+  {
+   "id": "bw-push-engines-cloud",
+   "question": "On a cloud (not self-hosted) installation with Notifications.ConnectionString set, which IPushEngine implementations does MultiServicePushNotificationService.PushAsync send each notification to?",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -rn 'IPushEngine' --include='*.cs' src/Core/Platform/Push",
+       "exit": 0,
+       "output_bytes": 1731,
+       "output_lines": 13
+      },
+      {
+       "command": "grep -n 'SelfHosted\\|IPushEngine' src/Core/Platform/Push/PushServiceCollectionExtensions.cs",
+       "exit": 0,
+       "output_bytes": 492,
+       "output_lines": 5
+      }
+     ],
+     "tool_calls": 2,
+     "chars_read": 2378,
+     "est_tokens": 595,
+     "found": 2,
+     "expected": 2,
+     "missing": [],
+     "complete": false,
+     "wrong": 3,
+     "wrong_items": [
+      "RelayPushEngine",
+      "NotificationsApiPushEngine",
+      "NoopPushEngine"
+     ],
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 595,
+     "tool_calls_to_answer": 2
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query affected IPushEngine --repo core",
+       "exit": 0,
+       "output_bytes": 1687,
+       "output_lines": 13
+      },
+      {
+       "command": "{syn} query affected IPushEngine.PushAsync --repo core",
+       "exit": 0,
+       "output_bytes": 645,
+       "output_lines": 7
+      }
+     ],
+     "tool_calls": 2,
+     "chars_read": 2432,
+     "est_tokens": 608,
+     "found": 2,
+     "expected": 2,
+     "missing": [],
+     "complete": false,
+     "wrong": 3,
+     "wrong_items": [
+      "RelayPushEngine",
+      "NotificationsApiPushEngine",
+      "NoopPushEngine"
+     ],
+     "fallback_to_grep": true,
+     "est_tokens_to_answer": 1203,
+     "tool_calls_to_answer": 4
+    }
+   }
+  },
+  {
+   "id": "bw-notifications-queue-reader",
+   "question": "AzureQueuePushEngine writes push notifications to an Azure Storage queue. Which class in which service reads that queue and forwards the notifications to connected clients?",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -rn '\"notifications\"' --include='*.cs' src",
+       "exit": 0,
+       "output_bytes": 1105,
+       "output_lines": 9
+      },
+      {
+       "command": "grep -rln 'class AzureQueueHostedService' --include='*.cs' src",
+       "exit": 0,
+       "output_bytes": 92,
+       "output_lines": 2
+      }
+     ],
+     "tool_calls": 2,
+     "chars_read": 1308,
+     "est_tokens": 327,
+     "found": 1,
+     "expected": 1,
+     "missing": [],
+     "complete": false,
+     "wrong": 1,
+     "wrong_items": [
+      "EventsProcessor/AzureQueueHostedService.cs"
+     ],
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 327,
+     "tool_calls_to_answer": 2
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query dependencies AzureQueuePushEngine.PushAsync --repo core",
+       "exit": 0,
+       "output_bytes": 548,
+       "output_lines": 7
+      },
+      {
+       "command": "{syn} query affected AzureQueueHostedService --repo notifications",
+       "exit": 0,
+       "output_bytes": 334,
+       "output_lines": 5
+      }
+     ],
+     "tool_calls": 2,
+     "chars_read": 1016,
+     "est_tokens": 254,
+     "found": 0,
+     "expected": 1,
+     "missing": [
+      "Notifications/AzureQueueHostedService.cs"
+     ],
+     "complete": false,
+     "wrong": 0,
+     "wrong_items": [],
+     "fallback_to_grep": true,
+     "est_tokens_to_answer": 581,
+     "tool_calls_to_answer": 4
+    }
+   }
+  },
+  {
+   "id": "bw-event-queue-chain",
+   "question": "With Events.ConnectionString and Events.QueueName set and neither Azure Service Bus nor RabbitMQ enabled, which IEventWriteService does the API use to log an event, which class in which service takes the event off the queue, and which IEventWriteService and which IEventRepository implementation finally store it?",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -n 'IEventWriteService' src/Core/Dirt/EventIntegrations/EventIntegrationsServiceCollectionExtensions.cs",
+       "exit": 0,
+       "output_bytes": 784,
+       "output_lines": 8
+      },
+      {
+       "command": "grep -rn 'Events.QueueName' --include='*.cs' src",
+       "exit": 0,
+       "output_bytes": 437,
+       "output_lines": 3
+      },
+      {
+       "command": "grep -n 'EventRepository\\|EventWriteService' src/EventsProcessor/AzureQueueHostedService.cs",
+       "exit": 0,
+       "output_bytes": 224,
+       "output_lines": 3
+      }
+     ],
+     "tool_calls": 3,
+     "chars_read": 1695,
+     "est_tokens": 424,
+     "found": 3,
+     "expected": 4,
+     "missing": [
+      "Dirt/Repositories/TableStorage/EventRepository.cs"
+     ],
+     "complete": false,
+     "wrong": 1,
+     "wrong_items": [
+      "EventIntegrationEventWriteService"
+     ],
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 424,
+     "tool_calls_to_answer": 3
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query affected AzureQueueEventWriteService --repo core",
+       "exit": 0,
+       "output_bytes": 1285,
+       "output_lines": 8
+      },
+      {
+       "command": "{syn} query dependencies AzureQueueHostedService.ProcessQueueMessageAsync --repo eventsprocessor",
+       "exit": 0,
+       "output_bytes": 857,
+       "output_lines": 9
+      },
+      {
+       "command": "{syn} query dependencies RepositoryEventWriteService.CreateManyAsync --repo core",
+       "exit": 0,
+       "output_bytes": 530,
+       "output_lines": 6
+      }
+     ],
+     "tool_calls": 3,
+     "chars_read": 2911,
+     "est_tokens": 728,
+     "found": 3,
+     "expected": 4,
+     "missing": [
+      "EventsProcessor/AzureQueueHostedService.cs"
+     ],
+     "complete": false,
+     "wrong": 1,
+     "wrong_items": [
+      "EventIntegrationEventWriteService"
+     ],
+     "fallback_to_grep": true,
+     "est_tokens_to_answer": 1152,
+     "tool_calls_to_answer": 6
+    }
+   }
+  },
+  {
+   "id": "bw-org-repo-getmanybyuserid",
+   "question": "Which non-test classes call IOrganizationRepository.GetManyByUserIdAsync, and which classes implement it for SQL Server and for Entity Framework (Postgres, MySQL, SQLite)? Calls to GetManyByUserIdAsync on other repositories do not count.",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -rn 'GetManyByUserIdAsync' --include='*.cs' src bitwarden_license",
+       "exit": 0,
+       "output_bytes": 22693,
+       "output_lines": 138
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 22764,
+     "est_tokens": 5691,
+     "found": 4,
+     "expected": 4,
+     "missing": [],
+     "complete": false,
+     "wrong": 4,
+     "wrong_items": [
+      "SyncController",
+      "CollectionRepository",
+      "PolicyRepository",
+      "CipherRepository"
+     ],
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 5691,
+     "tool_calls_to_answer": 1
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query affected IOrganizationRepository.GetManyByUserIdAsync --repo core",
+       "exit": 0,
+       "output_bytes": 1177,
+       "output_lines": 11
+      },
+      {
+       "command": "{syn} query affected IOrganizationRepository --repo core",
+       "exit": 0,
+       "output_bytes": 18903,
+       "output_lines": 106
+      }
+     ],
+     "tool_calls": 2,
+     "chars_read": 20215,
+     "est_tokens": 5054,
+     "found": 4,
+     "expected": 4,
+     "missing": [],
+     "complete": true,
+     "wrong": 0,
+     "wrong_items": [],
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 5054,
+     "tool_calls_to_answer": 2
+    }
+   }
+  },
+  {
+   "id": "bw-org-readbyid-proc",
+   "question": "Which C# method runs the SQL Server stored procedure [dbo].[Organization_ReadById], and in which file?",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -rn 'Organization_ReadById' --include='*.cs' src",
+       "exit": 0,
+       "output_bytes": 139,
+       "output_lines": 1
+      },
+      {
+       "command": "grep -n 'GetByIdAsync\\|_ReadById' src/Infrastructure.Dapper/Repositories/Repository.cs",
+       "exit": 0,
+       "output_bytes": 111,
+       "output_lines": 2
+      }
+     ],
+     "tool_calls": 2,
+     "chars_read": 391,
+     "est_tokens": 98,
+     "found": 2,
+     "expected": 2,
+     "missing": [],
+     "complete": true,
+     "wrong": 0,
+     "wrong_items": [],
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 98,
+     "tool_calls_to_answer": 2
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query docs Organization_ReadById",
+       "exit": 1,
+       "output_bytes": 49,
+       "output_lines": 1
+      },
+      {
+       "command": "{syn} query dependencies OrganizationRepository --repo infrastructure-dapper",
+       "exit": 0,
+       "output_bytes": 1750,
+       "output_lines": 20
+      }
+     ],
+     "tool_calls": 2,
+     "chars_read": 1915,
+     "est_tokens": 479,
+     "found": 1,
+     "expected": 2,
+     "missing": [
+      "GetByIdAsync"
+     ],
+     "complete": false,
+     "wrong": 0,
+     "wrong_items": [],
+     "fallback_to_grep": true,
+     "est_tokens_to_answer": 577,
+     "tool_calls_to_answer": 4
+    }
+   }
+  },
+  {
+   "id": "bw-revoke-v2-users",
+   "question": "Two interfaces are named IRevokeOrganizationUserCommand, in the RevokeUser.v1 and RevokeUser.v2 namespaces. Which non-test classes call the v2 one to revoke users? Code that uses only v1 does not count.",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -rn 'RevokeUser.v2\\|IRevokeOrganizationUserCommand' --include='*.cs' src bitwarden_license/src",
+       "exit": 0,
+       "output_bytes": 4495,
+       "output_lines": 26
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 4595,
+     "est_tokens": 1149,
+     "found": 3,
+     "expected": 3,
+     "missing": [],
+     "complete": false,
+     "wrong": 1,
+     "wrong_items": [
+      "PatchUserCommand"
+     ],
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 1149,
+     "tool_calls_to_answer": 1
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query affected Bit.Core.AdminConsole.OrganizationFeatures.OrganizationUsers.RevokeUser.v2.IRevokeOrganizationUserCommand",
+       "exit": 0,
+       "output_bytes": 912,
+       "output_lines": 8
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 1039,
+     "est_tokens": 260,
+     "found": 3,
+     "expected": 3,
+     "missing": [],
+     "complete": true,
+     "wrong": 0,
+     "wrong_items": [],
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 260,
+     "tool_calls_to_answer": 1
+    }
+   }
+  },
+  {
+   "id": "bw-identity-sso-prevalidate",
+   "question": "Identity's SsoController.PreValidate forwards the request to the SSO service through the named HttpClient \"InternalSso\". Which SSO controller action handles it?",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -n 'requestPath\\|CreateClient' src/Identity/Controllers/SsoController.cs",
+       "exit": 0,
+       "output_bytes": 259,
+       "output_lines": 3
+      },
+      {
+       "command": "grep -rn 'PreValidate' --include='*.cs' bitwarden_license/src/Sso",
+       "exit": 0,
+       "output_bytes": 508,
+       "output_lines": 4
+      }
+     ],
+     "tool_calls": 2,
+     "chars_read": 911,
+     "est_tokens": 228,
+     "found": 2,
+     "expected": 2,
+     "missing": [],
+     "complete": true,
+     "wrong": 0,
+     "wrong_items": [],
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 228,
+     "tool_calls_to_answer": 2
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query dependencies SsoController.PreValidate --repo identity",
+       "exit": 0,
+       "output_bytes": 451,
+       "output_lines": 7
+      },
+      {
+       "command": "{syn} query services --endpoint 'GET /Account/PreValidate'",
+       "exit": 0,
+       "output_bytes": 711,
+       "output_lines": 7
+      }
+     ],
+     "tool_calls": 2,
+     "chars_read": 1288,
+     "est_tokens": 322,
+     "found": 2,
+     "expected": 2,
+     "missing": [],
+     "complete": true,
+     "wrong": 0,
+     "wrong_items": [],
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 322,
+     "tool_calls_to_answer": 2
+    }
+   }
+  },
+  {
+   "id": "bw-send-update-push",
+   "question": "Which non-test classes push a sync notification when a Send is updated, by calling the PushSyncSendUpdateAsync extension method on IPushNotificationService?",
+   "approaches": {
+    "grep": {
+     "steps": [
+      {
+       "command": "grep -rn 'PushSyncSendUpdateAsync' --include='*.cs' src bitwarden_license/src",
+       "exit": 0,
+       "output_bytes": 579,
+       "output_lines": 4
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 657,
+     "est_tokens": 165,
+     "found": 3,
+     "expected": 3,
+     "missing": [],
+     "complete": true,
+     "wrong": 0,
+     "wrong_items": [],
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 165,
+     "tool_calls_to_answer": 1
+    },
+    "synapse": {
+     "steps": [
+      {
+       "command": "{syn} query affected PushSyncSendUpdateAsync --repo core",
+       "exit": 0,
+       "output_bytes": 550,
+       "output_lines": 5
+      }
+     ],
+     "tool_calls": 1,
+     "chars_read": 607,
+     "est_tokens": 152,
+     "found": 3,
+     "expected": 3,
+     "missing": [],
+     "complete": true,
+     "wrong": 0,
+     "wrong_items": [],
+     "fallback_to_grep": false,
+     "est_tokens_to_answer": 152,
+     "tool_calls_to_answer": 1
+    }
+   }
+  }
+ ],
+ "totals": {
+  "grep": {
+   "est_tokens": 9011,
+   "est_tokens_to_answer": 9011,
+   "tool_calls_to_answer": 19,
+   "tasks_complete": 4,
+   "items_found": 24,
+   "items_expected": 25,
+   "items_wrong": 11
+  },
+  "synapse": {
+   "est_tokens": 8469,
+   "est_tokens_to_answer": 10012,
+   "tool_calls_to_answer": 30,
+   "tasks_complete": 5,
+   "items_found": 21,
+   "items_expected": 25,
+   "items_wrong": 4
+  }
+ }
+}
