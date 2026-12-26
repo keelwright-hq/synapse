@@ -120,8 +120,9 @@ func instructionsFor(opts Options) string {
 const symbolArg = "Name, Ns.Type, repo:// URI, route (GET /x) or constant value"
 
 // workspaceSymbolArg adds the member:Name form (memberNames), which only a
-// workspace has.
-const workspaceSymbolArg = "Name, member:Name, Ns.Type, repo:// URI, route (GET /x) or constant value"
+// workspace has. The braces mark a placeholder: agents typed a bare
+// "member:Name" as written.
+const workspaceSymbolArg = "Name, {member}:Name, Ns.Type, repo:// URI, route (GET /x) or const value"
 
 // readOnly marks a tool as a read-only, closed-world query. mcp-go defaults
 // to destructive and open-world.

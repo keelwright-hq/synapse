@@ -44,6 +44,13 @@
   lines)`, the only one the interface declares itself. It now goes to the
   inherited `CreateAsync(T)`. Such calls between workspace members also linked
   to every overload.
+- **A lookup that starts with the word `member:` answers for the right symbol**
+  (MCP, workspace mode). The tool descriptions show `member:Name`, where
+  `member` stands for a workspace member such as `webapp`. Agents typed it as
+  written: `member:IOrganizationRepository.GetManyByUserIdAsync` was answered
+  for `ICollectionRepository`, with a note that the name was not matched. The
+  word is now dropped, and the descriptions show `{member}:Name`. Another
+  prefix that is no member (`shipping:Order`) is handled as before.
 - **Three or more overloads that fit a call equally are all linked** (C#). The
   call linked to the last one as if it were certain. The links are now marked
   `calls_tied_overload`, also for a static call (`Mapper.From(x)`).

@@ -71,6 +71,21 @@ func normMember(s string) string {
 	return b.String()
 }
 
+// dropPlaceholder removes a literal "member:" (or "{member}:") in front of a
+// name: the placeholder from the argument description, copied as written. A
+// workspace that has a member of that name keeps it.
+func (mn memberNames) dropPlaceholder(query string) string {
+	i := strings.IndexByte(query, ':')
+	if len(mn) == 0 || i < 0 || normMember(query[:i]) != "member" || mn["member"] != "" ||
+		strings.HasPrefix(query[i:], "::") || strings.HasPrefix(query[i:], "://") {
+		return query
+	}
+	if rest := strings.TrimSpace(query[i+1:]); rest != "" {
+		return rest
+	}
+	return query
+}
+
 // split returns the member query names and the rest of the query. explicit
 // is true for the "member:Name" form, which is tried before the plain
 // lookup; a dotted prefix is only tried when the whole query does not
@@ -126,6 +141,7 @@ func (mn memberNames) resolveInMember(store graph.Store, query string, explicitO
 // or unknown.
 func lookup[T any](store graph.Store, mn memberNames, query string, answer func(string) (T, error)) (T, error) {
 	var zero T
+	query = mn.dropPlaceholder(query)
 	if ref, merr, ok := mn.resolveInMember(store, query, true); ok {
 		if merr != nil {
 			return zero, merr

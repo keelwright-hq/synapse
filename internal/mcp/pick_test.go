@@ -3,6 +3,7 @@ package mcpserver_test
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -140,6 +141,20 @@ public sealed class PriceHandler
 		got, _ := call("get_symbol", map[string]any{"symbol": c.q})
 		if !strings.Contains(got, "repo://"+c.member+"/src/Order.cs#") {
 			t.Fatalf("get_symbol %s: want member %s, got %s", c.q, c.member, got)
+		}
+	}
+	// The placeholder from the argument description, copied as written, is
+	// dropped: the same answer as for the bare name, not for a similar one
+	// (Bitwarden agent runs, 2026-12-26).
+	for _, name := range []string{"Order.Pay", "Order", "Publisher.Run"} {
+		plain, plainErr := call("dependencies", map[string]any{"symbol": name})
+		for _, prefix := range []string{"member:", "Member:", "{member}:", "{member}: "} {
+			text, isErr = call("dependencies", map[string]any{"symbol": prefix + name})
+			// The result echoes the symbol as it was asked.
+			text = strings.Replace(text, `"symbol":`+strconv.Quote(prefix+name), `"symbol":`+strconv.Quote(name), 1)
+			if text != plain || isErr != plainErr {
+				t.Fatalf("dependencies %s%s:\n%s\nwant the answer for %s:\n%s", prefix, name, text, name, plain)
+			}
 		}
 	}
 	// Not a member: the usual lookup and pick.
