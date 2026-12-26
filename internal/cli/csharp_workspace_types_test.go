@@ -46,8 +46,9 @@ func TestWorkspaceCSharpCrossMemberTypes(t *testing.T) {
 			"IPeopleClient": {"billing src/Invoices.cs", "edge src/PeopleSync.cs"},
 			// Audit.cs does not import Identity.Tenants, so its Tenant is not this one.
 			"Tenant": {"billing src/Invoices.cs", "identity src/ITenantStore.cs", "identity src/SqlTenantStore.cs"},
-			// A call through a field typed with another member's interface.
-			"repo://identity/src/ITenantStore.cs#method:ITenantStore.Find(string)": {"edge src/TenantAdapter.cs"},
+			// A call through a field typed with another member's interface, and
+			// the methods that implement it, in both members.
+			"repo://identity/src/ITenantStore.cs#method:ITenantStore.Find(string)": {"billing src/Invoices.cs", "edge src/TenantAdapter.cs", "identity src/SqlTenantStore.cs"},
 			// ... also reaches that member's implementation.
 			"repo://identity/src/SqlTenantStore.cs#method:SqlTenantStore.Find(string)": {"edge src/TenantAdapter.cs"},
 		}
