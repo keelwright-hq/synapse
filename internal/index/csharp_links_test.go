@@ -212,3 +212,28 @@ public class Use { public void Run(dynamic d) { Mapper.From(d.Source); } }
 		t.Errorf("calls %q, want %q", got, want)
 	}
 }
+
+// Only the overloads with the best type score tie. One that merely accepts
+// the arguments (object parameters) is not linked next to them.
+func TestCSharpOverloadTieKeepsOnlyBestFit(t *testing.T) {
+	root := t.TempDir()
+	writeCS(t, root, "src/Sink.cs", `namespace Shop;
+public class Sink {
+    public void Put(object key, object value) {}
+    public void Put(string key, int value, bool flush = false) {}
+    public void Put(string key, int value, string tag = "") {}
+    public void Put(object key, object value, object extra = null) {}
+}
+`)
+	writeCS(t, root, "app/Use.cs", `namespace Shop.App;
+public class Use { public void Run(Sink sink, string key, int n) { sink.Put(key, n); } }
+`)
+	store := memory.New()
+	if _, err := index.New(store).Run(root, index.Options{Workers: 2}); err != nil {
+		t.Fatal(err)
+	}
+	want := "Sink.Put(string,int,bool) [tied_overload] Sink.Put(string,int,string) [tied_overload]"
+	if got := linksOf(t, store, "method:app/Use.cs#Use.Run(Sink,string,int)", parse.EdgeCalls); got != want {
+		t.Errorf("calls %q, want %q", got, want)
+	}
+}

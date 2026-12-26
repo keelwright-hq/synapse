@@ -173,8 +173,9 @@ func typeFactoryLocals(caller graph.Node, argLists map[string][][]string, defsBy
 // narrowOverloads keeps, among candidates declared on the same type, the
 // overloads the argument list args can call. A type with one candidate is
 // kept as is. When several overloads fit, the one with the most exact
-// argument matches wins if it is unique; when none fits (a conversion the
-// index cannot see), the type's candidates stay as they were, ambiguous.
+// argument matches wins, and those that share the most all stay; when none
+// fits (a conversion the index cannot see), the type's candidates stay as
+// they were, ambiguous.
 // args nil means no argument information: candidates are returned unchanged.
 func narrowOverloads(caller graph.Node, candidates []graph.Node, args []string, propTypes map[string]map[string][]string, hier *typeHierarchy) []graph.Node {
 	if args == nil || len(candidates) < 2 {
@@ -220,31 +221,19 @@ func narrowOverloads(caller graph.Node, candidates []graph.Node, args []string, 
 		if len(idx) < 2 {
 			continue
 		}
-		var fit []int
-		best, bestN, tie := -1, 0, false
+		keep, bestN := map[int]bool{}, -1
 		for _, i := range idx {
 			exact, ok := overloadFits(candidates[i], argTypes, hier)
-			if !ok {
+			if !ok || exact < bestN {
 				continue
 			}
-			fit = append(fit, i)
-			switch {
-			case best < 0 || exact > bestN:
-				best, bestN, tie = i, exact, false
-			case exact == bestN:
-				tie = true
+			if exact > bestN {
+				keep, bestN = map[int]bool{}, exact
 			}
+			keep[i] = true
 		}
-		if len(fit) == 0 {
+		if len(keep) == 0 {
 			continue
-		}
-		keep := map[int]bool{}
-		if !tie {
-			keep[best] = true
-		} else {
-			for _, i := range fit {
-				keep[i] = true
-			}
 		}
 		for _, i := range idx {
 			if !keep[i] {

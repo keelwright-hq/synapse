@@ -201,6 +201,9 @@ func (g *csTypeGraph) lookup(caller graph.Node, t remoteType, name string, argLi
 			if len(here) == 0 {
 				continue
 			}
+			if args != nil && len(level) > 1 {
+				here = bestFitting(caller, here, args, cm)
+			}
 			for _, m := range here {
 				k := csTypeKey{m.owner.member, m.method.ID}
 				if !seen[k] {
@@ -215,6 +218,33 @@ func (g *csTypeGraph) lookup(caller graph.Node, t remoteType, name string, argLi
 		}
 	}
 	return found, tied, nil
+}
+
+// bestFitting keeps the methods with the most exact argument matches. It
+// compares the methods of several base types on one level, which
+// narrowOverloads looks at one type at a time.
+func bestFitting(caller graph.Node, methods []memberMethod, args []string, cm *csWorkspaceMember) []memberMethod {
+	_, args = csTypeArgs(args)
+	argTypes := make([]string, len(args))
+	for i, a := range args {
+		argTypes[i] = csArgType(caller, a, cm.propTypes, cm.hier)
+	}
+	var out []memberMethod
+	best := -1
+	for _, m := range methods {
+		exact, ok := overloadFits(m.method, argTypes, cm.hier)
+		if !ok || exact < best {
+			continue
+		}
+		if exact > best {
+			out, best = nil, exact
+		}
+		out = append(out, m)
+	}
+	if len(out) == 0 {
+		return methods
+	}
+	return out
 }
 
 func isCSInterface(t remoteType) bool { return t.node.Props[parse.PropTypeKind] == "interface" }

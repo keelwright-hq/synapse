@@ -14,6 +14,7 @@ func TestWorkspaceCSharpInheritedMembersAndExtensions(t *testing.T) {
 	data := t.TempDir()
 	const (
 		repo   = "repo://shared/src/Repository.cs#method:"
+		sinks  = "repo://shared/src/Sinks.cs#method:"
 		orders = "repo://shared/src/Orders.cs#method:"
 	)
 	want := map[string][]string{
@@ -33,6 +34,12 @@ func TestWorkspaceCSharpInheritedMembersAndExtensions(t *testing.T) {
 		orders + "Invoice.Label()":                                                    {"api OrdersController.Bill"},
 		orders + "OrderExtensions.Barcode(Order,int)":                                 {"api OrdersController.Scan"},
 		"repo://api/src/OrdersController.cs#method:ApiExtensions.Shorten(string,int)": {"api OrdersController.Scan"},
+		// Equally good overloads tie; one that fits less well is left out.
+		sinks + "ISink.Put(string,int,bool)":      {"api SinkUser.Tie"},
+		sinks + "ISink.Put(string,int,string)":    {"api SinkUser.Tie"},
+		sinks + "ISink.Put(object,object,object)": nil,
+		sinks + "IExact.Send(string)":             {"api SinkUser.Pick"},
+		sinks + "ILoose.Send(object)":             nil,
 		// Two members declare the same extension: the caller's own.
 		"repo://api/src/Setup.cs#method:Setup.AddServices(IHostApplicationBuilder)":  {"api Startup.Configure"},
 		"repo://data/src/Setup.cs#method:Setup.AddServices(IHostApplicationBuilder)": nil,
