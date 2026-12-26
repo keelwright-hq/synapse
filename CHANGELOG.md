@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.6.6
+
 ### Added
 
 - **A method links to the interface method it implements** (C#). `affected
