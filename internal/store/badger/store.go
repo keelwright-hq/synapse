@@ -183,6 +183,14 @@ func (s *Store) DeleteNode(id graph.NodeID) error {
 	})
 }
 
+// Clear removes every node and edge, and keeps the schema version, the repo
+// name and file fingerprints. It drops whole key ranges: deleting node by node
+// walks the deletions already made for each node, which on an overlay of tens
+// of thousands of nodes takes many minutes.
+func (s *Store) Clear() error {
+	return s.db.DropPrefix(nodeKey(""), uriIndexKey(""), []byte("eo\x00"), []byte("ei\x00"))
+}
+
 func (s *Store) PutEdge(edge graph.Edge) error {
 	if edge.From == "" || edge.To == "" || edge.Type == "" {
 		return fmt.Errorf("badger: edge from, to, and type are required")

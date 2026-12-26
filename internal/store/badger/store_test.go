@@ -10,6 +10,7 @@ import (
 	badgerdb "github.com/dgraph-io/badger/v4"
 	"github.com/keelwright-hq/synapse/internal/graph"
 	"github.com/keelwright-hq/synapse/internal/graph/storetest"
+	"github.com/keelwright-hq/synapse/internal/uri"
 )
 
 func TestStoreConformance(t *testing.T) {
@@ -285,5 +286,64 @@ func TestEdgeLookupStaysInPrefix(t *testing.T) {
 				t.Errorf("%s(lone, %q) allocates %.0f times: it reads past its prefix", name, typ, allocs)
 			}
 		}
+	}
+}
+
+// Clear empties the graph, survives a reopen, keeps the schema, and leaves
+// a store that can be filled again.
+func TestClear(t *testing.T) {
+	dir := t.TempDir()
+	s, err := OpenWithRepo(dir, "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	node := graph.Node{ID: "a", Kind: "symbol", Props: map[string]string{uri.PropKey: "repo://shop/a.go#symbol:a"}}
+	edge := graph.Edge{From: "a", To: "b", Type: "calls"}
+	fill := func() {
+		t.Helper()
+		for _, err := range []error{s.PutNode(node), s.PutNode(graph.Node{ID: "b", Kind: "symbol"}), s.PutEdge(edge)} {
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	fill()
+	if err := s.PutFingerprint("a.go", "h1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Clear(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if s, err = OpenWithRepo(dir, "shop"); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	_ = s.ForEachNode(func(n graph.Node) bool { t.Errorf("node left: %s", n.ID); return true })
+	if _, err := s.GetNodeByURI("repo://shop/a.go#symbol:a"); err != graph.ErrNotFound {
+		t.Errorf("URI left: %v", err)
+	}
+	// Edges must not come back with their nodes.
+	for _, n := range []graph.Node{node, {ID: "b", Kind: "symbol"}} {
+		if err := s.PutNode(n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, _ := s.OutEdges("a", "")
+	in, _ := s.InEdges("b", "")
+	if len(out)+len(in) != 0 {
+		t.Errorf("edges left: out %v in %v", out, in)
+	}
+	if h, ok, _ := s.GetFingerprint("a.go"); !ok || h != "h1" {
+		t.Errorf("fingerprint lost: %q %v", h, ok)
+	}
+	if ver, err := s.schemaVersion(); err != nil || ver != SchemaVersionCurrent {
+		t.Errorf("schema version %d, %v", ver, err)
+	}
+	fill()
+	if out, _ := s.OutEdges("a", ""); len(out) != 1 {
+		t.Errorf("refill: %v", out)
 	}
 }

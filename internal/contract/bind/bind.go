@@ -313,6 +313,9 @@ func Bind(opts Options) error {
 }
 
 func clearStore(s graph.Store) error {
+	if c, ok := s.(interface{ Clear() error }); ok {
+		return c.Clear()
+	}
 	var ids []graph.NodeID
 	err := s.ForEachNode(func(n graph.Node) bool {
 		ids = append(ids, n.ID)
