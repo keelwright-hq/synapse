@@ -998,6 +998,9 @@ func recordCSharpMemberShape(b *builder, decl *tree_sitter.Node, id graph.NodeID
 		}
 		total++
 		name, typ := field(c, "name"), field(c, "type")
+		if total == 1 && typ != nil && csharpHasThisModifier(b, c) {
+			b.setProp(id, PropExtends, csharpOuterTypeName(b.text(typ)))
+		}
 		for j := uint(0); j < c.NamedChildCount(); j++ {
 			d := c.NamedChild(j)
 			if d == nil || sameNode(d, name) || sameNode(d, typ) {
@@ -1016,6 +1019,28 @@ func recordCSharpMemberShape(b *builder, decl *tree_sitter.Node, id graph.NodeID
 	case optional > 0:
 		b.setProp(id, PropArity, fmt.Sprintf("%d-%d", total-optional, total))
 	}
+}
+
+// csharpHasThisModifier reports whether a parameter is written `this T x`.
+func csharpHasThisModifier(b *builder, param *tree_sitter.Node) bool {
+	for i := uint(0); i < param.ChildCount(); i++ {
+		if c := param.Child(i); c != nil && c.Kind() != "attribute_list" && strings.TrimSpace(b.text(c)) == "this" {
+			return true
+		}
+	}
+	return false
+}
+
+// csharpOuterTypeName is a type without type arguments, namespace and
+// nullable marker: `Acme.Page<Order>?` is Page. An array is an IEnumerable,
+// a tuple has no name.
+func csharpOuterTypeName(t string) string {
+	t = strings.TrimSuffix(compactType(t), "?")
+	if strings.HasSuffix(t, "]") {
+		return "IEnumerable"
+	}
+	t, _, _ = strings.Cut(t, "<")
+	return t[strings.LastIndexByte(t, '.')+1:]
 }
 
 // csharpTypeParamNames returns a method's type parameter names, in order.

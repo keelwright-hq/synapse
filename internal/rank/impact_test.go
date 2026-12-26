@@ -306,3 +306,59 @@ func TestResolveSeedPrefersTypeOverItsConstructor(t *testing.T) {
 		t.Fatal("type Foo + method Bar.Foo should be ambiguous")
 	}
 }
+
+// `affected IStore` lists the type that implements it once, as inherits; its
+// methods do not repeat that. `affected IStore.Save` lists the methods that
+// implement Save, and dependencies the other way round.
+func TestInterfaceMemberEdgesFollowTheMethodNotTheType(t *testing.T) {
+	s := memory.New()
+	for _, n := range []graph.Node{
+		{ID: "module:IStore.cs", Kind: parse.KindModule, Name: "IStore", Path: "IStore.cs"},
+		{ID: "type:IStore.cs#IStore", Kind: parse.KindType, Name: "IStore", Path: "IStore.cs"},
+		{ID: "method:IStore.cs#IStore.Save()", Kind: parse.KindMethod, Name: "Save", Path: "IStore.cs"},
+		{ID: "module:Store.cs", Kind: parse.KindModule, Name: "Store", Path: "Store.cs"},
+		{ID: "type:Store.cs#Store", Kind: parse.KindType, Name: "Store", Path: "Store.cs"},
+		{ID: "method:Store.cs#Store.Save()", Kind: parse.KindMethod, Name: "Save", Path: "Store.cs"},
+	} {
+		if err := s.PutNode(n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, e := range []graph.Edge{
+		{From: "module:IStore.cs", To: "type:IStore.cs#IStore", Type: parse.EdgeContains},
+		{From: "module:IStore.cs", To: "method:IStore.cs#IStore.Save()", Type: parse.EdgeContains},
+		{From: "module:Store.cs", To: "type:Store.cs#Store", Type: parse.EdgeContains},
+		{From: "module:Store.cs", To: "method:Store.cs#Store.Save()", Type: parse.EdgeContains},
+		{From: "type:Store.cs#Store", To: "type:IStore.cs#IStore", Type: parse.EdgeInherits},
+		{From: "method:Store.cs#Store.Save()", To: "method:IStore.cs#IStore.Save()", Type: parse.EdgeImplements,
+			Props: map[string]string{parse.PropMatch: parse.MatchInterfaceMember}},
+	} {
+		if err := s.PutEdge(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		query func(graph.Store, graph.NodeID, int, int) (rank.ImpactResult, error)
+		seed  graph.NodeID
+		want  string
+	}{
+		{rank.Affected, "type:IStore.cs#IStore", "inherits type:Store.cs#Store"},
+		{rank.Affected, "method:IStore.cs#IStore.Save()", "implements method:Store.cs#Store.Save()"},
+		{rank.Dependencies, "type:Store.cs#Store", "inherits type:IStore.cs#IStore"},
+		{rank.Dependencies, "method:Store.cs#Store.Save()", "implements method:IStore.cs#IStore.Save()"},
+	} {
+		res, err := c.query(s, c.seed, 1, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, f := range res.Files {
+			for _, sym := range f.Symbols {
+				got = append(got, sym.Edge+" "+string(sym.ID))
+			}
+		}
+		if strings.Join(got, ",") != c.want {
+			t.Errorf("%s %s = %q, want %q", res.Direction, c.seed, got, c.want)
+		}
+	}
+}

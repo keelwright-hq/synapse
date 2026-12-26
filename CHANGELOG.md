@@ -2,6 +2,52 @@
 
 ## Unreleased
 
+### Added
+
+- **A method links to the interface method it implements** (C#). `affected
+  IOrderStore.Save` now also lists `OrderStore.Save` as `implements`, and
+  `dependencies OrderStore.Save` names the interface method, in one repository
+  and across workspace members. Overloads are told apart by their parameter
+  types, and an interface method that a base class implements links to that base
+  class's method. Explicit implementations (`int IStore.Count()`) are linked
+  like any other method of that name; properties and events are not linked. A
+  query for the type (`affected IOrderStore`) stays as short as before: the
+  type is listed, not each of its methods again.
+- **Calls to extension methods are linked** (C#). With `static string
+  Label(this Order order)` in a namespace the file imports, `order.Label()` now
+  links to it, also in another workspace member. The arguments must fit, and
+  the receiver must be able to be an `Order`. When the receiver's type is not
+  known (`Load().Label()`), the call links only if one class offers the method,
+  no type in the indexed code has a method called `Label`, and the name is not a
+  common string, collection or LINQ method. When several workspace members
+  declare the same extension method, the caller's own member's is taken, and
+  without one there none is linked. Not linked: C# 14 `extension`
+  blocks, and extension methods in a namespace that only the SDK's implicit
+  usings import.
+
+### Changed
+
+- **Every file is parsed again once after you upgrade** (all languages): the
+  extractor version changed, so the first `synapse index` takes about as long
+  as a first index. There is no need to delete `.synapse/`. Until you re-index,
+  queries answer from the old links.
+
+### Fixed
+
+- **Calls to inherited methods are linked across workspace members** (C#).
+  When `IOrderRepository : IRepository<Order, Guid>` and `IRepository` is
+  declared in another member, `_orders.GetByIdAsync(id)` had no link. It now
+  links to `IRepository.GetByIdAsync`. The same holds for a bare call to a
+  method of a base class in another member.
+- **A call no longer links to a method that cannot take its arguments** (C#).
+  `_orders.CreateAsync(order)` linked to `IOrderRepository.CreateAsync(order,
+  lines)`, the only one the interface declares itself. It now goes to the
+  inherited `CreateAsync(T)`. Such calls between workspace members also linked
+  to every overload.
+- **Three or more overloads that fit a call equally are all linked** (C#). The
+  call linked to the last one as if it were certain. The links are now marked
+  `calls_tied_overload`, also for a static call (`Mapper.From(x)`).
+
 ## v0.6.5
 
 ### Changed
