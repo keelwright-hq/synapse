@@ -36,7 +36,7 @@ func TestE2EIndexAndMCP(t *testing.T) {
 		t.Fatalf("expected processed files, got %+v", stats)
 	}
 
-	s := mcpserver.New(mcpserver.Options{Store: store, RootDir: root})
+	s := mcpserver.New(mcpserver.Options{Store: store, RootDir: root, AllTools: true})
 	_ = s.HandleMessage(context.Background(), []byte(`{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"e2e","version":"0"}}}`))
 
 	list := s.HandleMessage(context.Background(), []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))

@@ -61,14 +61,15 @@ func IsTestPath(p string) bool {
 			return true
 		}
 		// .NET test projects: Orders.Tests, Orders.IntegrationTests,
-		// Orders.Specs (a PascalCase ...Tests part, not foo.contests).
+		// Orders.IntegrationTest, Orders.Specs (a PascalCase ...Tests or
+		// ...Test part, not foo.contests).
 		if i := strings.LastIndex(seg, "."); i > 0 {
 			last := seg[i+1:]
 			switch strings.ToLower(last) {
 			case "tests", "test", "specs":
 				return true
 			}
-			if strings.HasSuffix(last, "Tests") {
+			if strings.HasSuffix(last, "Tests") || pascalTest(last) {
 				return true
 			}
 		}
@@ -90,12 +91,17 @@ func IsTestPath(p string) bool {
 	switch {
 	case strings.HasSuffix(lb, "_test"), strings.HasPrefix(lb, "test_"), strings.HasSuffix(lb, "_spec"):
 		return true
-	case strings.HasSuffix(base, "Tests"), strings.HasSuffix(base, "Test") && len(base) > 4 && isLowerASCII(base[len(base)-5]):
+	case strings.HasSuffix(base, "Tests"), pascalTest(base):
 		// OrdersControllerTests.cs, OrderServiceTest.java (PascalCase only:
 		// "latest" or "contest" are not tests, nor an acronym like ABTest).
 		return true
 	}
 	return false
+}
+
+// pascalTest reports a PascalCase name that ends in the word Test.
+func pascalTest(name string) bool {
+	return strings.HasSuffix(name, "Test") && len(name) > 4 && isLowerASCII(name[len(name)-5])
 }
 
 func isLowerASCII(c byte) bool { return c >= 'a' && c <= 'z' }

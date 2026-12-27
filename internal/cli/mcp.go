@@ -14,6 +14,7 @@ import (
 var (
 	mcpRoot    string
 	mcpNoUsage bool
+	mcpAll     bool
 )
 
 // mcpUsage returns the recorder for usage.json under dir, or nil when the
@@ -45,6 +46,11 @@ Configure Cursor/Claude to launch:
 
 Requires a prior synapse index (single-repo or --workspace).
 
+The server lists the tools agents use: affected, dependencies, search_graph,
+resolve_api and, with a workspace, services. --all-tools also lists
+get_symbol, get_neighborhood, shortest_path, co_changes, hot_paths and
+docs_for_symbol. Listed or not, all of them answer when called.
+
 The server counts its tool calls in <data-dir>/usage.json: per tool, how
 many answered, came back empty, answered one of several matching names, or
 failed. It records no query text, names or paths and sends nothing; synapse
@@ -74,6 +80,7 @@ SYNAPSE_USAGE=off.`,
 			opts := mcpserver.Options{
 				RootDir:   root,
 				RepoRoots: repoRoots,
+				AllTools:  mcpAll,
 				Usage:     mcpUsage(cmd, dir),
 				OpenSession: func() (graph.Store, []string, func(), error) {
 					cur, err := openWorkspaceStore(wsPath, dir, scope)
@@ -106,8 +113,9 @@ SYNAPSE_USAGE=off.`,
 		_ = store.Close()
 
 		s := mcpserver.New(mcpserver.Options{
-			RootDir: root,
-			Usage:   mcpUsage(cmd, resolvedDataDir),
+			RootDir:  root,
+			AllTools: mcpAll,
+			Usage:    mcpUsage(cmd, resolvedDataDir),
 			OpenSession: func() (graph.Store, []string, func(), error) {
 				cur, err := badger.OpenSingleOrRepo(resolvedDataDir, repo)
 				if err != nil {
@@ -123,4 +131,5 @@ SYNAPSE_USAGE=off.`,
 func init() {
 	mcpCmd.Flags().StringVar(&mcpRoot, "root", ".", "Repository root for snippet extraction (single-repo mode)")
 	mcpCmd.Flags().BoolVar(&mcpNoUsage, "no-usage", false, "Do not count tool calls in <data-dir>/usage.json")
+	mcpCmd.Flags().BoolVar(&mcpAll, "all-tools", false, "List every tool, also the ones agents rarely call")
 }

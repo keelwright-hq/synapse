@@ -24,7 +24,7 @@ func runCLIErr(t *testing.T, args ...string) (string, string, error) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, f := range []string{"pick", "json", "verbose", "endpoint", "consumers-of", "calls-from", "root"} {
+			for _, f := range []string{"pick", "json", "verbose", "endpoint", "consumers-of", "calls-from", "root", "entry-points"} {
 				if fl := c.Flags().Lookup(f); fl != nil {
 					_ = fl.Value.Set(fl.DefValue)
 					fl.Changed = false

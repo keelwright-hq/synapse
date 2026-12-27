@@ -54,6 +54,10 @@ type SymbolRef struct {
 	// Event names the message types a triggers edge carries (the event or
 	// MediatR request), so the answer says which event links the two ends.
 	Event string `json:"event,omitempty"`
+	// Route lists the API operations the symbol serves, and Through names
+	// what it uses on the way to the seed. EntryPoints sets both.
+	Route   string `json:"route,omitempty"`
+	Through string `json:"through,omitempty"`
 
 	site siteRef
 }
@@ -77,6 +81,10 @@ type ImpactResult struct {
 	// Note explains an empty answer whose cause is in the index, not the
 	// code (see SeedNote).
 	Note string `json:"note,omitempty"`
+	// Walked counts the symbols EntryPoints went through, and Tests the uses
+	// in test files it left out.
+	Walked int `json:"walked,omitempty"`
+	Tests  int `json:"tests_left_out,omitempty"`
 }
 
 // SeedNote explains an empty impact result for a name that resolved to a
@@ -152,14 +160,14 @@ func edgeLabel(e graph.Edge) string {
 // A route handler's clients count too: code that consumes an API operation the
 // handler implements, in this repo or (in a workspace) another one.
 func Affected(store graph.Store, seed graph.NodeID, depth, limit int) (ImpactResult, error) {
-	return walkDependencies(store, seed, depth, limit, "in")
+	return walkDependencies(store, seed, depth, limit, "in", nil)
 }
 
 // Dependencies walks dependency edges forwards from seed (and a type's
 // members): everything it calls, references, inherits from or implements,
 // including the handlers of the API operations it consumes.
 func Dependencies(store graph.Store, seed graph.NodeID, depth, limit int) (ImpactResult, error) {
-	return walkDependencies(store, seed, depth, limit, "out")
+	return walkDependencies(store, seed, depth, limit, "out", nil)
 }
 
 // view reads a store per repo: in a federated workspace store node IDs repeat
@@ -228,7 +236,7 @@ type repoNode struct {
 	node graph.Node
 }
 
-func walkDependencies(store graph.Store, seed graph.NodeID, depth, limit int, dir string) (ImpactResult, error) {
+func walkDependencies(store graph.Store, seed graph.NodeID, depth, limit int, dir string, entries *entryWalk) (ImpactResult, error) {
 	if depth <= 0 {
 		depth = 1
 	}
@@ -260,13 +268,15 @@ func walkDependencies(store graph.Store, seed graph.NodeID, depth, limit int, di
 
 	reached := map[nodeKey]SymbolRef{}
 	reachedNodes := map[nodeKey]graph.Node{}
-	// reach records other (in repo) as reached through label at depth d.
-	reach := func(repo string, id graph.NodeID, label string, d int, next *[]repoNode, via *siteVia) error {
+	// reach records other (in repo) as reached from cur through label at
+	// depth d.
+	reach := func(repo string, id graph.NodeID, label string, d int, next *[]repoNode, cur repoNode, via *siteVia) error {
 		k := nodeKey{repo, id}
-		if isOwn[k] {
+		_, seen := reached[k]
+		if entries != nil && !entries.follow(v, k, nodeKey{cur.repo, cur.node.ID}, label) {
 			return nil
 		}
-		if _, seen := reached[k]; seen {
+		if isOwn[k] || seen {
 			return nil
 		}
 		n, err := v.node(repo, id)
@@ -289,6 +299,9 @@ func walkDependencies(store graph.Store, seed graph.NodeID, depth, limit int, di
 		}
 		if via != nil {
 			ref.site, ref.In = via.site(dir, repo, n, seed)
+			if entries != nil && !isOwn[nodeKey{cur.repo, cur.node.ID}] {
+				ref.Through = symbolLabel(cur.node)
+			}
 			if via.edge.Type == parse.EdgeTriggers {
 				ref.Event = via.edge.Props["event"]
 			}
@@ -358,7 +371,7 @@ func walkDependencies(store graph.Store, seed graph.NodeID, depth, limit int, di
 					}
 					or := otherRepo(e, dir, cur.repo)
 					via := &siteVia{edge: e, cur: cur}
-					if err := reach(or, other, edgeLabel(e), d, &next, via); err != nil {
+					if err := reach(or, other, edgeLabel(e), d, &next, cur, via); err != nil {
 						return ImpactResult{}, err
 					}
 					if dir != "in" {
@@ -371,7 +384,7 @@ func walkDependencies(store graph.Store, seed graph.NodeID, depth, limit int, di
 						return ImpactResult{}, err
 					}
 					for _, o := range outer {
-						if err := reach(or, o.ID, edgeLabel(e), d, &next, &siteVia{edge: e, cur: cur}); err != nil {
+						if err := reach(or, o.ID, edgeLabel(e), d, &next, cur, &siteVia{edge: e, cur: cur}); err != nil {
 							return ImpactResult{}, err
 						}
 					}
@@ -397,13 +410,33 @@ func walkDependencies(store graph.Store, seed graph.NodeID, depth, limit int, di
 					return ImpactResult{}, err
 				}
 				for _, e := range ends {
-					if err := reach(otherRepo(e, "in", opRepo), e.From, label, d, &next, nil); err != nil {
+					if err := reach(otherRepo(e, "in", opRepo), e.From, label, d, &next, cur, nil); err != nil {
 						return ImpactResult{}, err
 					}
 				}
 			}
 		}
 		frontier = next
+	}
+
+	res := ImpactResult{Seed: seed, Direction: dir}
+	if entries != nil {
+		res.Walked, res.Tests = len(reached), len(entries.tests)
+		for _, n := range own {
+			if route, err := servedRoutes(v, seedRepo, n.ID); err != nil {
+				return ImpactResult{}, err
+			} else if route != "" {
+				k := nodeKey{seedRepo, n.ID}
+				ref := SymbolRef{ID: n.ID, Name: symbolLabel(n), Kind: n.Kind, Edge: "self", Line: propInt(n.Props, "start_line")}
+				if v.rs != nil {
+					ref.Repo = seedRepo
+				}
+				reached[k], reachedNodes[k] = ref, n
+			}
+		}
+		if err := entries.keep(v, mx, reached); err != nil {
+			return ImpactResult{}, err
+		}
 	}
 
 	type groupKey struct{ repo, path string }
@@ -421,7 +454,6 @@ func walkDependencies(store graph.Store, seed graph.NodeID, depth, limit int, di
 		}
 		g.Symbols = append(g.Symbols, ref)
 	}
-	res := ImpactResult{Seed: seed, Direction: dir}
 	for _, g := range byPath {
 		sort.Slice(g.Symbols, func(i, j int) bool {
 			if g.Symbols[i].Line != g.Symbols[j].Line {

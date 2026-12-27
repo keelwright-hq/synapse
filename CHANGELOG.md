@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+### Added
+
+- **`affected` can list only the entry points** (all languages with call
+  edges; tried on C#). `synapse query affected Repo.Find --entry-points`, or
+  `entry_points: true` in the MCP tool, follows every chain of callers to its
+  end and lists only where the chains start: handlers of routes and other API
+  operations, and functions nothing in the index calls (a job, a command, a
+  handler the framework runs, or unused code). Test files are left out and
+  counted. Each entry has its line, its route if known, the number of hops and
+  the symbol it goes through. A handler whose route Synapse cannot tell, such
+  as an ASP.NET MVC action found by its name, is listed without one. A chain
+  is only as complete as the call links: code reached by reflection or by a
+  queue Synapse does not follow is not in the list. On the command line,
+  `--depth` sets a limit and a note says when it cut chains short; the MCP tool
+  always follows them to the end.
+
+### Changed
+
+- **`synapse mcp` lists five tools instead of eleven**: `affected`,
+  `dependencies`, `search_graph`, `resolve_api` and, with a workspace,
+  `services`. `get_symbol`, `get_neighborhood`, `shortest_path`, `co_changes`,
+  `hot_paths` and `docs_for_symbol` still answer when called by name, but an
+  agent no longer sees them. To list them again, start the server with
+  `synapse mcp --all-tools`.
+
 ### Fixed
 
 - **Callers through an interface in another workspace member are found** (C#).
@@ -49,6 +74,9 @@
   inherits it.
 
 The next `synapse index` after you upgrade reads every file again.
+- **`Orders.IntegrationTest/` counts as a test project** (.NET). Only
+  `.Test`, `.Tests`, `.Specs` and names ending in `Tests` did. Production code
+  no longer links to a test double declared in such a project.
 
 ## v0.6.6
 

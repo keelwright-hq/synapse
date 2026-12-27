@@ -21,7 +21,7 @@ func TestToolsAgainstFixtureGraph(t *testing.T) {
 	mustEdge(t, store, graph.Edge{From: "file:a.go", To: "func:a.go#Alpha", Type: parse.EdgeContains})
 	mustEdge(t, store, graph.Edge{From: "func:a.go#Alpha", To: "symbol:Printf", Type: parse.EdgeCalls})
 
-	s := mcpserver.New(mcpserver.Options{Store: store, RootDir: "."})
+	s := mcpserver.New(mcpserver.Options{Store: store, RootDir: ".", AllTools: true})
 
 	// Initialize handshake so tool listing works.
 	initMsg := mustJSON(t, map[string]any{
