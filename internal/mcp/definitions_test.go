@@ -6,7 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/keelwright-hq/synapse/internal/graph"
 	mcpserver "github.com/keelwright-hq/synapse/internal/mcp"
+	"github.com/keelwright-hq/synapse/internal/parse"
 	"github.com/keelwright-hq/synapse/internal/store/memory"
 )
 
@@ -14,12 +16,15 @@ import (
 // server on every run, used or not: the initialize instructions plus each
 // tool's name, description and input schema, as compact JSON. It was 6,241
 // characters with no instructions before SYN-143. Raise it only on purpose.
-const definitionBudget = 4600
+const definitionBudget = 2450
+
+// allToolsBudget is the same cap with --all-tools.
+const allToolsBudget = 4850
 
 // workspaceDefinitionBudget is the same cap in workspace mode, which adds the
 // services tool and its instruction line (q5 eShop bench: the breadth
 // questions had no MCP route).
-const workspaceDefinitionBudget = 5200
+const workspaceDefinitionBudget = 3000
 
 type toolDef struct {
 	Name        string          `json:"name"`
@@ -65,6 +70,8 @@ func TestDefinitionsFitBudget(t *testing.T) {
 	checkBudget(t, instr, tools, definitionBudget)
 	instr, tools = loadDefinitionsWith(t, mcpserver.Options{Store: memory.New(), RootDir: ".", RepoRoots: map[string]string{"a": "a"}})
 	checkBudget(t, instr, tools, workspaceDefinitionBudget)
+	allInstr, all := loadDefinitionsWith(t, mcpserver.Options{Store: memory.New(), RootDir: ".", AllTools: true})
+	checkBudget(t, allInstr, all, allToolsBudget)
 	if !strings.Contains(instr, ": services") {
 		t.Fatalf("workspace instructions do not name services: %q", instr)
 	}
@@ -84,11 +91,21 @@ func checkBudget(t *testing.T, instr string, tools []toolDef, definitionBudget i
 	}
 }
 
-func TestInstructionsNameRealTools(t *testing.T) {
+func TestInstructionsNameListedTools(t *testing.T) {
 	instr, tools := loadDefinitions(t)
 	if instr == "" || instr != mcpserver.Instructions {
 		t.Fatalf("initialize should return the server instructions, got %q", instr)
 	}
+	checkInstructions(t, instr, tools)
+	instr, tools = loadDefinitionsWith(t, mcpserver.Options{Store: memory.New(), RootDir: ".", AllTools: true, RepoRoots: map[string]string{"a": "a"}})
+	if len(tools) != 11 {
+		t.Fatalf("AllTools with a workspace lists %d tools, want 11", len(tools))
+	}
+	checkInstructions(t, instr, tools)
+}
+
+func checkInstructions(t *testing.T, instr string, tools []toolDef) {
+	t.Helper()
 	names := map[string]bool{}
 	for _, tool := range tools {
 		names[tool.Name] = true
@@ -99,13 +116,32 @@ func TestInstructionsNameRealTools(t *testing.T) {
 		}
 		i := strings.LastIndex(line, ": ")
 		if i < 0 || !names[line[i+2:]] {
-			t.Fatalf("instruction line %q does not end in a registered tool", line)
+			t.Fatalf("instruction line %q does not end in a listed tool", line)
 		}
 	}
 }
 
+// The tools agents never called are not listed by default, and still answer.
+func TestUnlistedToolsStillAnswer(t *testing.T) {
+	store := memory.New()
+	mustPut(t, store, graph.Node{ID: "func:a.go#Alpha", Kind: parse.KindFunction, Name: "Alpha", Path: "a.go"})
+	opts := mcpserver.Options{Store: store, RootDir: "."}
+	_, tools := loadDefinitionsWith(t, opts)
+	var names []string
+	for _, tool := range tools {
+		names = append(names, tool.Name)
+	}
+	if got := strings.Join(names, " "); got != "affected dependencies resolve_api search_graph" {
+		t.Fatalf("listed tools: %s", got)
+	}
+	b, _ := json.Marshal(mcpserver.New(opts).HandleMessage(context.Background(), []byte(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_symbol","arguments":{"symbol":"Alpha"}}}`)))
+	if !strings.Contains(string(b), "func:a.go#Alpha") {
+		t.Fatalf("get_symbol: %s", b)
+	}
+}
+
 func TestToolsAreReadOnly(t *testing.T) {
-	_, tools := loadDefinitions(t)
+	_, tools := loadDefinitionsWith(t, mcpserver.Options{Store: memory.New(), RootDir: ".", AllTools: true})
 	for _, tool := range tools {
 		ro, de := tool.Annotations.ReadOnlyHint, tool.Annotations.DestructiveHint
 		if ro == nil || !*ro || de == nil || *de {

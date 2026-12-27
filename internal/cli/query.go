@@ -29,6 +29,7 @@ var (
 	queryLimit    int
 
 	queryImpactDepth int
+	queryEntryPoints bool
 	queryImpactLimit int
 	queryPathHops    int
 
@@ -331,10 +332,23 @@ through) is 14. See docs/impact-queries.md.
 
 --depth follows dependents of dependents. A file reached through an import at
 depth 2 or more counts only its imports and top-level code, not everything it
-declares, so deep queries on import-heavy code stay bounded.`,
+declares, so deep queries on import-heavy code stay bounded.
+
+--entry-points lists only where the chains start: the handlers of routes and
+other API operations, and the functions nothing in the index calls (jobs,
+commands, handlers a framework runs, unused code). It follows every chain to
+its end unless --depth is given, and leaves test files out.`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runImpactQuery(cmd, args[0], rank.Affected)
+		if queryEntryPoints {
+			return runImpactQuery(cmd, args[0], func(store graph.Store, seed graph.NodeID, depth, limit int) (rank.ImpactResult, error) {
+				if !cmd.Flags().Changed("depth") {
+					depth = 0
+				}
+				return rank.EntryPoints(store, seed, depth, limit)
+			}, true)
+		}
+		return runImpactQuery(cmd, args[0], rank.Affected, false)
 	},
 }
 
@@ -351,7 +365,7 @@ requirement. Every symbol is listed, one line per file. See
 docs/impact-queries.md.`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runImpactQuery(cmd, args[0], rank.Dependencies)
+		return runImpactQuery(cmd, args[0], rank.Dependencies, false)
 	},
 }
 
@@ -411,7 +425,7 @@ func noPathHint(store graph.Store, from, to graph.NodeID, args []string) string 
 	return fmt.Sprintf("\nno path in the other direction either; synapse query affected '%s' lists what uses it", args[1])
 }
 
-func runImpactQuery(cmd *cobra.Command, symbol string, query func(graph.Store, graph.NodeID, int, int) (rank.ImpactResult, error)) error {
+func runImpactQuery(cmd *cobra.Command, symbol string, query func(graph.Store, graph.NodeID, int, int) (rank.ImpactResult, error), entries bool) error {
 	var (
 		store   graph.Store
 		cleanup func()
@@ -445,7 +459,12 @@ func runImpactQuery(cmd *cobra.Command, symbol string, query func(graph.Store, g
 	if err != nil {
 		return err
 	}
-	res.Note = rank.SeedNote(store, symbol, res)
+	if note := rank.SeedNote(store, symbol, res); note != "" {
+		res.Note = note
+	}
+	if entries {
+		return writeEntryPoints(cmd, res.Entries(), paths)
+	}
 	res.AddSites(rank.AbsolutePaths(queryRoot, roots))
 	if queryJSON {
 		return writeJSON(cmd, res)
@@ -492,6 +511,34 @@ func runImpactQuery(cmd *cobra.Command, symbol string, query func(graph.Store, g
 			lastRepo = g.Repo
 		}
 		fmt.Fprintf(cmd.OutOrStdout(), "  %s: %s\n", paths.Map(g.Repo, g.Path), strings.Join(groups, "; "))
+	}
+	return nil
+}
+
+// writeEntryPoints prints an affected --entry-points answer, one entry per
+// line under its file.
+func writeEntryPoints(cmd *cobra.Command, res rank.EntryList, paths rank.PathMapper) error {
+	if queryJSON {
+		return writeJSON(cmd, res)
+	}
+	out := cmd.OutOrStdout()
+	fmt.Fprintf(out, "seed=%s entry points=%d files=%d%s (walked %d symbols, left out %d in tests)\n", res.Seed, res.Entries, len(res.Files), truncatedMark(res.Truncated), res.Walked, res.Tests)
+	if res.Note != "" {
+		fmt.Fprintf(out, "note: %s\n", res.Note)
+	}
+	for _, f := range res.Files {
+		fmt.Fprintf(out, "  %s\n", paths.Map(f.Repo, f.Path))
+		for _, e := range f.Entries {
+			route := e.Route
+			if route == "" {
+				route = "nothing in the index calls it"
+			}
+			through := ""
+			if e.Through != "" {
+				through = ", through " + e.Through
+			}
+			fmt.Fprintf(out, "    %s L%d: %s (%d hops%s)\n", e.Name, e.Line, route, e.Hops, through)
+		}
 	}
 	return nil
 }
@@ -720,6 +767,7 @@ func init() {
 		c.Flags().BoolVar(&queryJSON, "json", false, "Emit JSON")
 	}
 	queryAffectedCmd.Flags().IntVar(&queryImpactDepth, "depth", 1, "Hops to follow (1 = direct dependents)")
+	queryAffectedCmd.Flags().BoolVar(&queryEntryPoints, "entry-points", false, "List only the route handlers and uncalled functions that reach the symbol, over all hops, without tests")
 	queryDependenciesCmd.Flags().IntVar(&queryImpactDepth, "depth", 1, "Hops to follow (1 = direct dependencies)")
 	for _, c := range []*cobra.Command{queryNeighborhoodCmd, queryAffectedCmd, queryDependenciesCmd} {
 		c.Flags().IntVar(&queryPick, "pick", 0, "When the symbol is ambiguous, use candidate N of the printed list")

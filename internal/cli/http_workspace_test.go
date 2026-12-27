@@ -26,8 +26,8 @@ func runCLI(t *testing.T, args ...string) []byte {
 	resetPersistentFlags(t, cmd)
 	for _, sub := range [][]string{{"query", "services"}, {"query", "affected"}, {"query", "dependencies"}} {
 		if c, _, err := cmd.Find(sub); err == nil {
-			for _, f := range []string{"consumers-of", "calls-from", "endpoint", "json", "repo"} {
-				if f == "json" {
+			for _, f := range []string{"consumers-of", "calls-from", "endpoint", "json", "entry-points", "repo"} {
+				if f == "json" || f == "entry-points" {
 					_ = c.Flags().Set(f, "false")
 				} else {
 					_ = c.Flags().Set(f, "")

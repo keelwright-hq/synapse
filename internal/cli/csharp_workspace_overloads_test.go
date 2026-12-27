@@ -83,3 +83,50 @@ public class Gate
 		}
 	}
 }
+
+// affected --entry-points lists the route handler and the uncalled method,
+// not the service between them and the test.
+func TestQueryAffectedEntryPoints(t *testing.T) {
+	root := t.TempDir()
+	for rel, src := range map[string]string{
+		"src/Service.cs": `namespace App;
+public class Service { public int Load(int id) => Read(id); private int Read(int id) => id; }
+`,
+		"src/ItemsController.cs": `using Microsoft.AspNetCore.Mvc;
+namespace App;
+[ApiController]
+[Route("items")]
+public class ItemsController : ControllerBase
+{
+    private readonly Service _service;
+    [HttpGet("{id}")]
+    public int Get(int id) => _service.Load(id);
+}
+`,
+		"src/NightlyJob.cs": `namespace App;
+public class NightlyJob { private readonly Service _service; public int Run() => _service.Load(1); }
+`,
+		"App.IntegrationTest/Factory.cs": `namespace App;
+public class Factory { private readonly Service _service; public int Seed() => _service.Load(2); }
+`,
+	} {
+		p := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data := t.TempDir()
+	runCLI(t, "index", "--repo", "app", "--data-dir", data, root)
+	out := string(runCLI(t, "query", "affected", "--repo", "app", "--data-dir", data, "Service.Read", "--entry-points"))
+	for _, want := range []string{"entry points=2 files=2", "left out 1 in tests", "ItemsController.Get L8: GET /items/{} (2 hops, through Service.Load)", "NightlyJob.Run L2: nothing in the index calls it"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "Factory.Seed") {
+		t.Errorf("lists test code:\n%s", out)
+	}
+}

@@ -35,6 +35,9 @@ type Options struct {
 	RepoRoots map[string]string
 	// OpenWarnings are soft-fail messages from opening workspace shards.
 	OpenWarnings []string
+	// AllTools lists every tool. By default tools/list leaves out the ones in
+	// unlistedTools, which still answer when called.
+	AllTools bool
 	// Usage counts tool calls in usage.json; nil counts nothing.
 	Usage *usage.Recorder
 }
@@ -72,17 +75,38 @@ func takeFedWarnings(store graph.Store) []string {
 
 // New builds an MCP server with Synapse graph tools and resources.
 func New(opts Options) *server.MCPServer {
-	s := server.NewMCPServer(
-		"synapse",
-		buildinfo.Version,
+	serverOpts := []server.ServerOption{
 		server.WithToolCapabilities(false),
 		server.WithResourceCapabilities(true, false),
 		server.WithInstructions(instructionsFor(opts)),
 		server.WithToolHandlerMiddleware(countCalls(opts.Usage)),
-	)
+	}
+	if !opts.AllTools {
+		serverOpts = append(serverOpts, server.WithToolFilter(listedTools))
+	}
+	s := server.NewMCPServer("synapse", buildinfo.Version, serverOpts...)
 	registerTools(s, opts)
 	registerResources(s, opts)
 	return s
+}
+
+// unlistedTools are left out of tools/list unless Options.AllTools is set. No
+// agent called any of them in 270 recorded runs with Synapse on (eShop and
+// Bitwarden benches, December 2026), and a client puts every listed
+// definition in the model's context on every run.
+var unlistedTools = map[string]bool{
+	"get_symbol": true, "get_neighborhood": true, "shortest_path": true,
+	"co_changes": true, "hot_paths": true, "docs_for_symbol": true,
+}
+
+func listedTools(_ context.Context, tools []mcp.Tool) []mcp.Tool {
+	out := make([]mcp.Tool, 0, len(tools))
+	for _, t := range tools {
+		if !unlistedTools[t.Name] {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // Instructions go to the client at initialize; Claude Code and other clients
@@ -92,9 +116,8 @@ func New(opts Options) *server.MCPServer {
 // is paid on every run: keep it short.
 const Instructions = `Synapse indexes this code's calls, imports, type uses, HTTP routes and events, across all workspace repos. For how code connects, call it before Grep or Read: one call replaces a grep-and-read loop.
 - who calls, uses or breaks if X changes; who handles an event or command: affected
+- which endpoints can reach X, over any number of calls (entry_points=true): affected
 - what X calls or needs: dependencies
-- how A reaches B: shortest_path
-- code to read around X: get_neighborhood
 - which services serve or call an API: resolve_api
 - find a name: search_graph
 Results give paths and lines; Read only those. Grep for text (strings, comments, config).`
@@ -103,17 +126,24 @@ Results give paths and lines; Read only those. Grep for text (strings, comments,
 // services tool exists.
 const servicesInstruction = "\n- service-to-service calls (HTTP, gRPC, events) and their handlers: services"
 
+// allToolsInstructions is added when every tool is listed.
+const allToolsInstructions = "\n- how A reaches B: shortest_path\n- code to read around X: get_neighborhood"
+
 // instructionsFor returns the instructions for a server with these options.
 func instructionsFor(opts Options) string {
-	if len(opts.RepoRoots) == 0 {
-		return Instructions
+	extra := ""
+	if opts.AllTools {
+		extra += allToolsInstructions
+	}
+	if len(opts.RepoRoots) > 0 {
+		extra += servicesInstruction
 	}
 	// Before the closing "Results give paths..." line.
 	i := strings.Index(Instructions, "\nResults give")
 	if i < 0 {
-		return Instructions + servicesInstruction
+		return Instructions + extra
 	}
-	return Instructions[:i] + servicesInstruction + Instructions[i:]
+	return Instructions[:i] + extra + Instructions[i:]
 }
 
 // symbolArg describes every argument that names a graph node.
@@ -310,14 +340,17 @@ func registerTools(s *server.MCPServer, opts Options) {
 		{"affected", "Who calls, uses or breaks if a symbol or route changes: callers (also over HTTP), handlers of an event or command and its senders, references, subclasses, implementers; grouped by file with lines. A type includes its members", rank.Affected},
 		{"dependencies", "What a symbol or route calls (also over HTTP), sends events to, references, inherits or implements; grouped by file with lines. A function includes its closures", rank.Dependencies},
 	} {
-		query := tool.query
-		s.AddTool(mcp.NewTool(tool.name,
+		args := []mcp.ToolOption{
 			mcp.WithDescription(tool.desc),
 			readOnly(),
 			mcp.WithString("symbol", mcp.Required(), mcp.Description(symbolArg)),
 			mcp.WithNumber("depth", mcp.Description("Hops, default 1")),
 			mcp.WithNumber("limit", mcp.Description("Max files, default 100")),
-		), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		}
+		if tool.name == "affected" {
+			args = append(args, mcp.WithBoolean("entry_points", mcp.Description("Only the endpoints that can reach it: route handlers, and functions nothing calls (no route), over all hops, tests left out")))
+		}
+		s.AddTool(mcp.NewTool(tool.name, args...), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			sym, err := req.RequireString("symbol")
 			if err != nil {
 				return argErr(err.Error()), nil
@@ -328,6 +361,10 @@ func registerTools(s *server.MCPServer, opts Options) {
 			}
 			defer closeFn()
 			depth, limit := intArg(req, "depth", 1), intArg(req, "limit", 100)
+			query, entries := tool.query, tool.name == "affected" && boolArg(req, "entry_points", false)
+			if entries {
+				query, depth = rank.EntryPoints, intArg(req, "depth", 0)
+			}
 			run := func(ref string) (rank.ImpactResult, error) {
 				seed, err := rank.ResolveSeed(store, ref)
 				if err != nil {
@@ -337,12 +374,19 @@ func registerTools(s *server.MCPServer, opts Options) {
 				if err != nil {
 					return rank.ImpactResult{}, err
 				}
-				res.Note = rank.SeedNote(store, ref, res)
-				res.AddSites(paths)
+				if note := rank.SeedNote(store, ref, res); note != "" {
+					res.Note = note
+				}
+				if !entries {
+					res.AddSites(paths)
+				}
 				res.MapPaths(paths)
 				return res, nil
 			}
 			wrap := func(res rank.ImpactResult) any {
+				if entries {
+					return map[string]any{"symbol": sym, "result": res.Entries(), "warnings": mergeWarnings(openWarnings, takeFedWarnings(store))}
+				}
 				return map[string]any{"symbol": sym, "result": res, "warnings": mergeWarnings(openWarnings, takeFedWarnings(store))}
 			}
 			return impactOrPick(store, members, tool.name, sym, limit, paths, run, wrap), nil

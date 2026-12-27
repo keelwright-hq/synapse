@@ -343,6 +343,8 @@ func MergeImpact(results []ImpactResult, seeds []graph.NodeID, limit int) Impact
 	out.TotalFiles = len(out.Files)
 	for _, r := range results {
 		out.Truncated = out.Truncated || r.Truncated
+		out.Walked += r.Walked
+		out.Tests += r.Tests
 	}
 	if limit > 0 && len(out.Files) > limit {
 		out.Files = out.Files[:limit]
