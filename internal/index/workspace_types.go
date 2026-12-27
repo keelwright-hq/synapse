@@ -216,8 +216,9 @@ type remoteType struct {
 //     imports (or is inside);
 //   - calls edges for `x.Method()` where x has that type, to the type's method
 //     and, for an interface or virtual method, to the implementations in that
-//     member. A method the type inherits from a base type counts, in any
-//     member, and so does an extension method the file imports;
+//     member, and for an interface also to those in any other member. A
+//     method the type inherits from a base type counts, in any member, and so
+//     does an extension method the file imports;
 //   - implements edges from a method to the interface method it implements;
 //   - one external type node per name for types no member declares
 //     (IPeopleClient from a NuGet package): the first member that uses the
@@ -617,6 +618,11 @@ func linkWorkspaceCalls(cm *csWorkspaceMember, resolve func(*csWorkspaceMember, 
 					if named, tied, err = types.lookup(caller, rt, method, lists, cm); err != nil {
 						return added, err
 					}
+					n, err := linkRemoteImplementations(caller, rt, named, w, types)
+					if err != nil {
+						return added, err
+					}
+					added += n
 				}
 			}
 			if rt.member == cm {
@@ -724,6 +730,38 @@ func linkWorkspaceCalls(cm *csWorkspaceMember, resolve func(*csWorkspaceMember, 
 		}
 		if err := ext.drop(cm, caller); err != nil {
 			return added, err
+		}
+	}
+	return added, nil
+}
+
+// linkRemoteImplementations links a call through a value declared as the
+// interface recv to the methods that implement it in other members than
+// recv's: the contract is in a shared member, the class in another. named are
+// the interface methods the call names.
+func linkRemoteImplementations(caller graph.Node, recv remoteType, named []memberMethod, w *overlayWriter, types *csTypeGraph) (int, error) {
+	if !isCSInterface(recv) {
+		return 0, nil
+	}
+	added := 0
+	for _, nm := range named {
+		impls, err := types.remoteImplementations(caller, recv, nm)
+		if err != nil {
+			return added, err
+		}
+		for _, impl := range impls {
+			ok, err := w.put(caller, impl, parse.EdgeCalls, map[string]string{
+				parse.PropProvenance: parse.ProvenanceInferred,
+				parse.PropMatch:      "cs_typed_receiver",
+				parse.PropDispatch:   parse.DispatchImplementation,
+				parse.PropVia:        nm.method.Props[uri.PropKey],
+			})
+			if err != nil {
+				return added, err
+			}
+			if ok {
+				added++
+			}
 		}
 	}
 	return added, nil

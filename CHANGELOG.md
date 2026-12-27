@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Fixed
+
+- **Callers through an interface in another workspace member are found** (C#).
+  When `IProviders` is in one member and `Providers : IProviders` in another,
+  `affected Providers.Invite` now lists the code that calls
+  `_providers.Invite(...)`, as `calls_impl`. Before, it listed none and gave no
+  warning. Only classes that implement the interface the caller's value is
+  declared as are linked. Run `synapse index --workspace` once after you
+  upgrade. Still not linked: an interface method with more than 16
+  implementations, a test double called from production code, and an override of
+  a base class's method in another member.
+
 ## v0.6.6
 
 ### Added
