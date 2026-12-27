@@ -21,6 +21,17 @@ type csTypeGraph struct {
 	byID    map[*csWorkspaceMember]map[graph.NodeID]graph.Node
 	bases   map[csTypeKey][]remoteType
 	above   map[csTypeKey][][]remoteType // levels without a filter
+	// impls lists, per interface method, what implements it, in any member.
+	// linkWorkspaceInterfaceMembers fills it.
+	impls map[csTypeKey][]implementation
+}
+
+// implementation is a method that implements an interface method, and the
+// type it does so for: the type that declares the method, or one that
+// inherits it.
+type implementation struct {
+	memberMethod
+	by remoteType
 }
 
 type csTypeKey struct {
@@ -36,6 +47,7 @@ func newCSTypeGraph(members []*csWorkspaceMember, overlay graph.Store) *csTypeGr
 		byID:  map[*csWorkspaceMember]map[graph.NodeID]graph.Node{},
 		bases: map[csTypeKey][]remoteType{},
 		above: map[csTypeKey][][]remoteType{},
+		impls: map[csTypeKey][]implementation{},
 	}
 	for _, cm := range members {
 		ids := map[graph.NodeID]graph.Node{}
@@ -247,6 +259,55 @@ func bestFitting(caller graph.Node, methods []memberMethod, args []string, cm *c
 	return out
 }
 
+// remoteImplementations returns the methods a call to the interface method
+// target can run on a value declared as the interface recv, when the type that
+// implements it is in another member than recv. The ones in recv's own member
+// are linked with the call itself. Like dispatchTargets it gives none above
+// maxDispatchTargets, counted over all members, and no test double to a
+// caller outside the tests.
+func (g *csTypeGraph) remoteImplementations(caller graph.Node, recv remoteType, target memberMethod) ([]graph.Node, error) {
+	callerIsTest := parse.IsTestPath(caller.Path)
+	seen := map[csTypeKey]bool{}
+	var out []graph.Node
+	for _, impl := range g.impls[csTypeKey{target.owner.member, target.method.ID}] {
+		k := csTypeKey{impl.owner.member, impl.method.ID}
+		if seen[k] || !callerIsTest && parse.IsTestPath(impl.method.Path) {
+			continue
+		}
+		is, err := g.inherits(impl.by, recv)
+		if err != nil {
+			return nil, err
+		}
+		if !is {
+			continue
+		}
+		seen[k] = true
+		if impl.by.member != recv.member {
+			out = append(out, impl.method)
+		}
+	}
+	if len(seen) > maxDispatchTargets {
+		return nil, nil
+	}
+	return out, nil
+}
+
+// inherits reports whether base is among the base types of t, at any level.
+func (g *csTypeGraph) inherits(t, base remoteType) (bool, error) {
+	levels, err := g.levels(t, nil)
+	if err != nil {
+		return false, err
+	}
+	for _, level := range levels {
+		for _, b := range level {
+			if b.key() == base.key() {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
 func isCSInterface(t remoteType) bool { return t.node.Props[parse.PropTypeKind] == "interface" }
 
 // eachImplementation calls visit for every method that implements an
@@ -254,7 +315,7 @@ func isCSInterface(t remoteType) bool { return t.node.Props[parse.PropTypeKind] 
 // own base list (and the interfaces those extend) with its own methods, else
 // with the nearest base class's. A type that only inherits an interface from
 // a base class implements it with its overrides.
-func (g *csTypeGraph) eachImplementation(visit func(impl, iface memberMethod) error) error {
+func (g *csTypeGraph) eachImplementation(visit func(impl implementation, iface memberMethod) error) error {
 	for _, cm := range g.members {
 		names := make([]string, 0, len(cm.types))
 		for name := range cm.types {
@@ -276,7 +337,7 @@ func (g *csTypeGraph) eachImplementation(visit func(impl, iface memberMethod) er
 	return nil
 }
 
-func (g *csTypeGraph) implementationsBy(t remoteType, visit func(impl, iface memberMethod) error) error {
+func (g *csTypeGraph) implementationsBy(t remoteType, visit func(impl implementation, iface memberMethod) error) error {
 	listed, err := g.levels(t, isCSInterface)
 	if err != nil || len(listed) == 0 && len(g.methodsOn(t, "")) == 0 {
 		return err
@@ -300,7 +361,7 @@ func (g *csTypeGraph) implementationsBy(t remoteType, visit func(impl, iface mem
 					if found == nil {
 						continue
 					}
-					if err := visit(memberMethod{c, *found}, memberMethod{i, want}); err != nil {
+					if err := visit(implementation{memberMethod{c, *found}, t}, memberMethod{i, want}); err != nil {
 						return err
 					}
 					break
@@ -327,7 +388,7 @@ func (g *csTypeGraph) implementationsBy(t remoteType, visit func(impl, iface mem
 						}
 					}
 					if found := implementing(overrides, want, g.methodsOn(i, want.Name)); found != nil {
-						if err := visit(memberMethod{t, *found}, memberMethod{i, want}); err != nil {
+						if err := visit(implementation{memberMethod{t, *found}, t}, memberMethod{i, want}); err != nil {
 							return err
 						}
 					}
@@ -463,7 +524,7 @@ func (idx *Indexer) resolveInterfaceMembers() error {
 	}
 	type pair struct{ from, to graph.NodeID }
 	want := map[pair]bool{}
-	err = newCSTypeGraph([]*csWorkspaceMember{cm}, nil).eachImplementation(func(impl, iface memberMethod) error {
+	err = newCSTypeGraph([]*csWorkspaceMember{cm}, nil).eachImplementation(func(impl implementation, iface memberMethod) error {
 		p := pair{impl.method.ID, iface.method.ID}
 		if want[p] {
 			return nil
@@ -502,7 +563,9 @@ func interfaceMemberProps() map[string]string {
 // the method, or the two are linked only through a type in another member.
 func linkWorkspaceInterfaceMembers(g *csTypeGraph, w *overlayWriter) (int, error) {
 	added := 0
-	err := g.eachImplementation(func(impl, iface memberMethod) error {
+	err := g.eachImplementation(func(impl implementation, iface memberMethod) error {
+		k := csTypeKey{iface.owner.member, iface.method.ID}
+		g.impls[k] = append(g.impls[k], impl)
 		if impl.owner.member == iface.owner.member {
 			edges, err := impl.owner.member.Store.OutEdges(impl.method.ID, parse.EdgeImplements)
 			if err != nil {
