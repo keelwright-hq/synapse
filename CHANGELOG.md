@@ -74,6 +74,12 @@
   inherits it.
 
 The next `synapse index` after you upgrade reads every file again.
+- **Calls made directly on a new object are linked** (C#). In
+  `new SeatUpdate(org).Adjust(2)`, `Adjust` now links to `SeatUpdate.Adjust`,
+  also when the type is in another workspace member or inherits the method.
+  Before, only a call through a variable was linked. Still not linked: the next
+  calls in a chain (`new SeatUpdate(org).Adjust(2).Save()` links `Adjust`, not
+  `Save`), and a file that also declares a property or field named `SeatUpdate`.
 - **`Orders.IntegrationTest/` counts as a test project** (.NET). Only
   `.Test`, `.Tests`, `.Specs` and names ending in `Tests` did. Production code
   no longer links to a test double declared in such a project.

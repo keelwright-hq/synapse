@@ -258,6 +258,9 @@ func walkCSharp(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 				sid := symbolID(name)
 				b.put(graph.Node{ID: sid, Kind: KindSymbol, Name: name})
 				b.edge(caller, sid, EdgeCalls)
+				if recv, typ := csharpNewReceiver(b, field(n, "function")); recv != "" {
+					b.addListProp(caller, PropVarTypes, recv+":"+typ)
+				}
 				if !strings.ContainsAny(name, ",()") {
 					key := name
 					if k, _ := csharpCallTypeArgs(b, n); k > 0 {
@@ -830,6 +833,9 @@ func csharpRawInvocationName(b *builder, inv *tree_sitter.Node) string {
 	if name := csharpConditionalCallee(b, fn); name != "" {
 		return name
 	}
+	if recv, _ := csharpNewReceiver(b, fn); recv != "" {
+		return recv + "." + b.text(field(fn, "name"))
+	}
 	name := calleeName(b, fn)
 	if name == "" && fn != nil {
 		if fn.Kind() == "member_access_expression" {
@@ -841,6 +847,33 @@ func csharpRawInvocationName(b *builder, inv *tree_sitter.Node) string {
 		}
 	}
 	return name
+}
+
+// csharpNewReceiver returns the receiver name and the type of a call made on a
+// new object: `new Update(x).Add(1)` is a call to `Update.Add` on an Update.
+// The caller records the pair as a variable type, so the call resolves like
+// `update.Add(1)`, inherited and extension methods included. It returns "" when
+// the file declares a property or field of that name, which the pair could hide.
+func csharpNewReceiver(b *builder, fn *tree_sitter.Node) (recv, typ string) {
+	if fn == nil || fn.Kind() != "member_access_expression" || field(fn, "name") == nil {
+		return "", ""
+	}
+	e := field(fn, "expression")
+	for e != nil && e.Kind() == "parenthesized_expression" && e.NamedChildCount() == 1 {
+		e = e.NamedChild(0)
+	}
+	if e == nil || e.Kind() != "object_creation_expression" {
+		return "", ""
+	}
+	names := csharpTypeNames(b, field(e, "type"))
+	if len(names) != 1 {
+		return "", ""
+	}
+	recv = TypeLeaf(names[0])
+	if recv == "" || b.csMembers[recv] {
+		return "", ""
+	}
+	return recv, names[0]
 }
 
 // csharpConditionalCallee names a call through `?.` the way calleeName names
