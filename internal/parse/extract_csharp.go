@@ -154,6 +154,7 @@ func walkCSharp(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 			// Likewise `Run(load)` with a local named load is not a method.
 			// `load.Start` stays: the index looks up the local's type.
 			b.dropListValuesFunc(id, PropMethodGroups, func(v string) bool { return declared[v] })
+			recordCSharpLambdaVars(b, n, id)
 			return
 		}
 
@@ -373,7 +374,15 @@ func csharpTypeNames(b *builder, t *tree_sitter.Node) []string {
 			}
 		}
 	case "qualified_name", "alias_qualified_name":
-		return csharpTypeNames(b, field(t, "name"))
+		names := csharpTypeNames(b, field(t, "name"))
+		// `V2.IOrders` after `using V2 = Shop.Orders.V2;` is that namespace's
+		// IOrders and no other.
+		if q := field(t, "qualifier"); q != nil && q.Kind() == "identifier" && len(names) == 1 {
+			if ns := b.csAliases[b.text(q)]; ns != "" {
+				return []string{AliasedType(ns + "." + TypeLeaf(names[0]))}
+			}
+		}
+		return names
 	case "nullable_type", "array_type", "pointer_type", "ref_type", "scoped_type":
 		return csharpTypeNames(b, field(t, "type"))
 	case "tuple_element":
@@ -596,11 +605,16 @@ func extractCSharpUsing(b *builder, n *tree_sitter.Node, parent graph.NodeID) {
 		return
 	}
 	iid := importID(b.path, spec)
+	m := csUsingAliasRe.FindStringSubmatch(b.text(n))
+	renames := m != nil && m[1] != lastDotted(strings.TrimPrefix(m[2], "global::"))
+	if have, ok := b.nodes[iid]; ok && renames && have.Props[PropRenamed] == "" {
+		return // a plain using of the same namespace says more
+	}
 	b.put(graph.Node{ID: iid, Kind: KindImport, Name: spec, Path: b.path})
 	if strings.HasPrefix(strings.TrimSpace(b.text(n)), "global ") {
 		b.setProp(iid, PropGlobal, "1")
 	}
-	if m := csUsingAliasRe.FindStringSubmatch(b.text(n)); m != nil && m[1] != lastDotted(strings.TrimPrefix(m[2], "global::")) {
+	if renames {
 		b.setProp(iid, PropRenamed, "1")
 	}
 	if csUsingInNamespace(n) {
@@ -1203,8 +1217,9 @@ func csharpMethodGroupArg(b *builder, a *tree_sitter.Node) string {
 }
 
 // csharpArgKinds describes each argument for overload resolution: a literal
-// kind, $name for a variable (this.x gives $this.x), the type of `new T()`
-// or `(T)x`, or ? when unknown (named, ref and out arguments included).
+// kind, $name for a variable (this.x gives $this.x) and $a.b for a member of
+// one, the type of `new T()` or `(T)x`, [] for a sequence (`xs.ToList()`,
+// `[a, b]`), or ? when unknown (named, ref and out arguments included).
 func csharpArgKinds(b *builder, args *tree_sitter.Node) []string {
 	var out []string
 	if args == nil {
@@ -1228,6 +1243,9 @@ func csharpArgKind(b *builder, a *tree_sitter.Node) string {
 		return "?"
 	}
 	e := a.NamedChild(0)
+	for e.Kind() == "postfix_unary_expression" && strings.HasSuffix(b.text(e), "!") && e.NamedChildCount() == 1 {
+		e = e.NamedChild(0) // `user!`
+	}
 	switch e.Kind() {
 	case "integer_literal":
 		t := strings.ToLower(b.text(e))
@@ -1264,6 +1282,14 @@ func csharpArgKind(b *builder, a *tree_sitter.Node) string {
 			if nm := field(e, "name"); nm != nil {
 				return "$this." + b.text(nm)
 			}
+		} else if nm := field(e, "name"); x != nil && x.Kind() == "identifier" && nm != nil && nm.Kind() == "identifier" {
+			return "$" + b.text(x) + "." + b.text(nm)
+		}
+	case "collection_expression", "array_creation_expression", "implicit_array_creation_expression":
+		return ArgSequence
+	case "invocation_expression":
+		if fn := field(e, "function"); fn != nil && fn.Kind() == "member_access_expression" && csharpSequenceMethods[csharpStripTypeArgs(b.text(field(fn, "name")))] {
+			return ArgSequence
 		}
 	case "object_creation_expression", "cast_expression":
 		if names := csharpTypeNames(b, field(e, "type")); len(names) == 1 {
@@ -1271,4 +1297,75 @@ func csharpArgKind(b *builder, a *tree_sitter.Node) string {
 		}
 	}
 	return "?"
+}
+
+// csharpSequenceMethods are the LINQ methods whose result is a sequence,
+// whatever they are called on.
+var csharpSequenceMethods = map[string]bool{
+	"Select": true, "SelectMany": true, "ToList": true, "ToArray": true, "ToHashSet": true,
+}
+
+// recordCSharpLambdaVars records, for a member, the lambda parameters whose
+// type the call's one type argument may give: in
+// `Run<IHandler>(kind, h => h.Handle())` h is an IHandler when Run's second
+// parameter is a `Func<T, ...>` or `Action<T>`. The index checks that. A name
+// that the member also uses for something else, or for another type, is left
+// out, since types are kept per member and not per lambda.
+func recordCSharpLambdaVars(b *builder, member *tree_sitter.Node, owner graph.NodeID) {
+	entries, clash := map[string]string{}, map[string]bool{}
+	var names []string
+	csharpDeclaredNamesFunc(b, member, func(name string, at *tree_sitter.Node) {
+		entry := ""
+		if at.Kind() == "lambda_expression" {
+			entry = csharpLambdaCall(b, at)
+		}
+		old, seen := entries[name]
+		if !seen {
+			names = append(names, name)
+			entries[name] = entry
+		}
+		if entry == "" || b.csMembers[name] || seen && old != entry {
+			clash[name] = true
+		}
+	})
+	for _, name := range names {
+		if !clash[name] {
+			b.addListProp(owner, PropLambdaVars, name+"="+entries[name])
+		}
+	}
+}
+
+// csharpLambdaCall describes the call a lambda is an argument of, as
+// "Callee<T>@i" with i its position, when the call passes one type argument;
+// "" otherwise.
+func csharpLambdaCall(b *builder, lambda *tree_sitter.Node) string {
+	arg := lambda.Parent()
+	if arg == nil || arg.Kind() != "argument" || arg.NamedChildCount() != 1 {
+		return ""
+	}
+	args := arg.Parent()
+	if args == nil || args.Kind() != "argument_list" {
+		return ""
+	}
+	inv := args.Parent()
+	if inv == nil || inv.Kind() != "invocation_expression" {
+		return ""
+	}
+	_, typ := csharpCallTypeArgs(b, inv)
+	callee := csharpInvocationName(b, inv)
+	if typ == "" || callee == "" || strings.ContainsAny(callee, ",()=<@") {
+		return ""
+	}
+	pos := 0
+	for i := uint(0); i < args.NamedChildCount(); i++ {
+		c := args.NamedChild(i)
+		if c == nil || c.Kind() != "argument" {
+			continue
+		}
+		if sameNode(c, arg) {
+			return callee + "<" + typ + ">@" + strconv.Itoa(pos)
+		}
+		pos++
+	}
+	return ""
 }

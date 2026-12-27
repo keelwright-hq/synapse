@@ -93,6 +93,9 @@ func loadCSWorkspaceMember(m WorkspaceMember) (*csWorkspaceMember, error) {
 				cm.hier.ifaces[n.Name] = true
 			}
 			cm.hier.types[n.Name] = true
+			if hasModifier(n, "implicit") {
+				cm.hier.converts[n.Name] = true
+			}
 			if n.Props[parse.PropVarTypes] != "" {
 				if cm.propTypes[n.Name] == nil {
 					cm.propTypes[n.Name] = map[string][]string{}
@@ -144,6 +147,11 @@ func (cm *csWorkspaceMember) sees(path, ns string) bool {
 	if containsString(cm.usings[path], ns) || containsString(cm.globalUsings, ns) {
 		return true
 	}
+	return cm.inside(path, ns)
+}
+
+// inside reports whether file path declares a type in namespace ns or below.
+func (cm *csWorkspaceMember) inside(path, ns string) bool {
 	for _, own := range cm.namespaces[path] {
 		if own == ns || strings.HasPrefix(own, ns+".") {
 			return true
@@ -165,7 +173,7 @@ func (cm *csWorkspaceMember) seesType(path, name string, nss []string) bool {
 	}
 	for _, ns := range nss {
 		full := ns + "." + name
-		if cm.sees(path, ns) || !cm.scope.isRenamed(path, full) && (containsString(cm.usings[path], full) || containsString(cm.globalUsings, full)) {
+		if cm.sees(path, ns) && (!cm.scope.isRenamed(path, ns) || cm.inside(path, ns)) || !cm.scope.isRenamed(path, full) && (containsString(cm.usings[path], full) || containsString(cm.globalUsings, full)) {
 			return true
 		}
 	}
@@ -455,6 +463,10 @@ func LinkWorkspaceTypes(members []WorkspaceMember, overlay graph.Store) (Workspa
 	}
 	stats.ImplementsEdges = ifaceEdges
 	exts := loadWorkspaceExtensions(cms)
+	all := mergedHierarchy(cms)
+	for _, cm := range cms {
+		cm.hier.all = all
+	}
 	for _, cm := range cms {
 		n, err := linkWorkspaceCalls(cm, resolve, &w, types, exts)
 		if err != nil {
@@ -480,6 +492,34 @@ func LinkWorkspaceTypes(members []WorkspaceMember, overlay graph.Store) (Workspa
 		}
 	}
 	return stats, nil
+}
+
+// mergedHierarchy joins the members' types by name, with the types of their
+// fields and properties.
+func mergedHierarchy(cms []*csWorkspaceMember) *typeHierarchy {
+	all := newTypeHierarchy()
+	all.props = map[string]map[string][]string{}
+	for _, cm := range cms {
+		for name := range cm.hier.types {
+			all.types[name] = true
+			all.ifaces[name] = all.ifaces[name] || cm.hier.ifaces[name]
+			all.converts[name] = all.converts[name] || cm.hier.converts[name]
+			all.add(name, strings.Join(cm.hier.supers[name], ","))
+		}
+		for typ, props := range cm.propTypes {
+			if all.props[typ] == nil {
+				all.props[typ] = map[string][]string{}
+			}
+			for name, types := range props {
+				for _, t := range types {
+					if !containsString(all.props[typ][name], t) {
+						all.props[typ][name] = append(all.props[typ][name], t)
+					}
+				}
+			}
+		}
+	}
+	return all
 }
 
 // workspaceExtensions holds every member's C# extension methods.
@@ -553,7 +593,50 @@ func linkWorkspaceCalls(cm *csWorkspaceMember, resolve func(*csWorkspaceMember, 
 	added := 0
 	for _, caller := range cm.callers {
 		argLists := parseCallArgs(caller.Props[parse.PropCallArgs])
-		locals := remoteFactoryLocals(cm, caller, argLists, resolve)
+		var locals map[string]remoteType
+		// receiver returns the workspace type of the variable recv.
+		receiver := func(recv string, viaSelf bool) (remoteType, bool) {
+			if rt, ok := locals[recv]; ok && !viaSelf {
+				return rt, true
+			}
+			vt := varTypes(caller, recv, viaSelf, cm.propTypes, cm.hier)
+			if len(vt) != 1 {
+				return remoteType{}, false
+			}
+			typ := csUsedTypeName(vt[0])
+			rt, ok := resolve(cm, caller.Path, typ)
+			if !ok && cm.owns(caller.Path, typ) {
+				rt, ok = cm.declaredType(caller.Path, typ)
+			}
+			return rt, ok
+		}
+		var lambdaErr error
+		caller = withVarTypes(caller, lambdaVarTypes(caller, func(callee string) []graph.Node {
+			qualifier, method := splitCalleeQualifier(callee)
+			rt, ok := cm.enclosingType(caller)
+			if qualifier != "" && qualifier != "this" {
+				rt, ok = receiver(strings.TrimPrefix(qualifier, "this."), strings.HasPrefix(qualifier, "this."))
+			}
+			if !ok {
+				return nil
+			}
+			found, _, err := types.lookup(caller, rt, method, nil, cm)
+			if err != nil {
+				lambdaErr = err
+			}
+			out := make([]graph.Node, len(found))
+			for i, m := range found {
+				out[i] = m.method
+			}
+			return out
+		}))
+		if lambdaErr != nil {
+			return added, lambdaErr
+		}
+		locals, localNames := remoteFactoryLocals(cm, caller, argLists, resolve)
+		// typedCaller knows the types of those locals too. It is what decides
+		// between overloads by the arguments a call passes.
+		typedCaller := withVarTypes(caller, localNames)
 		var ext callerExtensions
 		// Method groups come last: a method also called by name keeps its
 		// plain call edge.
@@ -580,7 +663,7 @@ func linkWorkspaceCalls(cm *csWorkspaceMember, resolve func(*csWorkspaceMember, 
 				if !ok {
 					continue
 				}
-				found, ties, err := types.lookup(caller, self, method, argLists[callee], cm)
+				found, ties, err := types.lookup(typedCaller, self, method, argLists[callee], cm)
 				if err != nil {
 					return added, err
 				}
@@ -601,33 +684,24 @@ func linkWorkspaceCalls(cm *csWorkspaceMember, resolve func(*csWorkspaceMember, 
 				rt, typed = self, true
 			} else if recv := strings.TrimPrefix(qualifier, "this."); !strings.Contains(recv, ".") {
 				viaSelf := strings.HasPrefix(qualifier, "this.")
-				if rt, typed = locals[recv]; viaSelf || !typed {
-					if vt := varTypes(caller, recv, viaSelf, cm.propTypes, cm.hier); len(vt) == 1 {
-						typ := csUsedTypeName(vt[0])
-						if rt, typed = resolve(cm, caller.Path, typ); !typed && cm.owns(caller.Path, typ) {
-							rt, typed = cm.declaredType(caller.Path, typ)
-						}
-					} else {
-						typed = false
-					}
-				}
+				rt, typed = receiver(recv, viaSelf)
 				if typed {
 					lists := argLists[callee]
 					if group {
 						lists = nil
 					}
 					var err error
-					if named, tied, err = types.lookup(caller, rt, method, lists, cm); err != nil {
+					if named, tied, err = types.lookup(typedCaller, rt, method, lists, cm); err != nil {
 						return added, err
 					}
-					n, err := linkRemoteImplementations(caller, rt, named, w, types)
+					n, err := linkImplementations(cm, caller, rt, named, w, types)
 					if err != nil {
 						return added, err
 					}
 					added += n
 				} else if !viaSelf && !group {
 					// Not a value the caller knows: `Mapper.From(x)` names a type.
-					st, found, ties, err := types.staticCall(caller, recv, method, argLists[callee], cm, resolve)
+					st, found, ties, err := types.staticCall(typedCaller, recv, method, argLists[callee], cm, resolve)
 					if err != nil {
 						return added, err
 					}
@@ -658,7 +732,7 @@ func linkWorkspaceCalls(cm *csWorkspaceMember, resolve func(*csWorkspaceMember, 
 				if group || len(exts.byName[method]) == 0 {
 					continue
 				}
-				n, err := linkWorkspaceExtension(cm, caller, callee, rt, typed, argLists[callee], w, types, exts, &ext)
+				n, err := linkWorkspaceExtension(cm, caller, typedCaller, callee, rt, typed, argLists[callee], w, types, exts, &ext)
 				if err != nil {
 					return added, err
 				}
@@ -688,9 +762,9 @@ func linkWorkspaceCalls(cm *csWorkspaceMember, resolve func(*csWorkspaceMember, 
 				if ok || w.has(caller, target, parse.EdgeCalls) {
 					linked = true
 				}
-				// An interface method or a virtual one also reaches the
-				// implementations on the receiver's subtypes in its member.
-				if !rt.member.hier.ifaces[rt.node.Name] && !hasModifier(target, "abstract") && !hasModifier(target, "virtual") {
+				// A virtual method also reaches the overrides on the receiver's
+				// subtypes in its member (linkImplementations did interfaces).
+				if isCSInterface(rt) || !hasModifier(target, "abstract") && !hasModifier(target, "virtual") {
 					continue
 				}
 				if qualifier == "" || qualifier == "this" {
@@ -699,11 +773,16 @@ func linkWorkspaceCalls(cm *csWorkspaceMember, resolve func(*csWorkspaceMember, 
 				subs := rt.member.hier.descendants(rt.node.Name)
 				sort.Strings(subs)
 				var impls []graph.Node
+				overloads := types.methodsOn(nm.owner, method)
 				for _, sub := range subs {
+					var on []graph.Node
 					for _, m := range rt.member.methods[sub] {
-						if m.Name == method && len(splitParams(methodSig(m))) == len(splitParams(methodSig(target))) {
-							impls = append(impls, m)
+						if m.Name == method {
+							on = append(on, m)
 						}
+					}
+					if m := implementing(on, target, overloads); m != nil {
+						impls = append(impls, *m)
 					}
 				}
 				if len(impls) > maxDispatchTargets {
@@ -746,22 +825,26 @@ func linkWorkspaceCalls(cm *csWorkspaceMember, resolve func(*csWorkspaceMember, 
 	return added, nil
 }
 
-// linkRemoteImplementations links a call through a value declared as the
-// interface recv to the methods that implement it in other members than
-// recv's: the contract is in a shared member, the class in another. named are
-// the interface methods the call names.
-func linkRemoteImplementations(caller graph.Node, recv remoteType, named []memberMethod, w *overlayWriter, types *csTypeGraph) (int, error) {
+// linkImplementations links a call in cm through a value declared as the
+// interface recv to the methods that implement it, in any member: the
+// contract is often in a shared member and the class in another. named are
+// the interface methods the call names. What cm declares on both sides, its
+// own index has linked.
+func linkImplementations(cm *csWorkspaceMember, caller graph.Node, recv remoteType, named []memberMethod, w *overlayWriter, types *csTypeGraph) (int, error) {
 	if !isCSInterface(recv) {
 		return 0, nil
 	}
 	added := 0
 	for _, nm := range named {
-		impls, err := types.remoteImplementations(caller, recv, nm)
+		impls, err := types.implementationsOf(caller, recv, nm)
 		if err != nil {
 			return added, err
 		}
 		for _, impl := range impls {
-			ok, err := w.put(caller, impl, parse.EdgeCalls, map[string]string{
+			if recv.member == cm && nm.owner.member == cm && impl.owner.member == cm {
+				continue
+			}
+			ok, err := w.put(caller, impl.method, parse.EdgeCalls, map[string]string{
 				parse.PropProvenance: parse.ProvenanceInferred,
 				parse.PropMatch:      "cs_typed_receiver",
 				parse.PropDispatch:   parse.DispatchImplementation,
@@ -864,7 +947,7 @@ func (x *callerExtensions) drop(cm *csWorkspaceMember, caller graph.Node) error 
 // method it means, in any member. The member's own index has already linked
 // calls it could settle alone; with every member's types known, a link that
 // no longer holds is removed and the call is unresolved again.
-func linkWorkspaceExtension(cm *csWorkspaceMember, caller graph.Node, callee string, rt remoteType, typed bool, argLists [][]string, w *overlayWriter, types *csTypeGraph, exts *workspaceExtensions, ext *callerExtensions) (int, error) {
+func linkWorkspaceExtension(cm *csWorkspaceMember, caller, typedCaller graph.Node, callee string, rt remoteType, typed bool, argLists [][]string, w *overlayWriter, types *csTypeGraph, exts *workspaceExtensions, ext *callerExtensions) (int, error) {
 	_, method := splitCalleeQualifier(callee)
 	typ, ok := csCallReceiver(caller, callee, cm.propTypes, cm.hier)
 	if !ok {
@@ -892,7 +975,7 @@ func linkWorkspaceExtension(cm *csWorkspaceMember, caller graph.Node, callee str
 	var own []graph.Node // methods of this member, linked by its own index
 	linked := false
 	for _, args := range argLists {
-		n, argTypes := csExtensionArgs(caller, args, cm.propTypes, cm.hier)
+		n, argTypes := csExtensionArgs(typedCaller, args, cm.propTypes, cm.hier)
 		picked := pickExtension(cm, caller, exts.byName[method], recv, argTypes, n, cm.scope, cm.hier, func(t string) bool { return exts.types[t] }, exts.members[method])
 		for _, m := range picked {
 			if exts.owner[m.Props[uri.PropKey]] == cm {
@@ -957,15 +1040,16 @@ func (cm *csWorkspaceMember) enclosingType(caller graph.Node) (remoteType, bool)
 // every overload the call can reach must return the same type. The return
 // type name is read where the method is declared, so the caller's file need
 // not import its namespace. Entries resolve in source order, so a later
-// `var y = x.Other()` can use x.
-func remoteFactoryLocals(cm *csWorkspaceMember, caller graph.Node, argLists map[string][][]string, resolve func(*csWorkspaceMember, string, string) (remoteType, bool)) map[string]remoteType {
+// `var y = x.Other()` can use x. names holds var_types entries for the same
+// locals and for those of a type no member declares (`ICollection`).
+func remoteFactoryLocals(cm *csWorkspaceMember, caller graph.Node, argLists map[string][][]string, resolve func(*csWorkspaceMember, string, string) (remoteType, bool)) (out map[string]remoteType, names []string) {
 	raw := caller.Props[parse.PropVarCalls]
 	if raw == "" {
-		return nil
+		return nil, nil
 	}
 	declared := map[string][]string{}
 	addVarTypes(declared, caller.Props[parse.PropVarTypes])
-	out := map[string]remoteType{}
+	out = map[string]remoteType{}
 	for _, entry := range strings.Split(raw, ",") {
 		name, callee, ok := strings.Cut(entry, "=")
 		if !ok || name == "" || callee == "" || len(declared[name]) > 0 {
@@ -995,6 +1079,7 @@ func remoteFactoryLocals(cm *csWorkspaceMember, caller graph.Node, argLists map[
 			} else if rt, ok := cm.declaredType(caller.Path, typeArg); ok {
 				out[name] = rt
 			}
+			names = append(names, name+":"+parse.TypeLeaf(typeArg))
 		}
 		// owner declares the receiver's type, named typ.
 		var owner *csWorkspaceMember
@@ -1059,13 +1144,14 @@ func remoteFactoryLocals(cm *csWorkspaceMember, caller graph.Node, argLists map[
 		if ret == "" {
 			continue
 		}
+		names = append(names, name+":"+parse.TypeLeaf(ret))
 		if rt, ok := owner.declaredType(decl.Path, ret); ok {
 			out[name] = rt
 		} else if rt, ok := resolve(owner, decl.Path, ret); ok {
 			out[name] = rt
 		}
 	}
-	return out
+	return out, names
 }
 
 // declaredType returns the one type named name that cm declares and that

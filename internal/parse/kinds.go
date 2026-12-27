@@ -157,6 +157,12 @@ const (
 	// and "x=Callee<T>" when the call passes the one type argument T.
 	PropCallArgs = "call_args"
 	PropVarCalls = "var_calls"
+	// ArgSequence is the kind of a call_args argument that is a sequence of
+	// some element type: `xs.ToList()`, `xs.Select(...)`, `[a, b]`.
+	ArgSequence = "[]"
+	// PropLambdaVars holds "h=Callee<T>@1" for the lambda parameter h in
+	// `Callee<T>(x, h => ...)`, where 1 is the argument's position.
+	PropLambdaVars = "lambda_vars"
 	// PropMatch on a calls edge says how the target was picked.
 	// MatchTiedOverload: the C# or Java call fits several overloads of one method
 	// equally well, and is linked to each of them.

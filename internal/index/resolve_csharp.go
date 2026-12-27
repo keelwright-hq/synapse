@@ -81,6 +81,14 @@ var csFactoryMethods = map[string]bool{
 // Entries resolve in source order, so a later factory call through an
 // earlier factory-typed local works.
 func typeFactoryLocals(caller graph.Node, argLists map[string][][]string, defsByName, implsByName map[string][]graph.Node, propTypes map[string]map[string][]string, hier *typeHierarchy, fileImports []string) graph.Node {
+	caller = withVarTypes(caller, lambdaVarTypes(caller, func(callee string) []graph.Node {
+		_, member := splitCalleeQualifier(callee)
+		if qualifier, _ := splitCalleeQualifier(callee); qualifier == "" || qualifier == "this" {
+			return csSelfMethods(caller, defsByName[member], hier)
+		}
+		m, _ := typedReceiverMatches(caller, callee, defsByName[member], propTypes, hier)
+		return m
+	}))
 	raw := caller.Props[parse.PropVarCalls]
 	if raw == "" {
 		return caller
@@ -168,6 +176,75 @@ func typeFactoryLocals(caller graph.Node, argLists map[string][][]string, defsBy
 		caller.Props[parse.PropVarTypes] = v
 	}
 	return caller
+}
+
+// withVarTypes returns caller with more var_types entries ("name:Type").
+func withVarTypes(caller graph.Node, entries []string) graph.Node {
+	if len(entries) == 0 {
+		return caller
+	}
+	props := make(map[string]string, len(caller.Props)+1)
+	for k, v := range caller.Props {
+		props[k] = v
+	}
+	if have := props[parse.PropVarTypes]; have != "" {
+		entries = append([]string{have}, entries...)
+	}
+	props[parse.PropVarTypes] = strings.Join(entries, ",")
+	caller.Props = props
+	return caller
+}
+
+// lambdaVarTypes returns var_types entries for the lambda parameters of
+// caller that the type argument of the call around them types: h is an
+// IHandler in `Run<IHandler>(kind, h => h.Handle())` when every generic
+// overload of Run that find returns takes a delegate of its type parameter
+// there. A call to a method outside the index gives none.
+func lambdaVarTypes(caller graph.Node, find func(callee string) []graph.Node) []string {
+	raw := caller.Props[parse.PropLambdaVars]
+	if raw == "" {
+		return nil
+	}
+	var out []string
+	for _, entry := range strings.Split(raw, ",") {
+		name, call, _ := strings.Cut(entry, "=")
+		callee, at, ok := strings.Cut(call, ">@")
+		callee, typ, ok2 := strings.Cut(callee, "<")
+		pos, err := strconv.Atoi(at)
+		if name == "" || typ == "" || !ok || !ok2 || err != nil {
+			continue
+		}
+		generic, takes := 0, 0
+		for _, m := range find(callee) {
+			if typeParamCount(m) != 1 {
+				continue
+			}
+			generic++
+			if params := splitParams(methodSig(m)); pos < len(params) && takesTypeParam(params[pos]) {
+				takes++
+			}
+		}
+		if generic > 0 && takes == generic {
+			out = append(out, name+":"+typ)
+		}
+	}
+	return out
+}
+
+// takesTypeParam reports whether a parameter type is a delegate whose first
+// argument is a type parameter: `Func<T,Task>`, `Action<T>`.
+func takesTypeParam(p string) bool {
+	p = csPlainType(p)
+	if inner, ok := strings.CutPrefix(p, "Expression<"); ok {
+		p = strings.TrimSuffix(inner, ">")
+	}
+	outer, inner, ok := strings.Cut(p, "<")
+	if !ok || outer != "Func" && outer != "Action" && outer != "Predicate" {
+		return false
+	}
+	args := splitParams(strings.TrimSuffix(inner, ">"))
+	// `Func<T>` returns its one argument and takes none.
+	return len(args) > 0 && isGenericParamName(args[0]) && (outer != "Func" || len(args) > 1)
 }
 
 // narrowOverloads keeps, among candidates declared on the same type, the
@@ -263,8 +340,14 @@ func csArgType(caller graph.Node, a string, propTypes map[string]map[string][]st
 	if strings.HasPrefix(name, "this.") {
 		name, viaSelf = name[len("this."):], true
 	}
+	name, member, _ := strings.Cut(name, ".")
 	if ts := varTypes(caller, name, viaSelf, propTypes, hier); len(ts) == 1 {
 		typ := parse.TypeLeaf(ts[0])
+		if member != "" { // request.User
+			if typ = hier.memberType(typ, member, propTypes); typ == "" {
+				return "?"
+			}
+		}
 		if a, ok := csAliases[typ]; ok {
 			return a // `String id` is a string
 		}
@@ -442,6 +525,24 @@ var csLibraryStructs = map[string]bool{
 	"Guid": true, "DateTime": true, "DateOnly": true, "TimeOnly": true, "TimeSpan": true, "CancellationToken": true,
 }
 
+// bareCallable returns the candidates a bare call M() in caller can mean:
+// no instance method of a type the caller's does not inherit. `View()` in a
+// controller is not the View(Guid id) of another controller.
+func bareCallable(caller graph.Node, candidates []graph.Node, hier *typeHierarchy) []graph.Node {
+	owners := []string{methodReceiver(caller)}
+	for _, level := range hier.ancestors(owners[0]) {
+		owners = append(owners, level...)
+	}
+	var out []graph.Node
+	for _, m := range candidates {
+		if m.Kind == parse.KindMethod && !hasModifier(m, "static") && !containsString(owners, methodReceiver(m)) {
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
 // callsLibraryBase reports whether the bare call M(args) in caller runs a
 // method inherited from a class outside the index rather than the caller's
 // own M: `View(model)` in a controller that also declares `View(Guid id)`.
@@ -485,8 +586,9 @@ func (h *typeHierarchy) hasLibraryBase(name string) bool {
 	return false
 }
 
-// overloadFits reports whether method m accepts argTypes, and how many of
-// them match a parameter type exactly.
+// overloadFits reports whether method m accepts argTypes, and how well: the
+// more arguments match a parameter type exactly the better, and among equals
+// a method that surely takes them all beats one that only may.
 func overloadFits(m graph.Node, argTypes []string, hier *typeHierarchy) (int, bool) {
 	params := splitParams(methodSig(m))
 	lo, hi := csArity(m, len(params))
@@ -494,7 +596,7 @@ func overloadFits(m graph.Node, argTypes []string, hier *typeHierarchy) (int, bo
 	if len(argTypes) < lo || hi >= 0 && len(argTypes) > hi {
 		return 0, false
 	}
-	exact := 0
+	score, sure := 0, len(argTypes) > 0
 	for i, at := range argTypes {
 		var p string
 		switch {
@@ -506,20 +608,28 @@ func overloadFits(m graph.Node, argTypes []string, hier *typeHierarchy) (int, bo
 				return 0, false
 			}
 			p = strings.TrimSuffix(params[len(params)-1], "[]")
+			if at == parse.ArgSequence && len(argTypes) == len(params) {
+				sure = false
+				continue // passed whole
+			}
 		case i < len(params):
 			p = params[i]
 		default:
 			return 0, false
 		}
-		e, ok := argFits(at, p, hier)
+		fit, ok := argFits(at, p, hier)
 		if !ok {
 			return 0, false
 		}
-		if e {
-			exact++
+		sure = sure && fit >= fitSure
+		if fit == fitExact {
+			score += 2
 		}
 	}
-	return exact, true
+	if sure {
+		score++
+	}
+	return score, true
 }
 
 // splitParams splits "(a,Dictionary<string,int>,c)" at top-level commas.
@@ -575,10 +685,19 @@ func isCSPredefined(t string) bool {
 	return false
 }
 
+// How well an argument fits a parameter.
+const (
+	fitMaybe = iota // the index cannot tell, or the parameter is an object
+	fitSure         // an implicit conversion the index knows, or a type parameter
+	fitExact        // the same type
+)
+
 // argFits reports whether an argument of type at can be passed to a
-// parameter of type p, and whether the match is exact. Unknown arguments
-// fit anything; so do parameters of a generic type (T, TEntity).
-func argFits(at, p string, hier *typeHierarchy) (exact, ok bool) {
+// parameter of type p, and how well. Unknown arguments fit anything.
+func argFits(at, p string, hier *typeHierarchy) (fit int, ok bool) {
+	if hier.all != nil {
+		hier = hier.all
+	}
 	nullable := strings.HasSuffix(p, "?")
 	p = strings.TrimSuffix(p, "?")
 	outer := p
@@ -592,51 +711,69 @@ func argFits(at, p string, hier *typeHierarchy) (exact, ok bool) {
 		outer = a
 	}
 	if at == "?" {
-		return false, true
+		return fitMaybe, true
 	}
 	if outer == "object" || outer == "dynamic" {
-		return false, true
+		return fitMaybe, true
 	}
 	if isGenericParamName(outer) && !strings.HasSuffix(p, "[]") {
-		return false, true
+		if at != "null" && (isCSPredefined(at) || hier.types[at]) {
+			return fitSure, true
+		}
+		return fitMaybe, true // a list may fit `IEnumerable<T>` better
+	}
+	if at == parse.ArgSequence {
+		// A library type may be a sequence; a repo type is taken not to be.
+		return fitMaybe, strings.HasSuffix(p, "[]") || !isCSPredefined(outer) && !hier.types[outer]
 	}
 	if strings.HasSuffix(p, "[]") {
 		// Arrays: only an unknown, null or same-named array argument.
-		return false, at == "null"
+		return fitMaybe, at == "null"
 	}
 	valueType := isCSPredefined(outer) && outer != "string" && outer != "object" && outer != "dynamic"
 	switch at {
 	case "null":
-		return false, nullable || !valueType
+		return fitMaybe, nullable || !valueType
 	case "string":
 		if outer == "string" {
-			return true, true
+			return fitExact, true
 		}
-		return false, !isCSPredefined(outer) && !hier.types[outer]
+		return fitMaybe, !isCSPredefined(outer) && !hier.types[outer]
 	case "bool":
-		return outer == "bool", outer == "bool"
+		return fitExact, outer == "bool"
 	}
 	if to, ok := csNumericTo[at]; ok {
-		return outer == at, containsString(to, outer)
+		if outer == at {
+			return fitExact, true
+		}
+		return fitSure, containsString(to, outer)
 	}
 	// A named type.
 	if outer == at {
-		return true, true
+		return fitExact, true
 	}
 	if isCSPredefined(outer) {
-		return false, false
+		return fitMaybe, false
 	}
 	for _, level := range hier.ancestors(at) {
 		if containsString(level, outer) {
-			return false, true
+			return fitSure, true
 		}
 	}
 	if hier.types[outer] {
 		// A repo type the argument's type does not inherit.
-		return false, false
+		return fitMaybe, false
 	}
-	// A library type (IEnumerable<T>, IDisposable): unknown, so it fits.
-	return false, true
+	// A library type (IEnumerable<T>, IDisposable). It does not fit a type
+	// whose whole ancestry is indexed; otherwise it is unknown, so it fits.
+	return fitMaybe, csImplicitBases[outer] || hier.converts[at] || !hier.closed(at)
+}
+
+// csImplicitBases are library types that a declared type (an enum, struct,
+// record or delegate) has as a base without naming it.
+var csImplicitBases = map[string]bool{
+	"Enum": true, "ValueType": true, "IEquatable": true, "IComparable": true, "IFormattable": true,
+	"ISpanFormattable": true, "IConvertible": true, "Delegate": true, "MulticastDelegate": true,
 }
 
 // isGenericParamName reports a name that reads like a type parameter: T,
