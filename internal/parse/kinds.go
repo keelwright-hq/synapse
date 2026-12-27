@@ -124,9 +124,10 @@ const (
 	// reaches this one by dispatch; PropVia holds the named method's ID.
 	PropDispatch = "dispatch"
 	PropVia      = "via"
-	// C# members: PropModifiers lists the dispatch-relevant modifiers of a
-	// method (abstract, new, override, sealed, virtual), and "partial" on a
-	// partial type. A Java method lists final, private and static, which
+	// C# members: PropModifiers lists the modifiers of a method that
+	// call resolution reads (abstract, new, override, sealed, static,
+	// virtual), and "partial" on a partial type and
+	// "implicit" on a type with an implicit conversion operator. A Java method lists final, private and static, which
 	// keep it from being overridden. PropTypeKind is
 	// "interface" on an interface type. PropReturns names the repo type a
 	// method returns ("await:T" for Task<T> and ValueTask<T>). PropArity is

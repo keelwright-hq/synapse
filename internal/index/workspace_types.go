@@ -219,6 +219,7 @@ type remoteType struct {
 //     member, and for an interface also to those in any other member. A
 //     method the type inherits from a base type counts, in any member, and so
 //     does an extension method the file imports;
+//   - calls edges for a static `Type.Method()`, to that type's method;
 //   - implements edges from a method to the interface method it implements;
 //   - one external type node per name for types no member declares
 //     (IPeopleClient from a NuGet package): the first member that uses the
@@ -545,8 +546,9 @@ func (cm *csWorkspaceMember) unanswered(caller graph.Node, callee string) error 
 
 // linkWorkspaceCalls links the calls in cm that need another member's types:
 // `x.Method()`, and `x.Method` passed as an argument, where the type of x or
-// a base type of it is declared in another member; a bare `Method()` that the
-// caller's type inherits from there; and extension methods.
+// a base type of it is declared in another member; `Type.Method()` on a type
+// from there; a bare `Method()` that the caller's type inherits from there;
+// and extension methods.
 func linkWorkspaceCalls(cm *csWorkspaceMember, resolve func(*csWorkspaceMember, string, string) (remoteType, bool), w *overlayWriter, types *csTypeGraph, exts *workspaceExtensions) (int, error) {
 	added := 0
 	for _, caller := range cm.callers {
@@ -623,6 +625,15 @@ func linkWorkspaceCalls(cm *csWorkspaceMember, resolve func(*csWorkspaceMember, 
 						return added, err
 					}
 					added += n
+				} else if !viaSelf && !group {
+					// Not a value the caller knows: `Mapper.From(x)` names a type.
+					st, found, ties, err := types.staticCall(caller, recv, method, argLists[callee], cm, resolve)
+					if err != nil {
+						return added, err
+					}
+					if len(found) > 0 {
+						rt, typed, named, tied = st, true, found, ties
+					}
 				}
 			}
 			if rt.member == cm {

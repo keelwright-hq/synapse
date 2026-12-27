@@ -436,6 +436,55 @@ func takesArgs(methods []graph.Node, args []string) []graph.Node {
 	return out
 }
 
+// csLibraryStructs are .NET value types no other .NET type converts to
+// implicitly. A repo type can, with an operator of its own.
+var csLibraryStructs = map[string]bool{
+	"Guid": true, "DateTime": true, "DateOnly": true, "TimeOnly": true, "TimeSpan": true, "CancellationToken": true,
+}
+
+// callsLibraryBase reports whether the bare call M(args) in caller runs a
+// method inherited from a class outside the index rather than the caller's
+// own M: `View(model)` in a controller that also declares `View(Guid id)`.
+// That takes a base class the index does not hold, and an argument of a known
+// type that none of the caller's own methods of the name can take. A type the
+// index does not hold may convert to anything, so it says nothing.
+func callsLibraryBase(caller graph.Node, candidates []graph.Node, args []string, propTypes map[string]map[string][]string, hier *typeHierarchy) bool {
+	if args == nil || !hier.hasLibraryBase(methodReceiver(caller)) {
+		return false
+	}
+	own := csSelfMethods(caller, candidates, hier)
+	_, args = csTypeArgs(args)
+	for _, m := range own {
+		params, misfit := splitParams(methodSig(m)), false
+		for i, a := range args {
+			at := csArgType(caller, a, propTypes, hier)
+			known := isCSPredefined(at) && at != "dynamic" || hier.types[at] && !hier.converts[at]
+			if i < len(params) && known && csLibraryStructs[params[i]] {
+				misfit = true
+			}
+		}
+		if !misfit {
+			return false
+		}
+	}
+	return len(own) > 0
+}
+
+// hasLibraryBase reports whether the type named name has a base class, at any
+// level, that the index holds no declaration of. An interface (IName) brings
+// no method a bare call could run.
+func (h *typeHierarchy) hasLibraryBase(name string) bool {
+	for _, level := range h.ancestors(name) {
+		for _, t := range level {
+			isInterface := len(t) > 1 && t[0] == 'I' && unicode.IsUpper(rune(t[1]))
+			if !h.types[t] && !isInterface {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // overloadFits reports whether method m accepts argTypes, and how many of
 // them match a parameter type exactly.
 func overloadFits(m graph.Node, argTypes []string, hier *typeHierarchy) (int, bool) {
