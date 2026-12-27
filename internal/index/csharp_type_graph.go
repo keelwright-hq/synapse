@@ -232,6 +232,32 @@ func (g *csTypeGraph) lookup(caller graph.Node, t remoteType, name string, argLi
 	return found, tied, nil
 }
 
+// staticCall returns the static methods `name.method(...)` in caller reaches
+// when name is a type, and that type. A name that is also a variable or a
+// property of the caller is the caller's to settle before.
+func (g *csTypeGraph) staticCall(caller graph.Node, name, method string, argLists [][]string, cm *csWorkspaceMember, resolve func(*csWorkspaceMember, string, string) (remoteType, bool)) (t remoteType, found []memberMethod, tied map[csTypeKey]bool, err error) {
+	if len(varTypes(caller, name, false, cm.propTypes, cm.hier)) > 0 {
+		return remoteType{}, nil, nil, nil
+	}
+	t, ok := resolve(cm, caller.Path, name)
+	if !ok && cm.owns(caller.Path, name) {
+		t, ok = cm.declaredType(caller.Path, name)
+	}
+	if !ok {
+		return remoteType{}, nil, nil, nil
+	}
+	all, tied, err := g.lookup(caller, t, method, argLists, cm)
+	if err != nil {
+		return remoteType{}, nil, nil, err
+	}
+	for _, m := range all {
+		if hasModifier(m.method, "static") {
+			found = append(found, m)
+		}
+	}
+	return t, found, tied, nil
+}
+
 // bestFitting keeps the methods with the most exact argument matches. It
 // compares the methods of several base types on one level, which
 // narrowOverloads looks at one type at a time.

@@ -77,6 +77,9 @@ func walkCSharp(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 				b.addListProp(id, PropModifiers, "partial")
 				b.setProp(id, PropNamespace, csharpNamespaceOf(b, n))
 			}
+			if csharpConvertsImplicitly(b, n) {
+				b.addListProp(id, PropModifiers, "implicit")
+			}
 			current = id
 		}
 		for i := uint(0); i < n.NamedChildCount(); i++ {
@@ -943,11 +946,26 @@ func csharpHasModifier(b *builder, decl *tree_sitter.Node, mod string) bool {
 	return false
 }
 
-// csharpDispatchModifiers are the method modifiers dispatch resolution reads.
-var csharpDispatchModifiers = map[string]bool{"abstract": true, "new": true, "override": true, "sealed": true, "virtual": true}
+// csharpConvertsImplicitly reports whether a type declares an implicit
+// conversion operator: its values can be passed where another type is asked.
+func csharpConvertsImplicitly(b *builder, decl *tree_sitter.Node) bool {
+	body := field(decl, "body")
+	if body == nil {
+		return false
+	}
+	for i := uint(0); i < body.NamedChildCount(); i++ {
+		if c := body.NamedChild(i); c != nil && c.Kind() == "conversion_operator_declaration" && hasChildKind(c, "implicit") {
+			return true
+		}
+	}
+	return false
+}
+
+// csharpDispatchModifiers are the method modifiers call resolution reads.
+var csharpDispatchModifiers = map[string]bool{"abstract": true, "new": true, "override": true, "sealed": true, "static": true, "virtual": true}
 
 // recordCSharpMemberShape records what overload and dispatch resolution need
-// about a method: its dispatch modifiers, the repo type it returns, and its
+// about a method: its modifiers, the repo type it returns, and its
 // arity when optional or params parameters make it a range.
 func recordCSharpMemberShape(b *builder, decl *tree_sitter.Node, id graph.NodeID) {
 	for i := uint(0); i < decl.NamedChildCount(); i++ {

@@ -13,6 +13,20 @@
   upgrade. Still not linked: an interface method with more than 16
   implementations, a test double called from production code, and an override of
   a base class's method in another member.
+- **Static calls into another workspace member are linked** (C#). With
+  `Access.For(id)` declared in one member and called in another,
+  `affected Access.For` now lists the caller. Before, it listed none. The file
+  must see the type's namespace. Still not linked: a static method brought in by
+  `using static`, or named through an outer type or namespace
+  (`Core.Access.For(id)`).
+- **`View(model)` no longer links to a controller's own `View(Guid id)`** (C#).
+  A bare call goes to a method inherited from a class outside the repo when the
+  argument is of a known type that the caller's own method cannot take. This
+  covers parameters of type `Guid`, `DateTime`, `DateOnly`, `TimeOnly`,
+  `TimeSpan` and `CancellationToken`. An argument whose type is not known, or is
+  declared in another member, still links to the own method.
+
+The next `synapse index` after you upgrade reads every file again.
 
 ## v0.6.6
 

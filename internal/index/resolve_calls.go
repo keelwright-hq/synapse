@@ -135,6 +135,9 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 					csHier.ifaces[n.Name] = true
 				}
 				csHier.types[n.Name] = true
+				if hasModifier(n, "implicit") {
+					csHier.converts[n.Name] = true
+				}
 			}
 			if fam := languageFamily(n.Path); n.Name != "" && fam != "" && n.Props[parse.PropExtension] == "" {
 				if typesByFamily[fam] == nil {
@@ -274,6 +277,9 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 			typedDefs, nameDefs := defsByName[memberName], implsByName[memberName]
 			if isCS {
 				typedDefs, nameDefs = takesArgs(typedDefs, args), takesArgs(nameDefs, args)
+				if !strings.Contains(calleeName, ".") && callsLibraryBase(caller, nameDefs, args, propTypesByFamily["cs"], csHier) {
+					typedDefs, nameDefs = nil, nil
+				}
 				typedDefs = narrowOverloads(caller, typedDefs, args, propTypesByFamily["cs"], csHier)
 				nameDefs = narrowOverloads(caller, nameDefs, args, propTypesByFamily["cs"], csHier)
 				if m, recvType := typedReceiverMatches(caller, calleeName, typedDefs, propTypesByFamily["cs"], csHier); overloadsTie(caller, m, args, propTypesByFamily["cs"], csHier) {
@@ -1204,12 +1210,14 @@ type typeHierarchy struct {
 	// ifaces holds the names declared as interfaces; types every declared name.
 	ifaces map[string]bool
 	types  map[string]bool
+	// converts holds the C# types that declare an implicit conversion.
+	converts map[string]bool
 	// scope tells the target of a using alias from other types of its name.
 	scope *csNameScope
 }
 
 func newTypeHierarchy() *typeHierarchy {
-	return &typeHierarchy{supers: map[string][]string{}, subs: map[string][]string{}, ifaces: map[string]bool{}, types: map[string]bool{}}
+	return &typeHierarchy{supers: map[string][]string{}, subs: map[string][]string{}, ifaces: map[string]bool{}, types: map[string]bool{}, converts: map[string]bool{}}
 }
 
 // add records the comma-separated supertypes of the type named name.
