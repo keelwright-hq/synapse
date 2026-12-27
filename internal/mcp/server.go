@@ -348,7 +348,7 @@ func registerTools(s *server.MCPServer, opts Options) {
 			mcp.WithNumber("limit", mcp.Description("Max files, default 100")),
 		}
 		if tool.name == "affected" {
-			args = append(args, mcp.WithBoolean("entry_points", mcp.Description("Only the endpoints that can reach it: route handlers, and functions nothing calls (no route), over all hops, tests left out")))
+			args = append(args, mcp.WithBoolean("entry_points", mcp.Description("Only the endpoints that can reach it: route handlers, and functions nothing calls (no route), all hops (ignores depth), tests left out")))
 		}
 		s.AddTool(mcp.NewTool(tool.name, args...), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			sym, err := req.RequireString("symbol")
@@ -363,7 +363,9 @@ func registerTools(s *server.MCPServer, opts Options) {
 			depth, limit := intArg(req, "depth", 1), intArg(req, "limit", 100)
 			query, entries := tool.query, tool.name == "affected" && boolArg(req, "entry_points", false)
 			if entries {
-				query, depth = rank.EntryPoints, intArg(req, "depth", 0)
+				// A depth is ignored: agents that set one (6 or 10) lost the
+				// endpoints further away.
+				query, depth = rank.EntryPoints, 0
 			}
 			run := func(ref string) (rank.ImpactResult, error) {
 				seed, err := rank.ResolveSeed(store, ref)

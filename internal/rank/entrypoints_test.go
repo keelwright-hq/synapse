@@ -109,6 +109,11 @@ entries=6 tests=1 truncated=false note=""`
 	if got := show(find, 0, 1); !strings.Contains(got, "truncated=true") {
 		t.Errorf("limit 1: %s", got)
 	}
+	// A depth that stops the walk says so and names nothing as uncalled at it.
+	if got, want := show(find, 2, 100), `Api.Get [GET /items/{}] 2 Service.Load
+entries=1 tests=1 truncated=false note="Followed for 2 hops only: chains that go on after that are not listed. Leave the depth out to follow them to the end."`; got != want {
+		t.Errorf("depth 2:\n%s\nwant:\n%s", got, want)
+	}
 	if got := show(alone, 0, 100); !strings.Contains(got, "No use outside test files") {
 		t.Errorf("Alone.Unused: %s", got)
 	}

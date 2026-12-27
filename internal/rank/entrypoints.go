@@ -2,6 +2,7 @@ package rank
 
 import (
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 
@@ -22,13 +23,20 @@ const maxEntryDepth = 64
 //   - functions, methods and top-level code that nothing in the index calls:
 //     a job, a command, a handler the framework runs, or unused code.
 //
+// With a depth, a chain that is longer is left out, and the note says so.
+//
 // Through names the symbol the entry uses on its shortest chain to the seed.
 func EntryPoints(store graph.Store, seed graph.NodeID, depth, limit int) (ImpactResult, error) {
 	if depth <= 0 {
 		depth = maxEntryDepth
 	}
-	res, err := walkDependencies(store, seed, depth, limit, "in", &entryWalk{used: map[nodeKey]bool{}, tests: map[nodeKey]bool{}})
-	if err == nil && len(res.Files) == 0 {
+	w := &entryWalk{depth: depth, used: map[nodeKey]bool{}, tests: map[nodeKey]bool{}}
+	res, err := walkDependencies(store, seed, depth, limit, "in", w)
+	switch {
+	case err != nil:
+	case w.cut:
+		res.Note = fmt.Sprintf("Followed for %d hops only: chains that go on after that are not listed. Leave the depth out to follow them to the end.", depth)
+	case len(res.Files) == 0:
 		res.Note = "No use outside test files leads to it in the index."
 	}
 	return res, err
@@ -36,6 +44,8 @@ func EntryPoints(store graph.Store, seed graph.NodeID, depth, limit int) (Impact
 
 // entryWalk is what walkDependencies notes for EntryPoints.
 type entryWalk struct {
+	depth int
+	cut   bool             // a chain was still open at depth
 	used  map[nodeKey]bool // something outside the tests uses it
 	tests map[nodeKey]bool // test code, not walked
 }
@@ -76,6 +86,13 @@ func (w *entryWalk) keep(v view, mx *memberIndex, reached map[nodeKey]SymbolRef)
 		if route != "" {
 			ref.Route = route
 			reached[k] = ref
+			w.cut = w.cut || ref.Depth >= w.depth
+			continue
+		}
+		if ref.Depth >= w.depth {
+			// The walk stopped here, so what uses it is not known.
+			w.cut = true
+			delete(reached, k)
 			continue
 		}
 		start := !w.used[k] && ref.Edge != string(parse.EdgeImplements) && ref.Edge != string(parse.EdgeInherits)

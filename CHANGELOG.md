@@ -14,7 +14,9 @@
   the symbol it goes through. A handler whose route Synapse cannot tell, such
   as an ASP.NET MVC action found by its name, is listed without one. A chain
   is only as complete as the call links: code reached by reflection or by a
-  queue Synapse does not follow is not in the list. `--depth` sets a limit.
+  queue Synapse does not follow is not in the list. On the command line,
+  `--depth` sets a limit and a note says when it cut chains short; the MCP tool
+  always follows them to the end.
 
 ### Changed
 
