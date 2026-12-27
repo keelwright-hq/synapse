@@ -280,6 +280,9 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 				if !strings.Contains(calleeName, ".") && callsLibraryBase(caller, nameDefs, args, propTypesByFamily["cs"], csHier) {
 					typedDefs, nameDefs = nil, nil
 				}
+				if !strings.Contains(calleeName, ".") {
+					nameDefs = bareCallable(caller, nameDefs, csHier)
+				}
 				typedDefs = narrowOverloads(caller, typedDefs, args, propTypesByFamily["cs"], csHier)
 				nameDefs = narrowOverloads(caller, nameDefs, args, propTypesByFamily["cs"], csHier)
 				if m, recvType := typedReceiverMatches(caller, calleeName, typedDefs, propTypesByFamily["cs"], csHier); overloadsTie(caller, m, args, propTypesByFamily["cs"], csHier) {
@@ -1214,6 +1217,50 @@ type typeHierarchy struct {
 	converts map[string]bool
 	// scope tells the target of a using alias from other types of its name.
 	scope *csNameScope
+	// all, when set, is the hierarchy of every workspace member's types, and
+	// props the types of their fields and properties. Whether an argument
+	// fits a parameter is decided with them.
+	all   *typeHierarchy
+	props map[string]map[string][]string
+}
+
+// closed reports whether the index holds every type that name inherits.
+func (h *typeHierarchy) closed(name string) bool {
+	if !h.types[name] {
+		return false
+	}
+	for _, level := range h.ancestors(name) {
+		for _, t := range level {
+			if !h.types[t] {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// memberType returns the one type of the field or property name of type typ,
+// its own or inherited, or "".
+func (h *typeHierarchy) memberType(typ, name string, propTypes map[string]map[string][]string) string {
+	if h.all != nil {
+		h, propTypes = h.all, h.all.props
+	}
+	for _, level := range append([][]string{{typ}}, h.ancestors(typ)...) {
+		var found []string
+		for _, t := range level {
+			for _, p := range propTypes[t][name] {
+				if p = parse.TypeLeaf(p); !containsString(found, p) {
+					found = append(found, p)
+				}
+			}
+		}
+		if len(found) == 1 {
+			return found[0]
+		} else if len(found) > 1 {
+			return ""
+		}
+	}
+	return ""
 }
 
 func newTypeHierarchy() *typeHierarchy {

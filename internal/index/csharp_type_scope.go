@@ -111,6 +111,9 @@ func (s *csNameScope) rankNS(userPath, name, ns string) int {
 	if s.isRenamed(userPath, alias) {
 		alias = ""
 	}
+	// `using V2 = Shop.V2;` names the namespace and does not open it, unless
+	// a plain using does as well.
+	opens := !s.isRenamed(userPath, ns)
 	for _, own := range s.namespaces[userPath] {
 		if own == ns {
 			return 0
@@ -124,7 +127,9 @@ func (s *csNameScope) rankNS(userPath, name, ns string) int {
 		case alias:
 			keep(csRankInnerAlias)
 		case ns:
-			keep(csRankInnerUsing)
+			if opens {
+				keep(csRankInnerUsing)
+			}
 		}
 	}
 	for _, list := range [][]string{s.outer[userPath], s.globals} {
@@ -133,7 +138,9 @@ func (s *csNameScope) rankNS(userPath, name, ns string) int {
 			case alias:
 				keep(csRankOuterAlias)
 			case ns:
-				keep(csRankOuterUsing)
+				if opens {
+					keep(csRankOuterUsing)
+				}
 			}
 		}
 	}

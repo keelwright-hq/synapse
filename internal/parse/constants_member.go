@@ -246,27 +246,44 @@ func csharpQualifiedConstRef(b *builder, n *tree_sitter.Node, owner graph.NodeID
 // variables, pattern and out variables, lambda parameters and local
 // functions declared anywhere under a member.
 func csharpDeclaredNames(b *builder, member *tree_sitter.Node) map[string]bool {
+	return csharpDeclaredNamesFunc(b, member, nil)
+}
+
+// csharpDeclaredNamesFunc also calls visit, when set, with each name and the
+// node that declares it: the lambda_expression for `x => ...`.
+func csharpDeclaredNamesFunc(b *builder, member *tree_sitter.Node, visit func(name string, at *tree_sitter.Node)) map[string]bool {
 	return declaredNamesIn(member, func(n *tree_sitter.Node) []string {
-		switch n.Kind() {
-		case "parameter", "variable_declarator", "catch_declaration", "local_function_statement", "declaration_expression":
-			if nm := field(n, "name"); nm != nil {
-				return []string{b.text(nm)}
-			}
-		case "foreach_statement":
-			if l := field(n, "left"); l != nil && l.Kind() == "identifier" {
-				return []string{b.text(l)}
-			}
-		case "single_variable_designation":
-			return []string{b.text(n)}
-		case "lambda_expression":
-			// `x => ...` (implicit_parameter); `(a, b) => ...` lists
-			// parameter nodes, handled above.
-			if p := field(n, "parameters"); p != nil && (p.Kind() == "identifier" || p.Kind() == "implicit_parameter") {
-				return []string{b.text(p)}
-			}
+		name := csharpDeclaredName(b, n)
+		if name == "" {
+			return nil
 		}
-		return nil
+		if visit != nil {
+			visit(name, n)
+		}
+		return []string{name}
 	})
+}
+
+func csharpDeclaredName(b *builder, n *tree_sitter.Node) string {
+	switch n.Kind() {
+	case "parameter", "variable_declarator", "catch_declaration", "local_function_statement", "declaration_expression":
+		if nm := field(n, "name"); nm != nil {
+			return b.text(nm)
+		}
+	case "foreach_statement":
+		if l := field(n, "left"); l != nil && l.Kind() == "identifier" {
+			return b.text(l)
+		}
+	case "single_variable_designation":
+		return b.text(n)
+	case "lambda_expression":
+		// `x => ...` (implicit_parameter); `(a, b) => ...` lists
+		// parameter nodes, handled above.
+		if p := field(n, "parameters"); p != nil && (p.Kind() == "identifier" || p.Kind() == "implicit_parameter") {
+			return b.text(p)
+		}
+	}
+	return ""
 }
 
 // ---- Java ----

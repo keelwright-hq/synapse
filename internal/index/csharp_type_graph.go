@@ -285,16 +285,14 @@ func bestFitting(caller graph.Node, methods []memberMethod, args []string, cm *c
 	return out
 }
 
-// remoteImplementations returns the methods a call to the interface method
-// target can run on a value declared as the interface recv, when the type that
-// implements it is in another member than recv. The ones in recv's own member
-// are linked with the call itself. Like dispatchTargets it gives none above
-// maxDispatchTargets, counted over all members, and no test double to a
+// implementationsOf returns the methods a call to the interface method
+// target can run on a value declared as the interface recv, in any member.
+// Like dispatchTargets it gives none above maxDispatchTargets, and no test double to a
 // caller outside the tests.
-func (g *csTypeGraph) remoteImplementations(caller graph.Node, recv remoteType, target memberMethod) ([]graph.Node, error) {
+func (g *csTypeGraph) implementationsOf(caller graph.Node, recv remoteType, target memberMethod) ([]memberMethod, error) {
 	callerIsTest := parse.IsTestPath(caller.Path)
 	seen := map[csTypeKey]bool{}
-	var out []graph.Node
+	var out []memberMethod
 	for _, impl := range g.impls[csTypeKey{target.owner.member, target.method.ID}] {
 		k := csTypeKey{impl.owner.member, impl.method.ID}
 		if seen[k] || !callerIsTest && parse.IsTestPath(impl.method.Path) {
@@ -308,9 +306,7 @@ func (g *csTypeGraph) remoteImplementations(caller graph.Node, recv remoteType, 
 			continue
 		}
 		seen[k] = true
-		if impl.by.member != recv.member {
-			out = append(out, impl.method)
-		}
+		out = append(out, impl.memberMethod)
 	}
 	if len(seen) > maxDispatchTargets {
 		return nil, nil

@@ -25,6 +25,28 @@
   covers parameters of type `Guid`, `DateTime`, `DateOnly`, `TimeOnly`,
   `TimeSpan` and `CancellationToken`. An argument whose type is not known, or is
   declared in another member, still links to the own method.
+- **Overloads are told apart by more argument types** (C#). With
+  `EnabledAsync(IHolder user)` next to `EnabledAsync(IEnumerable<Guid> ids)`, a
+  call that passes a `User : IHolder` now links to the first only. Synapse now
+  knows the type of `request.User`, of `user!`, of a local filled by a call into
+  another workspace member, and that `xs.ToList()` or `[a, b]` is a sequence.
+  A call through an interface in another member reaches the implementation of
+  that overload, not every method with as many parameters. Still linked to each
+  overload: a call whose argument type is not known, and `IEnumerable<Guid>`
+  next to `IEnumerable<T>`, since element types are not recorded.
+- **Calls on a lambda's parameter are linked when the call names its type**
+  (C#). In `Run<IHandler>(kind, h => h.Handle())`, with `Run<T>(int kind,
+  Func<T, Task> f)` in the index, `h.Handle()` links to `IHandler.Handle` and its
+  implementations. Still not linked: a lambda whose parameter type C# infers
+  from another argument (`orders.ForEach(o => o.Ship())`), and a parameter name
+  that the same method uses for something else.
+- **Two types with one name, one of them named through a namespace alias, no
+  longer mix** (C#). After `using Next = Shop.Pam.V2;`, `Next.ICommand` is the
+  one in `Shop.Pam.V2` and `ICommand` is the other. Before, calls through either
+  had no link when both were in another member.
+- **`View()` no longer links to another controller's `View(Guid id)`** (C#). A
+  bare call links to an instance method only when the caller's type declares or
+  inherits it.
 
 The next `synapse index` after you upgrade reads every file again.
 
