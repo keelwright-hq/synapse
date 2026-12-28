@@ -35,6 +35,11 @@
   end of a path and an absolute path work too. Before, the MCP tools answered
   for another file's `get` and said so in a note. A dotted module path
   (`app.orders.service.get`) is still not matched.
+- **The error for a name with too many matches keeps `entry_points`** (MCP).
+  `affected` with `symbol: "get"` and `entry_points: true` now answers "Call
+  affected again with entry_points=true and symbol set to one of these refs",
+  and says that `path/to/file:name` narrows the name. Before, it named only
+  `symbol`, and an agent that followed it listed the direct callers instead.
 
 ### Changed
 
