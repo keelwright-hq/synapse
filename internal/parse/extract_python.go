@@ -146,6 +146,9 @@ func walkPython(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 				}
 			}
 		}
+		for _, name := range pythonPassedNames(b, n) {
+			b.addListProp(ownerOr(current, module), PropMethodGroups, name)
+		}
 		for i := uint(0); i < n.NamedChildCount(); i++ {
 			walkPython(b, n.NamedChild(i), module, current)
 		}
@@ -155,6 +158,95 @@ func walkPython(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 	for i := uint(0); i < n.NamedChildCount(); i++ {
 		walkPython(b, n.NamedChild(i), module, current)
 	}
+}
+
+// pythonPassedNames returns the arguments of a call that may name a function
+// handed over to run later: `send`, `mail.send` and `self.send` in
+// `add_task(send, id)`, `Thread(target=mail.send)`. A name whose first part is
+// a parameter or variable of a function or lambda around the call is left out;
+// `self` and `cls` stand for the class.
+func pythonPassedNames(b *builder, call *tree_sitter.Node) []string {
+	args := field(call, "arguments")
+	if args == nil || args.Kind() != "argument_list" {
+		return nil
+	}
+	var out []string
+	for i := uint(0); i < args.NamedChildCount(); i++ {
+		a := args.NamedChild(i)
+		if a != nil && a.Kind() == "keyword_argument" {
+			a = field(a, "value")
+		}
+		first := a
+		for first != nil && first.Kind() == "attribute" {
+			first = field(first, "object")
+		}
+		if first == nil || first.Kind() != "identifier" {
+			continue
+		}
+		name := strings.Join(strings.Fields(b.text(a)), "")
+		if head := b.text(first); head == "self" || head == "cls" {
+			if strings.Count(name, ".") != 1 || !pythonOwnMethod(b, call, b.text(field(a, "attribute"))) {
+				continue
+			}
+		} else if pythonLocalName(b, call, head) {
+			continue
+		}
+		out = append(out, name)
+	}
+	return out
+}
+
+// pythonOwnMethod reports that the class around n declares name as a method.
+// A property is not one: reading it passes its value.
+func pythonOwnMethod(b *builder, n *tree_sitter.Node, name string) bool {
+	for n != nil && n.Kind() != "class_definition" {
+		n = n.Parent()
+	}
+	body := field(n, "body")
+	if body == nil {
+		return false
+	}
+	for i := uint(0); i < body.NamedChildCount(); i++ {
+		def, property := body.NamedChild(i), false
+		if def != nil && def.Kind() == "decorated_definition" {
+			for j := uint(0); j < def.NamedChildCount(); j++ {
+				if d := def.NamedChild(j); d != nil && d.Kind() == "decorator" {
+					property = property || strings.Contains(b.text(d), "property")
+				}
+			}
+			def = field(def, "definition")
+		}
+		if def != nil && def.Kind() == "function_definition" && b.text(field(def, "name")) == name {
+			return !property
+		}
+	}
+	return false
+}
+
+// pythonLocalName reports a name that a function, lambda or comprehension
+// around n binds: a parameter, a variable, or a function defined inside it.
+// A name the function imports is not local.
+func pythonLocalName(b *builder, n *tree_sitter.Node, name string) bool {
+	for p := n.Parent(); p != nil; n, p = p, p.Parent() {
+		bound, imports := map[string]bool{}, map[string]bool{}
+		switch p.Kind() {
+		case "function_definition":
+			if body := field(p, "body"); body == nil || !sameNode(n, body) {
+				continue // a default value or type hint sees the outer names
+			}
+			pythonTargets(b, field(p, "parameters"), bound)
+			pythonBoundNames(b, field(p, "body"), bound, imports)
+		case "lambda", "list_comprehension", "set_comprehension", "dictionary_comprehension", "generator_expression":
+			pythonBoundNames(b, p, bound, imports)
+		}
+		if imports[name] {
+			return false
+		}
+		if bound[name] {
+			return true
+		}
+	}
+	return false
 }
 
 // pythonDefinitionID is the node ID walkPython gives a function or class

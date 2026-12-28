@@ -2,6 +2,7 @@ package rank_test
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"testing"
 
@@ -116,5 +117,49 @@ entries=1 tests=1 truncated=false note="Followed for 2 hops only: chains that go
 	}
 	if got := show(alone, 0, 100); !strings.Contains(got, "No use outside test files") {
 		t.Errorf("Alone.Unused: %s", got)
+	}
+}
+
+// A function that top-level code only hands over (a Django view in urls.py)
+// is where a chain starts. One that another function hands over is not.
+func TestEntryPointsHandedOver(t *testing.T) {
+	s := memory.New()
+	put := func(id, kind, name, path string) graph.NodeID {
+		mustPut(t, s, graph.Node{ID: graph.NodeID(id), Kind: kind, Name: name, Path: path})
+		return graph.NodeID(id)
+	}
+	load := put("func:app/db.py#load", parse.KindFunction, "load", "app/db.py")
+	view := put("func:app/views.py#show", parse.KindFunction, "show", "app/views.py")
+	flow := put("func:app/flows.py#flow", parse.KindFunction, "flow", "app/flows.py")
+	create := put("func:app/api.py#create", parse.KindFunction, "create", "app/api.py")
+	urls := put("module:app/urls.py", parse.KindModule, "urls", "app/urls.py")
+	edge := func(from, to graph.NodeID, props map[string]string) {
+		if err := s.PutEdge(graph.Edge{From: from, To: to, Type: parse.EdgeCalls, Props: props}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	passed := map[string]string{parse.PropMatch: parse.MatchMethodGroup}
+	edge(view, load, nil)
+	edge(flow, load, nil)
+	edge(urls, view, passed)
+	edge(create, flow, passed)
+	for seed, want := range map[graph.NodeID]string{
+		load: "app/api.py:create app/views.py:show",
+		view: "app/urls.py:urls",
+	} {
+		res, err := rank.EntryPoints(s, seed, 0, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, f := range res.Entries().Files {
+			for _, e := range f.Entries {
+				got = append(got, f.Path+":"+e.Name)
+			}
+		}
+		sort.Strings(got)
+		if strings.Join(got, " ") != want {
+			t.Errorf("%s: %v, want %s", seed, got, want)
+		}
 	}
 }

@@ -129,8 +129,8 @@ const (
 	// EdgeCallsTied labels a C# call that fits several overloads of one
 	// method equally (overload not resolved) and is linked to each.
 	EdgeCallsTied = "calls_tied_overload"
-	// EdgeCallsGroup labels a C# method passed as an argument
-	// (`Execute(_client.FindAsync, id)`): the caller hands it over and does
+	// EdgeCallsGroup labels a C# method or Python function passed as an
+	// argument (`Execute(_client.FindAsync, id)`, `add_task(send, id)`): the caller hands it over and does
 	// not call it by name.
 	EdgeCallsGroup = "calls_method_group"
 )
@@ -264,6 +264,10 @@ func walkDependencies(store graph.Store, seed graph.NodeID, depth, limit int, di
 	for _, n := range own {
 		isOwn[nodeKey{seedRepo, n.ID}] = true
 		frontier = append(frontier, repoNode{seedRepo, n})
+	}
+
+	if entries != nil {
+		entries.own = isOwn
 	}
 
 	reached := map[nodeKey]SymbolRef{}

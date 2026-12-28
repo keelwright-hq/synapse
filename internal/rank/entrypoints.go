@@ -21,7 +21,9 @@ const maxEntryDepth = 64
 //   - functions and methods that serve an API operation (Route is set), also
 //     when other code calls them;
 //   - functions, methods and top-level code that nothing in the index calls:
-//     a job, a command, a handler the framework runs, or unused code.
+//     a job, a command, a handler the framework runs, or unused code. A
+//     function that top-level code only hands over (a Django view in urls.py)
+//     counts as one.
 //
 // With a depth, a chain that is longer is left out, and the note says so.
 //
@@ -48,6 +50,7 @@ type entryWalk struct {
 	cut   bool             // a chain was still open at depth
 	used  map[nodeKey]bool // something outside the tests uses it
 	tests map[nodeKey]bool // test code, not walked
+	own   map[nodeKey]bool // the seed and its members
 }
 
 // follow notes that user uses the symbol used, and reports whether the walk
@@ -66,6 +69,11 @@ func (w *entryWalk) follow(v view, user, used nodeKey, label string) bool {
 	}
 	if label == string(parse.EdgeImports) {
 		return false // importing a file does not run what is in it
+	}
+	if label == EdgeCallsGroup && !isFuncKind(n.Kind) && !w.own[used] {
+		// Top-level or class-body code that hands a function over registers it
+		// (`path("users/", list_users)`): the function is where the chain starts.
+		return false
 	}
 	if user != used && n.Path != "" && n.Kind != parse.KindSymbol && label != string(parse.EdgeImplements) && label != string(parse.EdgeInherits) {
 		w.used[used] = true
