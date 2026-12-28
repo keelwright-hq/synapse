@@ -16,12 +16,17 @@ func hasCSRepoOnlyRefs(n graph.Node) bool {
 // csRepoOnlyRefs returns, for each attribute and nameof name user records,
 // the type names to try in order. `[Audited]` tries AuditedAttribute, then
 // Audited (the C# compiler looks the attribute name up with and without the
-// suffix); `[AuditedAttribute]`, a using alias and `nameof(Order)` try the name alone.
+// suffix), and so does `[Attrs.Audited]` with `using Attrs = Shop.Meta;`.
+// `[AuditedAttribute]` and `nameof(Order)` try the name alone.
 func csRepoOnlyRefs(user graph.Node) [][]string {
 	var out [][]string
 	for _, name := range splitList(user.Props[parse.PropAttrRefs]) {
-		if _, target := parse.SplitAliasedType(name); target != "" || strings.HasSuffix(name, "Attribute") {
+		if strings.HasSuffix(name, "Attribute") {
 			out = append(out, []string{name})
+			continue
+		}
+		if _, target := parse.SplitAliasedType(name); target != "" {
+			out = append(out, []string{parse.AliasedType(target + "Attribute"), name})
 			continue
 		}
 		out = append(out, []string{name + "Attribute", name})

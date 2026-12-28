@@ -529,8 +529,12 @@ var csLibraryStructs = map[string]bool{
 // no instance method of a type the caller's does not inherit. `View()` in a
 // controller is not the View(Guid id) of another controller.
 func bareCallable(caller graph.Node, candidates []graph.Node, hier *typeHierarchy) []graph.Node {
-	owners := []string{methodReceiver(caller)}
-	for _, level := range hier.ancestors(owners[0]) {
+	owner := methodReceiver(caller)
+	if caller.Kind == parse.KindType {
+		owner = caller.Name // a call in a property, a field or a finalizer
+	}
+	owners := []string{owner}
+	for _, level := range hier.ancestors(owner) {
 		owners = append(owners, level...)
 	}
 	var out []graph.Node

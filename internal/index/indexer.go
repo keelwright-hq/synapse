@@ -554,7 +554,7 @@ func ownedNodeIDs(res parse.Result) []graph.NodeID {
 // resolving against nodes that lack those props. Bump it too when a resolver
 // builds new edges from props already stored: a run that skips every file
 // does not resolve, so an up-to-date index would never get them.
-const extractVersion = "2026-12-calls-on-new-object-2"
+const extractVersion = "2026-12-aliased-attributes"
 
 func hashFile(path string) (string, error) {
 	f, err := os.Open(path)
