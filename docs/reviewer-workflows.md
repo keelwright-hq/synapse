@@ -14,8 +14,12 @@ synapse index . --repo myrepo
 synapse otel ingest traces.json --repo myrepo --data-dir .synapse
 
 # 3. Start MCP for IDE integration
-synapse mcp --root . --repo myrepo
+synapse mcp --all-tools --root . --repo myrepo
 ```
+
+`--all-tools` is needed for the agent to see `co_changes`, `hot_paths`,
+`docs_for_symbol` and `get_neighborhood`, which `synapse mcp` does not list by
+default.
 
 ## Tools overview
 
