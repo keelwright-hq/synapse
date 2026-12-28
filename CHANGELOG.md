@@ -23,7 +23,7 @@
 ### Changed
 
 - **Every file is parsed again once after you upgrade** (all languages): the
-  extractor version changed, so the first `synapse index` takes longer than a
+  extractor version changed, so the first `synapse index` can take longer than a
   first index. On bitwarden/server (commit 416c90a, 23 members, 2 cores) it
   took 3 min 43 s over a v0.6.6 index, against 2 min 49 s for a first index.
   Later runs skip unchanged files again. There is no need to delete
