@@ -850,10 +850,11 @@ func csharpRawInvocationName(b *builder, inv *tree_sitter.Node) string {
 }
 
 // csharpNewReceiver returns the receiver name and the type of a call made on a
-// new object: `new Update(x).Add(1)` is a call to `Update.Add` on an Update.
-// The caller records the pair as a variable type, so the call resolves like
-// `update.Add(1)`, inherited and extension methods included. It returns "" when
-// the file declares a property or field of that name, which the pair could hide.
+// new object: `new Update(x).Add(1)` is a call to `new Update.Add` on an
+// Update. The caller records the pair as a variable type, so the call resolves
+// like `update.Add(1)`, inherited and extension methods included. var_types is
+// one list per member; the space in the name keeps the pair apart from every
+// parameter, local, field, property and static receiver called `Update`.
 func csharpNewReceiver(b *builder, fn *tree_sitter.Node) (recv, typ string) {
 	if fn == nil || fn.Kind() != "member_access_expression" || field(fn, "name") == nil {
 		return "", ""
@@ -869,11 +870,7 @@ func csharpNewReceiver(b *builder, fn *tree_sitter.Node) (recv, typ string) {
 	if len(names) != 1 {
 		return "", ""
 	}
-	recv = TypeLeaf(names[0])
-	if recv == "" || b.csMembers[recv] {
-		return "", ""
-	}
-	return recv, names[0]
+	return "new " + TypeLeaf(names[0]), names[0]
 }
 
 // csharpConditionalCallee names a call through `?.` the way calleeName names
