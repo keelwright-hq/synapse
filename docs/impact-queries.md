@@ -13,7 +13,8 @@ synapse query path Run resolveCalls --root .     # how Run reaches resolveCalls
 ```
 
 The MCP tools `affected`, `dependencies` and `shortest_path` return the same
-results ([mcp.md](mcp.md)). In a workspace, the walk crosses repos
+results ([mcp.md](mcp.md)); `shortest_path` is listed only with
+`synapse mcp --all-tools`. In a workspace, the walk crosses repos
 ([workspace.md](workspace.md), [http-linking.md](http-linking.md)).
 
 ## Entry points only

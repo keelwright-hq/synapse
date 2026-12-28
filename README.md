@@ -210,6 +210,9 @@ Beyond static AST edges (`calls`, `imports`, `implements`, `contains`), Synapse 
 | **Documentation** (`props.doc` + `documents`) | Extracted inline doc comments (Go, TS/JS, Python, Swift, Java, Kotlin, Ruby, PHP, C/C++, C#) + Markdown/ADR links during `synapse index`, including Markdown that quotes a string constant's value or a route path (value 5+ characters, no spaces, with one of `/ . : @ -`; whole-token match) | `synapse query docs <symbol\|path\|value> --json` | `docs_for_symbol` |
 | **Runtime traces** (`observed_calls`) | Ingested from OTLP/JSON traces via `synapse otel ingest <traces.json>` | `synapse query hot-paths <symbol> --json` | `hot_paths` |
 
+`synapse mcp` does not list these three MCP tools by default. Start it with
+`synapse mcp --all-tools` so an agent can see them.
+
 Inspect per-family score contributions on any neighborhood query with `--explain`:
 
 ```bash
