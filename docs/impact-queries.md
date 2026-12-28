@@ -16,6 +16,18 @@ The MCP tools `affected`, `dependencies` and `shortest_path` return the same
 results ([mcp.md](mcp.md)). In a workspace, the walk crosses repos
 ([workspace.md](workspace.md), [http-linking.md](http-linking.md)).
 
+## Entry points only
+
+```bash
+synapse query affected X --entry-points --root .
+```
+
+`synapse query affected X --entry-points` (MCP: `entry_points: true`) lists only
+where the chains of callers start: handlers of routes and other API operations,
+and functions nothing in the index calls. It follows chains to their end and
+leaves test files out. A handler whose route Synapse cannot tell is listed
+without one. On the command line, `--depth` stops earlier and a note says so.
+
 ## What a seed stands for
 
 | Seed | Covers |
@@ -169,8 +181,13 @@ declares it in a namespace the file can see: a `using` in the file, a
 `global using` in the member, or the file's own or an enclosing namespace.
 A call through a field, property or parameter of that type (`_store.Find(id)`
 with `ITenantStore _store`) links to the type's method, and for an interface,
-abstract or virtual method also to the implementations in that member
-(`calls_impl`). A local typed by `var` from a call
+abstract or virtual method also to the implementations in that member, and for
+an interface to those in any other member (`calls_impl`). A static call
+`Access.For(id)` links to the method when the type is in another member and the
+file can see its namespace. Not linked: `using static`, and a name with its
+outer type or namespace (`Core.Access.For(id)`). A call on a new object
+(`new Update(id).Adjust(2)`) links like a call through a variable of that type;
+the next call in the chain (`.Save()`) is not linked. A local typed by `var` from a call
 (`var order = await _orders.GetAsync(id)`) takes the declared return type of
 the called method (`T`, or `Task<T>` and `ValueTask<T>` when awaited), also
 when the method or its return type is in another member;
@@ -199,6 +216,10 @@ A C# call picks among overloads of one method on one type in this order:
    parameter, field, property or local, including built-in types
    (`string id`, and `var id = Lookup()` when `Lookup` returns `string`).
    The overload with the most exact matches wins.
+
+Overloads are told apart by argument types when Synapse knows them: locals,
+parameters, properties, lambda parameters and sequences. When the types do not
+decide, the call links to every overload that could fit.
 
 When two or more overloads still fit equally (an argument of unknown type,
 `null`, or a call that leaves out optional parameters both overloads have),
@@ -255,7 +276,8 @@ Limits:
 - A name declared in two visible members, or in two files (partial types),
   stays unlinked.
 - Methods of an external type (`_people.ListAsync`) are not nodes.
-- Dispatch reaches implementations only in the interface's own member.
+- Calls through an interface reach implementations in any member, up to 16.
+  Overrides of a base class's method in another member are not reached.
 - Accessibility is not recorded on C# types: an `internal` or `private` type
   links across members too when its name is unique and its namespace visible.
   Members are separate compilations, so those edges are wrong.

@@ -80,6 +80,10 @@ answers which question and when to use Grep instead. Claude Code and other
 clients put them in the model's system prompt. All tools are annotated
 read-only.
 
+`synapse mcp` lists `affected`, `dependencies`, `search_graph`, `resolve_api`
+and, with a workspace, `services`. The other tools below still answer when
+called by name. `synapse mcp --all-tools` lists them all.
+
 | Tool | Answers |
 |------|---------|
 | `affected` | Who calls, uses or breaks if a symbol or route changes: callers (also over HTTP), handlers of an event or command and its senders, references, subclasses and implementers, grouped by file (a type includes its members; a nested function's use also counts for the function that defines it) |
@@ -166,7 +170,7 @@ site. On eShop this adds 16% to 41% to these answers (for example
 
 1. `synapse index .` (recomputes co-change + docs links after bind).
 2. Optionally `synapse otel ingest traces.json` for runtime edges.
-3. In IDE chat: `co_changes`, `hot_paths`, `docs_for_symbol`, or neighborhood with `explain=true`.
+3. Start the server with `--all-tools`, then in IDE chat: `co_changes`, `hot_paths`, `docs_for_symbol`, or neighborhood with `explain=true`.
 4. Offline CLI mirrors: `synapse query co-changes|hot-paths|docs|affected|dependencies|path`.
 
 See [phase3.md](phase3.md) and [otel.md](otel.md).
