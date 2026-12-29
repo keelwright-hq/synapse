@@ -130,6 +130,66 @@ func pathQuery(query string) string {
 	return path.Clean(q)
 }
 
+// fileDeclQuery splits a seed that names a declaration with its file
+// ("app/recs/ranker.py:score", "ranker.py#Ranker.score", "ranker.py::score")
+// into the two, or returns "" for a seed not shaped like one.
+func fileDeclQuery(query string) (file, decl string) {
+	q := strings.TrimSuffix(strings.ReplaceAll(strings.TrimSpace(query), "\\", "/"), "()")
+	if strings.Contains(q, "://") {
+		return "", ""
+	}
+	i := strings.LastIndexAny(q, "/")
+	j := strings.IndexAny(q[i+1:], ":#")
+	if j < 0 {
+		return "", ""
+	}
+	file, decl = q[:i+1+j], strings.TrimLeft(q[i+1+j:], ":#")
+	if path.Ext(file) == "" || decl == "" || strings.Trim(decl, "0123456789:-") == "" {
+		return "", "" // `Store::save`, or a line number
+	}
+	return path.Clean(file), strings.ReplaceAll(decl, "::", ".")
+}
+
+// fileDeclMatches finds the declarations a fileDeclQuery seed names. The file
+// is its repo-relative path; else the end of one ("recs/ranker.py"), or an
+// absolute path that ends in one, as the MCP answers print it. Of several
+// such files the longest match wins for an absolute path, and all count for a
+// partial one.
+func fileDeclMatches(store graph.Store, query string) ([]graph.Node, error) {
+	file, decl := fileDeclQuery(query)
+	if file == "" {
+		return nil, nil
+	}
+	var exact, partial []graph.Node
+	longest := 0
+	err := store.ForEachNode(func(n graph.Node) bool {
+		switch n.Kind {
+		case parse.KindFunction, parse.KindMethod, parse.KindType, parse.KindConstant:
+		default:
+			return true
+		}
+		if n.Path == "" || declFragment(n.ID) != decl {
+			return true
+		}
+		switch {
+		case n.Path == file:
+			exact = append(exact, n)
+		case strings.HasSuffix(n.Path, "/"+file):
+			partial = append(partial, n)
+		case strings.HasPrefix(file, "/") && strings.HasSuffix(file, "/"+n.Path) && len(n.Path) >= longest:
+			if len(n.Path) > longest {
+				longest, partial = len(n.Path), nil
+			}
+			partial = append(partial, n)
+		}
+		return true
+	})
+	if len(exact) > 0 {
+		return exact, err
+	}
+	return partial, err
+}
+
 // modulesOverFiles drops the file nodes whose module is also in nodes. A spec
 // file (OpenAPI, GraphQL, Protobuf) has no module, so its file node stays.
 func modulesOverFiles(nodes []graph.Node) []graph.Node {

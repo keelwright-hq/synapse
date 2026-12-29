@@ -534,7 +534,20 @@ func ResolveSeed(store graph.Store, query string) (graph.NodeID, error) {
 		return n.ID, nil
 	}
 	if strings.Contains(query, "#") {
-		return resolveUnsigned(store, query)
+		if id, err := resolveUnsigned(store, query); err == nil || !errors.Is(err, graph.ErrNotFound) {
+			return id, err
+		}
+	}
+	// "app/recs/ranker.py:score": a declaration named with its file.
+	if matches, err := fileDeclMatches(store, query); err != nil {
+		return "", err
+	} else if len(matches) == 1 {
+		return matches[0].ID, nil
+	} else if len(matches) > 1 {
+		return "", newAmbiguousError(query, matches)
+	}
+	if strings.Contains(query, "#") {
+		return "", newNotFoundError(store, query)
 	}
 	var (
 		defMatches  []graph.Node

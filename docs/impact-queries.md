@@ -26,7 +26,9 @@ synapse query affected X --entry-points --root .
 `synapse query affected X --entry-points` (MCP: `entry_points: true`) lists only
 where the chains of callers start: handlers of routes and other API operations,
 and functions nothing in the index calls. It follows chains to their end and
-leaves test files out. A handler whose route Synapse cannot tell is listed
+leaves test files out. A function that top-level code or a class body only hands
+over, such as a Django view in `urls.py`, is where the chain starts; asked about
+that function itself, the module or class is listed. A handler whose route Synapse cannot tell is listed
 without one. On the command line, `--depth` stops earlier and a note says so.
 
 ## What a seed stands for
@@ -34,6 +36,7 @@ without one. On the command line, `--depth` stops earlier and a note says so.
 | Seed | Covers |
 |------|--------|
 | A function or method | Itself, plus the functions and closures defined inside it |
+| A declaration in one file: `app/orders/service.py:get`, also with `#` or `::`, the end of the path, or an absolute path | That file's `get`. A dotted module path (`app.orders.service.get`) is not matched |
 | A type | Itself and its members, including members declared in Swift extensions in other files. C# and Java methods count as members of the type their ID names (`IStore.Find` belongs to `IStore`), in the type's own file and, for a C# `partial` type, in the files of its other parts in the same namespace; a nested type's methods belong to the nested type only |
 | A file: its repo-relative path (`app/recs/ranker.py`), `file:path` or a basename | Everything the file declares |
 | A route: `/api/orders`, `POST /api/orders/{id}`, or a full URL | The code route that serves it |
@@ -456,8 +459,8 @@ seed=func:shop/pricing.py#round_money files=4 symbols=4
 - `calls_tied_overload`: a C# call fits this overload and at least one other
   of the same method equally well; it is linked to each (see "C# overloads
   and generic calls").
-- `calls_method_group`: the C# method is passed as an argument, not called by
-  name; whether it runs depends on the code that receives it.
+- `calls_method_group`: the C# method or Python function is passed as an
+  argument, not called by name; whether it runs depends on the code that receives it.
 - `calls_impl`: a C# call through an interface or base type reaches this
   override or implementation. Not linked when the type has more than 16
   implementations, or from production code to test doubles. Not linked to a
@@ -495,8 +498,14 @@ there is no path, the error says whether the other direction has one.
   linked, and a name the imports don't settle links only when the repo has one
   class of that name.
 - In Python, a call on an imported module (`ranker.score()`) links to that
-  module's function. Functions passed as values, modules chosen at run time
-  (`os.path`) and modules in another workspace member are not linked.
+  module's function. A function passed as an argument (`add_task(send, id)`,
+  `Thread(target=mail.send)`) links as `calls_method_group` when the file
+  declares or imports it, or when it is a method of the caller's own class
+  (`self.run`). Functions kept in a list or dict, methods passed on an object
+  (`service.run`), modules chosen at run time (`os.path`) and modules in
+  another workspace member are not linked. The link does not say which call
+  took the function: `Depends(get_user)` and `add_task(send)` look the same, so
+  a question that leaves out dependencies needs a look at the code.
 - In Python, a name set once at the top of a file
   (`register = registry.register`) links to the function or method it was set
   to. Names set inside an `if` or `try`, or to a function's result, are not

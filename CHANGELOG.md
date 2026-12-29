@@ -18,6 +18,29 @@
   `--depth` sets a limit and a note says when it cut chains short; the MCP tool
   always follows them to the end.
 
+- **Functions handed to another call are linked** (Python). With
+  `background_tasks.add_task(update_flow, order_id)`, `affected update_flow`
+  now lists the route handler that hands it over, as `calls_method_group`, and
+  `--entry-points` follows the chain through it. The same goes for
+  `Thread(target=mail.send)`, `Depends(get_user)`, `sorted(xs, key=rank)` and
+  `add_task(self.run)`. Before, none of these were linked. A name links only
+  when the file declares or imports that function; a parameter or variable of
+  the same name links to nothing. With `--entry-points`, a function that
+  top-level code only registers, such as a Django view in `urls.py`, is still
+  listed as the start. Still not linked: a function kept in a list or dict, one
+  defined inside another function, an inherited `self.run`, and a method passed
+  on an object (`add_task(service.run)`).
+- **A symbol can be named with its file.** `affected app/orders/service.py:get`
+  answers for that file's `get`; `service.py#get`, `service.py::Orders.get`, the
+  end of a path and an absolute path work too. Before, the MCP tools answered
+  for another file's `get` and said so in a note. A dotted module path
+  (`app.orders.service.get`) is still not matched.
+- **The error for a name with too many matches keeps `entry_points`** (MCP).
+  `affected` with `symbol: "get"` and `entry_points: true` now answers "Call
+  affected again with entry_points=true and symbol set to one of these refs",
+  and says that `path/to/file:name` narrows the name. Before, it named only
+  `symbol`, and an agent that followed it listed the direct callers instead.
+
 ### Changed
 
 - **`synapse mcp` lists five tools instead of eleven**: `affected`,

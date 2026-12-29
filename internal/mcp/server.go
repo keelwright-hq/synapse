@@ -391,7 +391,13 @@ func registerTools(s *server.MCPServer, opts Options) {
 				}
 				return map[string]any{"symbol": sym, "result": res, "warnings": mergeWarnings(openWarnings, takeFedWarnings(store))}
 			}
-			return impactOrPick(store, members, tool.name, sym, limit, paths, run, wrap), nil
+			arg := "symbol"
+			if entries {
+				// After an ambiguous name, an agent repeated the call without
+				// entry_points and walked the callers by hand, missing one.
+				arg = "entry_points=true and symbol"
+			}
+			return impactOrPick(store, members, tool.name, arg, sym, limit, paths, run, wrap), nil
 		})
 	}
 
@@ -629,7 +635,7 @@ func seedErr(tool, arg string, err error, paths rank.PathMapper) *mcp.CallToolRe
 		fmt.Fprintf(&b, "%d matches for %q. Call %s again with %s set to one of these refs (best first):", amb.Total, amb.Query, tool, arg)
 		rank.WriteCandidates(&b, amb.Candidates)
 		if amb.Total > len(amb.Candidates) {
-			fmt.Fprintf(&b, "\n  +%d more: narrow with Namespace.Type or Type.Member, or call search_graph", amb.Total-len(amb.Candidates))
+			fmt.Fprintf(&b, "\n  +%d more: narrow with path/to/file:name, Namespace.Type or Type.Member, or call search_graph", amb.Total-len(amb.Candidates))
 		}
 		return tag(mcp.NewToolResultError(b.String()), usage.ErrAmbiguous)
 	case errors.As(err, &nf):

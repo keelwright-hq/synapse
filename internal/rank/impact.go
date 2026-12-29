@@ -129,9 +129,9 @@ const (
 	// EdgeCallsTied labels a C# call that fits several overloads of one
 	// method equally (overload not resolved) and is linked to each.
 	EdgeCallsTied = "calls_tied_overload"
-	// EdgeCallsGroup labels a C# method passed as an argument
-	// (`Execute(_client.FindAsync, id)`): the caller hands it over and does
-	// not call it by name.
+	// EdgeCallsGroup labels a C# method or Python function passed as an
+	// argument (`Execute(_client.FindAsync, id)`, `add_task(send, id)`): the
+	// caller hands it over and does not call it by name.
 	EdgeCallsGroup = "calls_method_group"
 )
 
@@ -266,6 +266,10 @@ func walkDependencies(store graph.Store, seed graph.NodeID, depth, limit int, di
 		frontier = append(frontier, repoNode{seedRepo, n})
 	}
 
+	if entries != nil {
+		entries.own = isOwn
+	}
+
 	reached := map[nodeKey]SymbolRef{}
 	reachedNodes := map[nodeKey]graph.Node{}
 	// reach records other (in repo) as reached from cur through label at
@@ -326,7 +330,9 @@ func walkDependencies(store graph.Store, seed graph.NodeID, depth, limit int, di
 			// for itself: its imports and module-level code. Expanding it to
 			// everything it declares would fan out across whole importers at
 			// depth >= 2. The seed file was already expanded into own.
-			if d > 1 && (cur.node.Kind == parse.KindFile || cur.node.Kind == parse.KindModule) {
+			// Neither does a class whose body only hands the seed over.
+			registers := entries != nil && entries.regs[nodeKey{cur.repo, cur.node.ID}]
+			if registers || d > 1 && (cur.node.Kind == parse.KindFile || cur.node.Kind == parse.KindModule) {
 				sources = append(sources, cur)
 				continue
 			}
