@@ -195,7 +195,9 @@ func pickPythonBareCall(caller graph.Node, name string, decls pyDecls, s *pyScop
 // pickPythonPassed resolves a name passed as an argument (`add_task(send)`) to
 // the function it names: like a call of that name, but only when the file's
 // own declarations and imports settle it, never by the name alone. Most
-// arguments are values and resolve to nothing.
+// arguments are values and resolve to nothing. The extractor has already left
+// out names that are local where the call is, so PropPyLocals, which also holds
+// the names of every lambda and comprehension in the caller, is not asked.
 func pickPythonPassed(caller graph.Node, name string, defsByName, funcsByName, typesByName map[string][]graph.Node, s *pyScope) (graph.Node, bool) {
 	qualifier, last := splitCalleeQualifier(name)
 	if qualifier == "self" || qualifier == "cls" {
@@ -206,6 +208,14 @@ func pickPythonPassed(caller graph.Node, name string, defsByName, funcsByName, t
 			}
 		}
 		return graph.Node{}, false
+	}
+	if caller.Props[parse.PropPyLocals] != "" {
+		props := make(map[string]string, len(caller.Props))
+		for k, v := range caller.Props {
+			props[k] = v
+		}
+		delete(props, parse.PropPyLocals)
+		caller.Props = props
 	}
 	m, found := pickPythonCall(caller, name, defsByName, funcsByName, typesByName, s)
 	return m, found == pyResolved

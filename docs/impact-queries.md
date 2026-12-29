@@ -26,7 +26,9 @@ synapse query affected X --entry-points --root .
 `synapse query affected X --entry-points` (MCP: `entry_points: true`) lists only
 where the chains of callers start: handlers of routes and other API operations,
 and functions nothing in the index calls. It follows chains to their end and
-leaves test files out. A handler whose route Synapse cannot tell is listed
+leaves test files out. A function that top-level code or a class body only hands
+over, such as a Django view in `urls.py`, is where the chain starts; asked about
+that function itself, the module or class is listed. A handler whose route Synapse cannot tell is listed
 without one. On the command line, `--depth` stops earlier and a note says so.
 
 ## What a seed stands for
@@ -501,7 +503,9 @@ there is no path, the error says whether the other direction has one.
   declares or imports it, or when it is a method of the caller's own class
   (`self.run`). Functions kept in a list or dict, methods passed on an object
   (`service.run`), modules chosen at run time (`os.path`) and modules in
-  another workspace member are not linked.
+  another workspace member are not linked. The link does not say which call
+  took the function: `Depends(get_user)` and `add_task(send)` look the same, so
+  a question that leaves out dependencies needs a look at the code.
 - In Python, a name set once at the top of a file
   (`register = registry.register`) links to the function or method it was set
   to. Names set inside an `if` or `try`, or to a function's result, are not

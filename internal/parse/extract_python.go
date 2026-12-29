@@ -176,6 +176,9 @@ func pythonPassedNames(b *builder, call *tree_sitter.Node) []string {
 		if a != nil && a.Kind() == "keyword_argument" {
 			a = field(a, "value")
 		}
+		for a != nil && a.Kind() == "parenthesized_expression" {
+			a = a.NamedChild(0)
+		}
 		first := a
 		for first != nil && first.Kind() == "attribute" {
 			first = field(first, "object")
@@ -211,7 +214,7 @@ func pythonOwnMethod(b *builder, n *tree_sitter.Node, name string) bool {
 		if def != nil && def.Kind() == "decorated_definition" {
 			for j := uint(0); j < def.NamedChildCount(); j++ {
 				if d := def.NamedChild(j); d != nil && d.Kind() == "decorator" {
-					property = property || strings.Contains(b.text(d), "property")
+					property = property || pythonPropertyDecorator(b, d)
 				}
 			}
 			def = field(def, "definition")
@@ -223,9 +226,23 @@ func pythonOwnMethod(b *builder, n *tree_sitter.Node, name string) bool {
 	return false
 }
 
+// pythonPropertyDecorator reports a decorator whose own name ends in
+// "property": property, functools.cached_property, hybrid_property(...).
+func pythonPropertyDecorator(b *builder, d *tree_sitter.Node) bool {
+	e := d.NamedChild(0)
+	if e != nil && e.Kind() == "call" {
+		e = field(e, "function")
+	}
+	if e != nil && e.Kind() == "attribute" {
+		e = field(e, "attribute")
+	}
+	return e != nil && e.Kind() == "identifier" && strings.HasSuffix(b.text(e), "property")
+}
+
 // pythonLocalName reports a name that a function, lambda or comprehension
 // around n binds: a parameter, a variable, or a function defined inside it.
-// A name the function imports is not local.
+// A name the function imports is not local, and neither is one bound only by
+// a lambda or comprehension that n is not in.
 func pythonLocalName(b *builder, n *tree_sitter.Node, name string) bool {
 	for p := n.Parent(); p != nil; n, p = p, p.Parent() {
 		bound, imports := map[string]bool{}, map[string]bool{}
@@ -235,9 +252,29 @@ func pythonLocalName(b *builder, n *tree_sitter.Node, name string) bool {
 				continue // a default value or type hint sees the outer names
 			}
 			pythonTargets(b, field(p, "parameters"), bound)
-			pythonBoundNames(b, field(p, "body"), bound, imports)
-		case "lambda", "list_comprehension", "set_comprehension", "dictionary_comprehension", "generator_expression":
-			pythonBoundNames(b, p, bound, imports)
+			pythonScopeNames(b, field(p, "body"), bound, imports)
+		case "lambda":
+			if body := field(p, "body"); body == nil || !sameNode(n, body) {
+				continue // a default value sees the outer names
+			}
+			pythonTargets(b, field(p, "parameters"), bound)
+			pythonScopeNames(b, field(p, "body"), bound, imports)
+		case "list_comprehension", "set_comprehension", "dictionary_comprehension", "generator_expression":
+			first := true
+			for i := uint(0); i < p.NamedChildCount(); i++ {
+				c := p.NamedChild(i)
+				if c == nil || c.Kind() != "for_in_clause" {
+					continue
+				}
+				if first && sameNode(n, c) {
+					// `[send for send in map(send, xs)]`: what the first loop
+					// runs over is read before the loop names exist.
+					bound = map[string]bool{}
+					break
+				}
+				first = false
+				pythonTargets(b, field(c, "left"), bound)
+			}
 		}
 		if imports[name] {
 			return false
@@ -603,6 +640,17 @@ func recordPythonLocals(b *builder, root *tree_sitter.Node, module graph.NodeID,
 // function's, because their calls are recorded on it; nested functions and
 // classes only bind their own name.
 func pythonBoundNames(b *builder, n *tree_sitter.Node, bound, imports map[string]bool) {
+	pythonBindings(b, n, bound, imports, true)
+}
+
+// pythonScopeNames is pythonBoundNames without the names a lambda or
+// comprehension binds for itself. A walrus in a comprehension binds the scope
+// around it, one in a lambda does not.
+func pythonScopeNames(b *builder, n *tree_sitter.Node, bound, imports map[string]bool) {
+	pythonBindings(b, n, bound, imports, false)
+}
+
+func pythonBindings(b *builder, n *tree_sitter.Node, bound, imports map[string]bool, inner bool) {
 	if n == nil {
 		return
 	}
@@ -616,17 +664,24 @@ func pythonBoundNames(b *builder, n *tree_sitter.Node, bound, imports map[string
 			imports[local] = true
 		}
 		return
-	case "assignment", "augmented_assignment", "for_statement", "for_in_clause":
+	case "assignment", "augmented_assignment", "for_statement":
 		pythonTargets(b, field(n, "left"), bound)
+	case "for_in_clause":
+		if inner {
+			pythonTargets(b, field(n, "left"), bound)
+		}
 	case "named_expression":
 		pythonTargets(b, field(n, "name"), bound)
 	case "lambda":
+		if !inner {
+			return
+		}
 		pythonTargets(b, field(n, "parameters"), bound)
 	case "as_pattern_target": // with ... as x, except E as x
 		pythonTargets(b, n, bound)
 	}
 	for i := uint(0); i < n.NamedChildCount(); i++ {
-		pythonBoundNames(b, n.NamedChild(i), bound, imports)
+		pythonBindings(b, n.NamedChild(i), bound, imports, inner)
 	}
 }
 

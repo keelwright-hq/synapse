@@ -143,9 +143,21 @@ func TestEntryPointsHandedOver(t *testing.T) {
 	edge(flow, load, nil)
 	edge(urls, view, passed)
 	edge(create, flow, passed)
+	// A class body that hands a function over runs when the file is imported,
+	// not when the class is used.
+	hook := put("func:app/hooks.py#hook", parse.KindFunction, "hook", "app/hooks.py")
+	admin := put("type:app/admin.py#Admin", parse.KindType, "Admin", "app/admin.py")
+	site := put("func:app/site.py#site", parse.KindFunction, "site", "app/site.py")
+	edge(hook, load, nil)
+	edge(admin, hook, passed)
+	edge(site, admin, nil)
+	save := put("method:app/admin.py#Admin.save", parse.KindMethod, "save", "app/admin.py")
+	mustEdge(t, s, graph.Edge{From: admin, To: save, Type: parse.EdgeContains})
+	edge(put("func:app/jobs.py#job", parse.KindFunction, "job", "app/jobs.py"), save, nil)
 	for seed, want := range map[graph.NodeID]string{
-		load: "app/api.py:create app/views.py:show",
+		load: "app/api.py:create app/hooks.py:hook app/views.py:show",
 		view: "app/urls.py:urls",
+		hook: "app/admin.py:Admin",
 	} {
 		res, err := rank.EntryPoints(s, seed, 0, 100)
 		if err != nil {
