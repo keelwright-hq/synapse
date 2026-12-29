@@ -7,7 +7,7 @@
 ### Added
 
 - **`affected` can list only the entry points** (all languages with call
-  edges; tried on C#). `synapse query affected Repo.Find --entry-points`, or
+  edges; tried on C# and Python). `synapse query affected Repo.Find --entry-points`, or
   `entry_points: true` in the MCP tool, follows every chain of callers to its
   end and lists only where the chains start: handlers of routes and other API
   operations, and functions nothing in the index calls (a job, a command, a
@@ -19,7 +19,6 @@
   queue Synapse does not follow is not in the list. On the command line,
   `--depth` sets a limit and a note says when it cut chains short; the MCP tool
   always follows them to the end.
-
 - **Functions handed to another call are linked** (Python). With
   `background_tasks.add_task(update_flow, order_id)`, `affected update_flow`
   now lists the route handler that hands it over, as `calls_method_group`, and
@@ -48,7 +47,7 @@
 - **Every file is parsed again once after you upgrade** (all languages): the
   extractor version changed, so the first `synapse index` can take longer than a
   first index. On bitwarden/server (commit 416c90a, 23 members, 2 cores) it
-  took 3 min 43 s over a v0.6.6 index, against 2 min 49 s for a first index.
+  took 3 min 13 s over a v0.6.6 index, against 2 min 20 s for a first index.
   Later runs skip unchanged files again. There is no need to delete
   `.synapse/`. Until you re-index, queries answer from the old links.
 - **`synapse mcp` lists five tools instead of eleven**: `affected`,
