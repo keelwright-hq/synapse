@@ -351,11 +351,15 @@ What Synapse answered from the CLI at 5a74ec1, before any agent run
 2026-12-20). "Full" means one or two Synapse queries return every expected
 item and no unexpected one.
 
-The scripted replay on v0.6.6 (efacc71, 2026-12-26): Synapse 5/10 complete (21 of 25
-items, 4 wrong items, 8,469 tokens, 10,012 with the grep fallback), grep 4/10 (24 of 25,
-11 wrong, 9,011 tokens): `results/bitwarden-v0.6.6-efacc71.json`. On v0.6.5 (d5e15aa,
-2026-12-23) Synapse had 3/10 (16 of 25 items, 8,067 tokens, 15,466 with the fallback).
-The C# rules added in v0.6.6 were tuned on this repo. The table below is the older
+The scripted replay on v0.6.7 (37139c2, 2026-12-29): Synapse 5/10 complete (21 of 25
+items, 6 wrong items, 8,624 tokens, 10,167 with the grep fallback), grep 4/10 (24 of 25,
+11 wrong, 9,011 tokens): `results/bitwarden-v0.6.7-37139c2.json`. On v0.6.6 (efacc71,
+2026-12-26) Synapse had 5/10 (21 of 25 items, 4 wrong, 8,469 tokens, 10,012 with the
+fallback). The two extra wrong items are both in `bw-event-queue-chain`: the output now
+names the Dapper and Entity Framework `EventRepository` classes, and the right answer is
+the table storage one. On v0.6.5 (d5e15aa, 2026-12-23) Synapse had 3/10 (16 of 25 items,
+8,067 tokens, 15,466 with the fallback). The C# rules added in v0.6.6 and v0.6.7 were
+tuned on this repo. The table below is the older
 per-task state at 5a74ec1; since then `bw-org-repo-getmanybyuserid`,
 `bw-revoke-v2-users` and `bw-send-update-push` are answered in full.
 
