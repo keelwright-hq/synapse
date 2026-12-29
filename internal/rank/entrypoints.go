@@ -21,7 +21,10 @@ const maxEntryDepth = 64
 //   - functions and methods that serve an API operation (Route is set), also
 //     when other code calls them;
 //   - functions, methods and top-level code that nothing in the index calls:
-//     a job, a command, a handler the framework runs, or unused code.
+//     a job, a command, a handler the framework runs, or unused code. A
+//     function that top-level code only hands over (a Django view in urls.py)
+//     counts as one;
+//   - a class whose body hands the symbol itself to a call.
 //
 // With a depth, a chain that is longer is left out, and the note says so.
 //
@@ -30,7 +33,7 @@ func EntryPoints(store graph.Store, seed graph.NodeID, depth, limit int) (Impact
 	if depth <= 0 {
 		depth = maxEntryDepth
 	}
-	w := &entryWalk{depth: depth, used: map[nodeKey]bool{}, tests: map[nodeKey]bool{}}
+	w := &entryWalk{depth: depth, used: map[nodeKey]bool{}, tests: map[nodeKey]bool{}, regs: map[nodeKey]bool{}}
 	res, err := walkDependencies(store, seed, depth, limit, "in", w)
 	switch {
 	case err != nil:
@@ -48,6 +51,8 @@ type entryWalk struct {
 	cut   bool             // a chain was still open at depth
 	used  map[nodeKey]bool // something outside the tests uses it
 	tests map[nodeKey]bool // test code, not walked
+	own   map[nodeKey]bool // the seed and its members
+	regs  map[nodeKey]bool // classes whose body hands the seed over
 }
 
 // follow notes that user uses the symbol used, and reports whether the walk
@@ -66,6 +71,19 @@ func (w *entryWalk) follow(v view, user, used nodeKey, label string) bool {
 	}
 	if label == string(parse.EdgeImports) {
 		return false // importing a file does not run what is in it
+	}
+	if w.regs[used] {
+		return false // a class body runs on import, not where the class is used
+	}
+	if label == EdgeCallsGroup && !isFuncKind(n.Kind) {
+		// Top-level or class-body code that hands a function over registers it
+		// (`path("users/", list_users)`): the function is where the chain starts.
+		if !w.own[used] {
+			return false
+		}
+		if n.Kind == parse.KindType {
+			w.regs[user] = true
+		}
 	}
 	if user != used && n.Path != "" && n.Kind != parse.KindSymbol && label != string(parse.EdgeImplements) && label != string(parse.EdgeInherits) {
 		w.used[used] = true
@@ -108,7 +126,8 @@ func (w *entryWalk) keep(v view, mx *memberIndex, reached map[nodeKey]SymbolRef)
 		case ref.Kind == parse.KindModule || ref.Kind == parse.KindFile:
 			start = strings.HasPrefix(ref.Edge, string(parse.EdgeCalls)) || ref.Edge == string(parse.EdgeObservedCalls)
 		default:
-			start = false // a type or constant does not run
+			// A type or constant does not run, but a class body does.
+			start = w.regs[k]
 		}
 		if !start {
 			delete(reached, k)

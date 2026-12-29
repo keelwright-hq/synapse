@@ -45,15 +45,16 @@ func answerOrPick(store graph.Store, mn memberNames, tool, arg, query string, pa
 
 // impactOrPick is answerOrPick for affected and dependencies: a name whose
 // matches are copies of one declaration (an event class each service
-// declares) is answered for every copy, merged.
-func impactOrPick(store graph.Store, mn memberNames, tool, query string, limit int, paths rank.PathMapper, run func(ref string) (rank.ImpactResult, error), wrap func(rank.ImpactResult) any) *mcp.CallToolResult {
+// declares) is answered for every copy, merged. arg names what to set in the
+// next call.
+func impactOrPick(store graph.Store, mn memberNames, tool, arg, query string, limit int, paths rank.PathMapper, run func(ref string) (rank.ImpactResult, error), wrap func(rank.ImpactResult) any) *mcp.CallToolResult {
 	res, err := lookup(store, mn, query, run)
 	if err == nil {
 		return mustJSON(wrap(res))
 	}
 	p, ok := rank.PickSeeds(store, err, true)
 	if !ok {
-		return lookupErr(store, tool, "symbol", err, paths)
+		return lookupErr(store, tool, arg, err, paths)
 	}
 	var (
 		results []rank.ImpactResult
@@ -68,14 +69,14 @@ func impactOrPick(store graph.Store, mn memberNames, tool, query string, limit i
 		seeds = append(seeds, r.Seed)
 	}
 	if len(results) == 0 {
-		return seedErr(tool, "symbol", err, paths)
+		return seedErr(tool, arg, err, paths)
 	}
 	merged := results[0]
 	if len(results) > 1 {
 		merged = rank.MergeImpact(results, seeds, limit)
 	}
 	p.MapPaths(paths)
-	return tag(withNote(mustJSON(wrap(merged)), pickNote(tool, "symbol", p, mostConnected)), pickOutcome(p.NotFound, p.Copies))
+	return tag(withNote(mustJSON(wrap(merged)), pickNote(tool, arg, p, mostConnected)), pickOutcome(p.NotFound, p.Copies))
 }
 
 // pathOrPick answers shortest_path when from or to is ambiguous: it tries

@@ -166,8 +166,9 @@ const (
 	// PropMatch on a calls edge says how the target was picked.
 	// MatchTiedOverload: the C# or Java call fits several overloads of one method
 	// equally well, and is linked to each of them.
-	// MatchMethodGroup: the C# method is passed as an argument
-	// (`Execute(_client.FindAsync, id)`), not called by name.
+	// MatchMethodGroup: the C# method or Python function is passed as an
+	// argument (`Execute(_client.FindAsync, id)`, `add_task(send, id)`), not
+	// called by name.
 	// MatchExtension: the C# call `x.M()` runs a static extension method.
 	// On an implements edge, MatchInterfaceMember says that a C# method
 	// implements an interface's method, apart from the edges that bind a
@@ -181,7 +182,9 @@ const (
 	// PropMethodGroups lists the arguments of a C# caller that may name a
 	// method: `_client.FindAsync`, `this.Load`, `Parser.Parse`, `Load`. Most
 	// are properties or fields; the index links only those that name a
-	// method on the receiver's type.
+	// method on the receiver's type. For a Python caller they are the plain or
+	// dotted names it passes (`send`, `mail.send`, `self.send`), without the
+	// variables of the functions around the call.
 	PropMethodGroups = "method_groups"
 	// PropExternal is "1" on a type node made for a C# type the code uses but
 	// no indexed file declares (an interface from a NuGet package), so

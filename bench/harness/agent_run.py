@@ -68,6 +68,7 @@ FIXTURES = {
     "mesh-retest": "make_mesh_retest_fixture.sh",
     "eshop": "make_eshop_fixture.sh",  # clones dotnet/eShop (needs network)
     "bitwarden": "make_bitwarden_fixture.sh",  # fetches bitwarden/server (needs network)
+    "dispatch": "make_dispatch_fixture.sh",  # fetches Netflix/dispatch (needs network)
 }
 
 PROMPT = (

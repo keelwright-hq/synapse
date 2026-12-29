@@ -11,7 +11,7 @@ Synapse indexes your repositories with tree-sitter, stores a code graph in an em
 
 ## Three reasons to try it
 
-1. **It spends far fewer tokens on questions about how code connects.** On a private Swift app (8 questions), finding the callers of a function across files cost grep 5,713 estimated tokens and Synapse 239. A type's dependencies cost 4,751 and 288.
+1. **It spends far fewer tokens on questions about how code connects.** On a private Swift app (8 questions), finding the callers of a function across files cost grep 5,713 estimated tokens and Synapse 239. A type's dependencies cost 4,751 and 288. With a live agent (Claude Code, claude-sonnet-5-5), 12 questions on which routes can reach a function in [Netflix/dispatch](https://github.com/Netflix/dispatch) cost $0.74 with Synapse and $4.77 with plain search; each got 10 of 12 exactly right. That is one Python repo and one run each, with limits listed below.
 2. **It follows links that grep cannot follow cheaply.** It records calls, imports, type edges, git co-changes and doc links, and links HTTP routes to client calls across repos. On 8 cross-service questions, a build from before v0.5.0 answered 8 of 8 with base-URL env vars declared and 3 of 8 with nothing declared. In a random sample of 30 links, all 30 were correct.
 3. **It runs where your code is.** One binary for macOS and Linux, a graph stored in your repo's `.synapse` folder, no server to host.
 
@@ -19,10 +19,11 @@ Synapse indexes your repositories with tree-sitter, stores a code graph in an em
 
 - grep was cheaper on plain text patterns (docs that mention a name: 17 tokens against 43; files that mention a type: 285 against 1,297) and on a well-built git log (138 against 549).
 - On a large C# repo Synapse answers one more question than grep, but uses more tokens and finds fewer items. On 10 questions about [bitwarden/server](https://github.com/bitwarden/server) (commit 416c90a, 9,160 files), chosen because plain search gets them wrong easily, v0.6.6 fully answered 5 and grep 4. Synapse found 21 of the 25 expected items and grep 24; Synapse named 4 wrong items and grep 11. Counting a grep fallback for incomplete answers, Synapse used 10,012 tokens and grep 9,011. v0.6.5 fully answered 3. The C# rules added in v0.6.6 were tuned on this repo, so expect a smaller gain on other code. You can rerun this one: see [bench/harness](bench/harness/README.md#bitwarden-tasks).
+- The live-agent test is a tie on quality, not a win: Synapse found 228 of 230 route handlers and named 1 extra item, plain search found 226 and named none. It ran on 2026-12-28 on commit 6c4cfbc, which is newer than v0.6.6. Before that commit Synapse, queried without an agent, answered 1 of the 12 exactly, because functions handed to background tasks were not linked; the gap was found on these same questions. The repo calls functions through imported modules, which suits Synapse. A Python repo built from service classes would do worse. In TypeScript, Synapse cannot answer this kind of question yet: on n8n and immich it linked about 2% of the method calls made on another object. You can rerun the test: see [bench/harness](bench/harness/README.md#dispatch-tasks).
 - In the cross-service test grep used 557 tokens against Synapse's 1,570, because its commands already knew the env var names.
 - The author wrote the questions, the answer keys and the fixes, and wrote the fixes after seeing the results. An independent task set would be a better test.
-- The Swift app and the 9 repos are private, so you cannot reproduce those runs. The harness in `bench/harness` ships with small synthetic fixtures and scripts that fetch two public C# repos.
-- Tokens are estimated as characters divided by 4. No live agent ran.
+- The Swift app and the 9 repos are private, so you cannot reproduce those runs. The harness in `bench/harness` ships with small synthetic fixtures and scripts that fetch two public C# repos and one Python repo.
+- Except in the live-agent test, tokens are estimated as characters divided by 4 and no live agent ran.
 - Type edges exist for Swift, JavaScript, TypeScript, Python, C#, Go, Java and Kotlin. Go, Java, Kotlin, Ruby, PHP, C, C++ and Clojure are not benchmarked.
 - The Swift and Bitwarden numbers were measured on v0.6.6 (efacc71) on 2026-12-26 with `bench/harness/run.py`. The 60-question and cross-service numbers were measured on 2026-11-03, on d94e09f and 99e6f00, before the v0.5.0 tag.
 
@@ -60,7 +61,8 @@ Supported source languages: **Go**, **JavaScript/JSX**, **TypeScript/TSX**, **Py
 | Clojure | Yes; `alias/name`, `:refer` and `:refer :all` calls resolve by namespace, and requires resolve to files. Read by a built-in reader, not tree-sitter. Macros other than the `def` forms are not expanded | Record and protocol names only | Not yet |
 
 Benchmarked on v0.6.6: Swift (one app) and C# (bitwarden/server). Benchmarked before
-v0.5.0 and not rerun: JavaScript, TypeScript, React, Python and Next.js. Not benchmarked
+v0.5.0 and not rerun: JavaScript, TypeScript, React, Python and Next.js. Python was also
+tested with a live agent on one repo (Netflix/dispatch, commit 6c4cfbc). Not benchmarked
 yet: Go, Java, Kotlin, Ruby, PHP, C, C++ and Clojure.
 
 ## Install

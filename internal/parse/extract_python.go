@@ -146,6 +146,9 @@ func walkPython(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 				}
 			}
 		}
+		for _, name := range pythonPassedNames(b, n) {
+			b.addListProp(ownerOr(current, module), PropMethodGroups, name)
+		}
 		for i := uint(0); i < n.NamedChildCount(); i++ {
 			walkPython(b, n.NamedChild(i), module, current)
 		}
@@ -155,6 +158,132 @@ func walkPython(b *builder, n *tree_sitter.Node, module, current graph.NodeID) {
 	for i := uint(0); i < n.NamedChildCount(); i++ {
 		walkPython(b, n.NamedChild(i), module, current)
 	}
+}
+
+// pythonPassedNames returns the arguments of a call that may name a function
+// handed over to run later: `send`, `mail.send` and `self.send` in
+// `add_task(send, id)`, `Thread(target=mail.send)`. A name whose first part is
+// a parameter or variable of a function or lambda around the call is left out;
+// `self` and `cls` stand for the class.
+func pythonPassedNames(b *builder, call *tree_sitter.Node) []string {
+	args := field(call, "arguments")
+	if args == nil || args.Kind() != "argument_list" {
+		return nil
+	}
+	var out []string
+	for i := uint(0); i < args.NamedChildCount(); i++ {
+		a := args.NamedChild(i)
+		if a != nil && a.Kind() == "keyword_argument" {
+			a = field(a, "value")
+		}
+		for a != nil && a.Kind() == "parenthesized_expression" {
+			a = a.NamedChild(0)
+		}
+		first := a
+		for first != nil && first.Kind() == "attribute" {
+			first = field(first, "object")
+		}
+		if first == nil || first.Kind() != "identifier" {
+			continue
+		}
+		name := strings.Join(strings.Fields(b.text(a)), "")
+		if head := b.text(first); head == "self" || head == "cls" {
+			if strings.Count(name, ".") != 1 || !pythonOwnMethod(b, call, b.text(field(a, "attribute"))) {
+				continue
+			}
+		} else if pythonLocalName(b, call, head) {
+			continue
+		}
+		out = append(out, name)
+	}
+	return out
+}
+
+// pythonOwnMethod reports that the class around n declares name as a method.
+// A property is not one: reading it passes its value.
+func pythonOwnMethod(b *builder, n *tree_sitter.Node, name string) bool {
+	for n != nil && n.Kind() != "class_definition" {
+		n = n.Parent()
+	}
+	body := field(n, "body")
+	if body == nil {
+		return false
+	}
+	for i := uint(0); i < body.NamedChildCount(); i++ {
+		def, property := body.NamedChild(i), false
+		if def != nil && def.Kind() == "decorated_definition" {
+			for j := uint(0); j < def.NamedChildCount(); j++ {
+				if d := def.NamedChild(j); d != nil && d.Kind() == "decorator" {
+					property = property || pythonPropertyDecorator(b, d)
+				}
+			}
+			def = field(def, "definition")
+		}
+		if def != nil && def.Kind() == "function_definition" && b.text(field(def, "name")) == name {
+			return !property
+		}
+	}
+	return false
+}
+
+// pythonPropertyDecorator reports a decorator whose own name ends in
+// "property": property, functools.cached_property, hybrid_property(...).
+func pythonPropertyDecorator(b *builder, d *tree_sitter.Node) bool {
+	e := d.NamedChild(0)
+	if e != nil && e.Kind() == "call" {
+		e = field(e, "function")
+	}
+	if e != nil && e.Kind() == "attribute" {
+		e = field(e, "attribute")
+	}
+	return e != nil && e.Kind() == "identifier" && strings.HasSuffix(b.text(e), "property")
+}
+
+// pythonLocalName reports a name that a function, lambda or comprehension
+// around n binds: a parameter, a variable, or a function defined inside it.
+// A name the function imports is not local, and neither is one bound only by
+// a lambda or comprehension that n is not in.
+func pythonLocalName(b *builder, n *tree_sitter.Node, name string) bool {
+	for p := n.Parent(); p != nil; n, p = p, p.Parent() {
+		bound, imports := map[string]bool{}, map[string]bool{}
+		switch p.Kind() {
+		case "function_definition":
+			if body := field(p, "body"); body == nil || !sameNode(n, body) {
+				continue // a default value or type hint sees the outer names
+			}
+			pythonTargets(b, field(p, "parameters"), bound)
+			pythonScopeNames(b, field(p, "body"), bound, imports)
+		case "lambda":
+			if body := field(p, "body"); body == nil || !sameNode(n, body) {
+				continue // a default value sees the outer names
+			}
+			pythonTargets(b, field(p, "parameters"), bound)
+			pythonScopeNames(b, field(p, "body"), bound, imports)
+		case "list_comprehension", "set_comprehension", "dictionary_comprehension", "generator_expression":
+			first := true
+			for i := uint(0); i < p.NamedChildCount(); i++ {
+				c := p.NamedChild(i)
+				if c == nil || c.Kind() != "for_in_clause" {
+					continue
+				}
+				if first && sameNode(n, c) {
+					// `[send for send in map(send, xs)]`: what the first loop
+					// runs over is read before the loop names exist.
+					bound = map[string]bool{}
+					break
+				}
+				first = false
+				pythonTargets(b, field(c, "left"), bound)
+			}
+		}
+		if imports[name] {
+			return false
+		}
+		if bound[name] {
+			return true
+		}
+	}
+	return false
 }
 
 // pythonDefinitionID is the node ID walkPython gives a function or class
@@ -511,6 +640,17 @@ func recordPythonLocals(b *builder, root *tree_sitter.Node, module graph.NodeID,
 // function's, because their calls are recorded on it; nested functions and
 // classes only bind their own name.
 func pythonBoundNames(b *builder, n *tree_sitter.Node, bound, imports map[string]bool) {
+	pythonBindings(b, n, bound, imports, true)
+}
+
+// pythonScopeNames is pythonBoundNames without the names a lambda or
+// comprehension binds for itself. A walrus in a comprehension binds the scope
+// around it, one in a lambda does not.
+func pythonScopeNames(b *builder, n *tree_sitter.Node, bound, imports map[string]bool) {
+	pythonBindings(b, n, bound, imports, false)
+}
+
+func pythonBindings(b *builder, n *tree_sitter.Node, bound, imports map[string]bool, inner bool) {
 	if n == nil {
 		return
 	}
@@ -524,17 +664,24 @@ func pythonBoundNames(b *builder, n *tree_sitter.Node, bound, imports map[string
 			imports[local] = true
 		}
 		return
-	case "assignment", "augmented_assignment", "for_statement", "for_in_clause":
+	case "assignment", "augmented_assignment", "for_statement":
 		pythonTargets(b, field(n, "left"), bound)
+	case "for_in_clause":
+		if inner {
+			pythonTargets(b, field(n, "left"), bound)
+		}
 	case "named_expression":
 		pythonTargets(b, field(n, "name"), bound)
 	case "lambda":
+		if !inner {
+			return
+		}
 		pythonTargets(b, field(n, "parameters"), bound)
 	case "as_pattern_target": // with ... as x, except E as x
 		pythonTargets(b, n, bound)
 	}
 	for i := uint(0); i < n.NamedChildCount(); i++ {
-		pythonBoundNames(b, n.NamedChild(i), bound, imports)
+		pythonBindings(b, n.NamedChild(i), bound, imports, inner)
 	}
 }
 

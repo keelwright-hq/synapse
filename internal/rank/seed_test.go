@@ -119,3 +119,38 @@ func TestResolveSeedByFilePath(t *testing.T) {
 		t.Errorf("note for a path seed = %q", n)
 	}
 }
+
+// "app/recs/ranker.py:score" names that file's function, not another file's.
+func TestResolveSeedByFileAndName(t *testing.T) {
+	s := memory.New()
+	for _, p := range []string{"app/recs/ranker.py", "app/other/ranker.py", "lib/recs/ranker.py", "app/one.py"} {
+		mustPut(t, s, graph.Node{ID: graph.NodeID("func:" + p + "#score"), Kind: parse.KindFunction, Name: "score", Path: p})
+	}
+	mustPut(t, s, graph.Node{ID: "method:app/one.py#Box.score", Kind: parse.KindMethod, Name: "score", Path: "app/one.py"})
+	mustPut(t, s, graph.Node{ID: "method:src/S.cs#S.Find(string)", Kind: parse.KindMethod, Name: "Find", Path: "src/S.cs"})
+	for q, want := range map[string]graph.NodeID{
+		"app/recs/ranker.py:score":               "func:app/recs/ranker.py#score",
+		"app/recs/ranker.py#score":               "func:app/recs/ranker.py#score",
+		"app/recs/ranker.py::score()":            "func:app/recs/ranker.py#score",
+		"./app/recs/ranker.py:score":             "func:app/recs/ranker.py#score",
+		"other/ranker.py:score":                  "func:app/other/ranker.py#score",
+		"/home/me/repo/app/recs/ranker.py:score": "func:app/recs/ranker.py#score",
+		"one.py:Box.score":                       "method:app/one.py#Box.score",
+		"one.py::Box::score":                     "method:app/one.py#Box.score",
+		"src/S.cs:S.Find":                        "method:src/S.cs#S.Find(string)",
+		"method:src/S.cs#S.Find":                 "method:src/S.cs#S.Find(string)",
+	} {
+		if got, err := rank.ResolveSeed(s, q); err != nil || got != want {
+			t.Errorf("%s = %s, %v; want %s", q, got, err, want)
+		}
+	}
+	var amb *rank.AmbiguousError
+	if _, err := rank.ResolveSeed(s, "recs/ranker.py:score"); !errors.As(err, &amb) || len(amb.Candidates) != 2 {
+		t.Errorf("partial path of two files: %v, want 2 candidates", err)
+	}
+	for _, q := range []string{"app/recs/ranker.py:gone", "app/recs/ranker.py:12", "app/recs/ranker.py#gone"} {
+		if got, err := rank.ResolveSeed(s, q); !errors.Is(err, graph.ErrNotFound) {
+			t.Errorf("%s = %s, %v; want not found", q, got, err)
+		}
+	}
+}

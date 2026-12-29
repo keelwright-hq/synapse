@@ -23,6 +23,7 @@ your own repos, or on the small synthetic fixture here.
 | `agent_run.py` | Real-agent check: Claude Code answers the mesh and eShop tasks with and without the Synapse MCP server; scores correct answers, wrong items and Synapse-sufficient runs. Python 3 standard library only |
 | `make_eshop_fixture.sh`, `tasks.eshop.json` | dotnet/eShop cloned at f75cb1d with one workspace member per project, and 15 tasks where plain search is easy to get wrong or the answer is long |
 | `make_bitwarden_fixture.sh`, `tasks.bitwarden.json` | bitwarden/server fetched at 416c90a with one workspace member per project, and 10 tasks on a 9,160-file C# repo where plain search is easy to get wrong. Not in the default task list |
+| `make_dispatch_fixture.sh`, `tasks.dispatch.json`, `score_reach.py` | Netflix/dispatch fetched at dd2837e, 12 questions on which route handlers can reach a function, and the scorer that asks for exactly the right set. Not in the default task list |
 | `test_agent_run.py` | Tests for `agent_run.py` (no Claude Code or network needed): `python3 -m unittest test_agent_run.py` |
 | `report_to_fixture.py` | Turns a shared `synapse feedback coverage` report (`synapse-feedback.json`) into a fixture skeleton: one stub file per shape card, a README and a `tasks.<report-id>.json` stub. Python 3 standard library only; see [docs/feedback.md](../../docs/feedback.md) |
 | `test_report_to_fixture.py` | Tests for `report_to_fixture.py`: `python3 -m unittest test_report_to_fixture.py` |
@@ -370,6 +371,45 @@ per-task state at 5a74ec1; since then `bw-org-repo-getmanybyuserid`,
 | `bw-notifications-queue-reader` | None | No queue edges |
 | `bw-org-readbyid-proc` | None | `.sql` files are not indexed, and the built procedure name is not resolved |
 | `bw-send-update-push` | None | `affected PushSyncSendUpdateAsync` returns 0: calls to C# extension methods are not linked |
+
+### Dispatch tasks
+
+12 questions of one kind on [Netflix/dispatch](https://github.com/Netflix/dispatch)
+(Python, FastAPI, Apache-2.0, commit dd2837e, 880 files indexed): which route
+handlers can end up running a given function, over any number of calls. The keys
+hold 230 handlers. They were built twice without Synapse, with jedi and with a
+script that follows imports, and both agree. Plugins and FastAPI dependencies are
+out of scope.
+
+It is not in `agent_run.py`'s default list, so pass it by name. `agent_run.py`
+asks for every expected item; `score_reach.py` also counts extra handlers, and is
+the score quoted below. Give each mode its own raw folder:
+
+```bash
+for m in off on; do
+  python3 agent_run.py --model claude-sonnet-5-5 --runs 1 --modes $m --tasks tasks.dispatch.json \
+    --work-dir /tmp/dispatch-$m --raw-dir /tmp/dispatch-raw/$m --out /tmp/dispatch-$m.json
+done
+python3 score_reach.py tasks.dispatch.json /tmp/dispatch-raw/off
+python3 score_reach.py tasks.dispatch.json /tmp/dispatch-raw/on
+```
+
+Result on 2026-12-28, one run per question and mode, Synapse 6c4cfbc (PR #147),
+Claude Code 2.1.352. The pass rule was set before the run.
+
+| Mode | Exact | Handlers found | Extra | Cost | Tokens |
+|---|---|---|---|---|---|
+| `off` (plain search) | 10/12 | 226/230 | 0 | $4.77 | 7,493,367 |
+| `on` (Synapse) | 10/12 | 228/230 | 1 | $0.74 | 541,875 |
+
+- Before PR #147, Synapse queried without an agent answered 1 of the 12 exactly
+  (144 of 230): functions handed to `background_tasks.add_task` were not linked.
+  That gap was found on these questions, so they are not an independent test of
+  the fix.
+- The repo suits Synapse: it calls functions through imported modules. Calls on
+  typed Python objects are mostly not linked, so a repo built from service classes
+  would do worse.
+- Most tokens are cache reads. The transcripts are not published.
 
 ## Protocol
 

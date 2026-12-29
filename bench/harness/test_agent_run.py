@@ -157,6 +157,13 @@ class TaskFiles(unittest.TestCase):
             self.assertTrue(task.get("unexpected"), task["id"])
             self.assertIn(task.get("kind"), {"ambiguous-name", "cross-service-http", "cross-service-grpc", "dispatch", "mocks", "breadth", "chain"}, task["id"])
 
+    def test_dispatch_tasks_have_keys_and_a_fixture(self):
+        spec = load("tasks.dispatch.json")
+        self.assertIn(spec["repo"], agent_run.FIXTURES)
+        self.assertNotIn("tasks.dispatch.json", agent_run.DEFAULT_TASKS)
+        self.assertEqual(len({t["id"] for t in spec["tasks"]}), 12)
+        self.assertEqual(sum(len(t["expected"]) for t in spec["tasks"]), 230)
+
     def test_bitwarden_tasks_are_keyed_for_precision(self):
         spec = load("tasks.bitwarden.json")
         self.assertIn(spec["repo"], agent_run.FIXTURES)

@@ -481,6 +481,19 @@ func (idx *Indexer) resolveCalls(log *slog.Logger) error {
 			}
 		}
 
+		if languageFamily(caller.Path) == "py" && caller.Props[parse.PropMethodGroups] != "" {
+			for _, name := range strings.Split(caller.Props[parse.PropMethodGroups], ",") {
+				m, ok := pickPythonPassed(caller, name, defsByName, pyFuncs, typesByFamily["py"], pyNames)
+				if !ok || m.ID == caller.ID {
+					continue
+				}
+				if _, seen := desired[m.ID]; !seen {
+					desired[m.ID] = parse.ProvenanceInferred
+					group[m.ID] = true
+				}
+			}
+		}
+
 		outEdges, err := idx.store.OutEdges(caller.ID, parse.EdgeCalls)
 		if err != nil {
 			return err
