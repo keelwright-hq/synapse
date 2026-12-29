@@ -56,3 +56,31 @@ public class Plain : IDisposable
 		}
 	}
 }
+
+// A bare call in a property, a field initializer or a finalizer is recorded on
+// the type, and links to the type's own or inherited method, not to another
+// type's method of that name.
+func TestCSharpBareCallOutsideMethods(t *testing.T) {
+	store := indexSources(t, map[string]string{
+		"Settings.cs": `namespace Shop;
+public class ViewModel { protected void Changed() { } }
+public class Settings : ViewModel
+{
+    private double _latitude;
+    private int _limit = ReadLimit();
+    public double Latitude { get => _latitude; set { _latitude = value; UpdateLatitude(); Changed(); Reload(); } }
+    ~Settings() { Close(); }
+    private void UpdateLatitude() { }
+    private static int ReadLimit() => 1;
+    private void Close() { }
+}
+`,
+		"Other.cs": `namespace Shop;
+public class Other { public void Reload() { } }
+`,
+	})
+	const want = "Settings.Close() Settings.ReadLimit() Settings.UpdateLatitude() ViewModel.Changed() symbol:Reload"
+	if got := linksOf(t, store, "type:Settings.cs#Settings", parse.EdgeCalls); got != want {
+		t.Errorf("Settings calls\n  %q, want\n  %q", got, want)
+	}
+}

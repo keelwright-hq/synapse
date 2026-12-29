@@ -74,3 +74,30 @@ public class OrdersController : ControllerBase {
 		}
 	}
 }
+
+// `[Attrs.Audited]` after `using Attrs = Shop.Meta;` is Shop.Meta's
+// AuditedAttribute, as `[Audited]` is after a plain using. A type called
+// Audited in the same namespace does not take its place.
+func TestCSharpAttributeThroughNamespaceAlias(t *testing.T) {
+	store := indexSources(t, map[string]string{
+		"Meta.cs": `namespace Shop.Meta;
+public sealed class AuditedAttribute : Attribute { }
+public sealed class Audited { }
+public sealed class Tagged : Attribute { }
+`,
+		"Orders.cs": `using Attrs = Shop.Meta;
+namespace Shop.Api;
+public class Orders
+{
+    [Attrs.Audited] public void Short() { }
+    [Attrs.AuditedAttribute] public void Long() { }
+    [Attrs.Tagged] public void NoSuffix() { }
+    public void Parameter([Attrs.Audited] int id) { }
+}
+`,
+	})
+	wantOnly(t, "AuditedAttribute", edgesInto(t, store, "type:Meta.cs#AuditedAttribute"),
+		"method:Orders.cs#Orders.Short()", "method:Orders.cs#Orders.Long()", "method:Orders.cs#Orders.Parameter(int)")
+	wantOnly(t, "Tagged", edgesInto(t, store, "type:Meta.cs#Tagged"), "method:Orders.cs#Orders.NoSuffix()")
+	wantOnly(t, "Audited", edgesInto(t, store, "type:Meta.cs#Audited"))
+}

@@ -2,10 +2,12 @@
 
 ## Unreleased
 
+## v0.6.7
+
 ### Added
 
 - **`affected` can list only the entry points** (all languages with call
-  edges; tried on C#). `synapse query affected Repo.Find --entry-points`, or
+  edges; tried on C# and Python). `synapse query affected Repo.Find --entry-points`, or
   `entry_points: true` in the MCP tool, follows every chain of callers to its
   end and lists only where the chains start: handlers of routes and other API
   operations, and functions nothing in the index calls (a job, a command, a
@@ -17,7 +19,6 @@
   queue Synapse does not follow is not in the list. On the command line,
   `--depth` sets a limit and a note says when it cut chains short; the MCP tool
   always follows them to the end.
-
 - **Functions handed to another call are linked** (Python). With
   `background_tasks.add_task(update_flow, order_id)`, `affected update_flow`
   now lists the route handler that hands it over, as `calls_method_group`, and
@@ -43,6 +44,12 @@
 
 ### Changed
 
+- **Every file is parsed again once after you upgrade** (all languages): the
+  extractor version changed, so the first `synapse index` can take longer than a
+  first index. On bitwarden/server (commit 416c90a, 23 members, 2 cores) it
+  took 3 min 13 s over a v0.6.6 index, against 2 min 20 s for a first index.
+  Later runs skip unchanged files again. There is no need to delete
+  `.synapse/`. Until you re-index, queries answer from the old links.
 - **`synapse mcp` lists five tools instead of eleven**: `affected`,
   `dependencies`, `search_graph`, `resolve_api` and, with a workspace,
   `services`. `get_symbol`, `get_neighborhood`, `shortest_path`, `co_changes`,
@@ -57,8 +64,7 @@
   `affected Providers.Invite` now lists the code that calls
   `_providers.Invite(...)`, as `calls_impl`. Before, it listed none and gave no
   warning. Only classes that implement the interface the caller's value is
-  declared as are linked. Run `synapse index --workspace` once after you
-  upgrade. Still not linked: an interface method with more than 16
+  declared as are linked. Still not linked: an interface method with more than 16
   implementations, a test double called from production code, and an override of
   a base class's method in another member.
 - **Static calls into another workspace member are linked** (C#). With
@@ -91,12 +97,11 @@
 - **Two types with one name, one of them named through a namespace alias, no
   longer mix** (C#). After `using Next = Shop.Pam.V2;`, `Next.ICommand` is the
   one in `Shop.Pam.V2` and `ICommand` is the other. Before, calls through either
-  had no link when both were in another member.
+  had no link when both were in another member. No longer linked: a nested type
+  named through such an alias (`Next.Order.Line`).
 - **`View()` no longer links to another controller's `View(Guid id)`** (C#). A
   bare call links to an instance method only when the caller's type declares or
   inherits it.
-
-The next `synapse index` after you upgrade reads every file again.
 - **Calls made directly on a new object are linked** (C#). In
   `new SeatUpdate(org).Adjust(2)`, `Adjust` now links to `SeatUpdate.Adjust`,
   also when the type is in another workspace member or inherits the method.
